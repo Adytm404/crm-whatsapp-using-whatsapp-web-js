@@ -1,0 +1,99 @@
+import React, { useEffect, useState } from 'react';
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import Sidebar from './components/Sidebar';
+import InboxPage from './pages/InboxPage';
+import BroadcastPage from './pages/BroadcastPage';
+import SettingsPage from './pages/SettingsPage';
+import DashboardPage from './pages/DashboardPage';
+import socket from './services/socket';
+import api from './services/api';
+
+function App() {
+  const [devices, setDevices] = useState([]);
+  const [activeDeviceId, setActiveDeviceId] = useState(null);
+  const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const location = useLocation();
+
+  useEffect(() => {
+    const handleResize = () => {
+      setIsMobile(window.innerWidth <= 768);
+      if (window.innerWidth > 768) {
+        setIsSidebarOpen(false);
+      }
+    };
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
+
+  useEffect(() => {
+    if (isMobile) {
+      setIsSidebarOpen(false);
+    }
+  }, [location.pathname, isMobile]);
+
+  const toggleSidebar = () => setIsSidebarOpen(!isSidebarOpen);
+  const toggleSidebarCollapse = () => setIsSidebarCollapsed(!isSidebarCollapsed);
+
+  useEffect(() => {
+    // Fetch initial device list
+    const fetchList = async () => {
+      try {
+        const response = await api.get('/device/list');
+        setDevices(response.data);
+      } catch (error) {
+        console.error('Error fetching devices:', error);
+      }
+    };
+    
+    fetchList();
+
+    // Listen for device status updates
+    socket.on('device_list_updated', (list) => {
+      setDevices(list);
+    });
+
+    socket.on('device_status', ({ deviceId, state }) => {
+      if (state) {
+        setDevices(prev => prev.map(d => d.id === deviceId ? state : d));
+      }
+    });
+
+    return () => {
+      socket.off('device_list_updated');
+      socket.off('device_status');
+    };
+  }, []);
+
+  return (
+    <div className="app-container">
+      {isMobile && (
+        <div 
+          className={`sidebar-overlay ${isSidebarOpen ? 'open' : ''}`}
+          onClick={() => setIsSidebarOpen(false)}
+        />
+      )}
+      <Sidebar 
+        devices={devices} 
+        activeDeviceId={activeDeviceId}
+        isMobile={isMobile}
+        isOpen={isSidebarOpen}
+        onClose={() => setIsSidebarOpen(false)}
+        isCollapsed={isSidebarCollapsed && !isMobile}
+        onToggleCollapse={toggleSidebarCollapse}
+      />
+      <main className="main-content">
+        <Routes>
+          <Route path="/" element={<Navigate to="/dashboard" replace />} />
+          <Route path="/dashboard" element={<DashboardPage devices={devices} isMobile={isMobile} toggleSidebar={toggleSidebar} />} />
+          <Route path="/inbox" element={<InboxPage devices={devices} activeDeviceId={activeDeviceId} setActiveDeviceId={setActiveDeviceId} isMobile={isMobile} toggleSidebar={toggleSidebar} />} />
+          <Route path="/broadcast" element={<BroadcastPage devices={devices} activeDeviceId={activeDeviceId} setActiveDeviceId={setActiveDeviceId} isMobile={isMobile} toggleSidebar={toggleSidebar} />} />
+          <Route path="/settings" element={<SettingsPage devices={devices} isMobile={isMobile} toggleSidebar={toggleSidebar} />} />
+        </Routes>
+      </main>
+    </div>
+  );
+}
+
+export default App;

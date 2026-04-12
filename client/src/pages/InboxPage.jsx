@@ -1,0 +1,519 @@
+import React, { useState, useEffect } from 'react';
+import ChatList from '../components/ChatList';
+import ChatWindow from '../components/ChatWindow';
+import MessageInput from '../components/MessageInput';
+import { BsChatSquareDots, BsSearch, BsBell, BsGlobe, BsEnvelope, BsList, BsPhone } from 'react-icons/bs';
+import api from '../services/api';
+import socket from '../services/socket';
+
+const playNotificationSound = () => {
+  try {
+    const AudioContext = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContext) return;
+    const ctx = new AudioContext();
+
+    const playNote = (freq, startTime, duration, vol) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const filter = ctx.createBiquadFilter();
+
+      // Triangle wave creates a warm, full-bodied tone
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, ctx.currentTime + startTime);
+
+      // Lowpass filter at 800Hz removes sharp "digital" highs for a premium, muted sound
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(800, ctx.currentTime + startTime);
+
+      // Volume Envelope (Soft attack, smooth long decay)
+      gain.gain.setValueAtTime(0, ctx.currentTime + startTime);
+      gain.gain.linearRampToValueAtTime(vol, ctx.currentTime + startTime + 0.05);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + startTime + duration);
+
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+
+      osc.start(ctx.currentTime + startTime);
+      osc.stop(ctx.currentTime + startTime + duration);
+    };
+
+    // Premium, soft, deep rolling chord (G4 & D5)
+    playNote(392.00, 0, 0.7, 0.25); // G4
+    playNote(587.33, 0.08, 0.8, 0.2); // D5 (Slightly delayed for a gentle "ploop" effect)
+  } catch (e) { }
+};
+
+const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggleSidebar }) => {
+  const [chats, setChats] = useState([]);
+  const [activeChatId, setActiveChatId] = useState(null);
+  const [messages, setMessages] = useState([]);
+  const [loadingChats, setLoadingChats] = useState(false);
+  const [replyTo, setReplyTo] = useState(null);
+
+  // Auto-select if only 1 connected device exists
+  useEffect(() => {
+    if (devices.length === 1 && !activeDeviceId) {
+      setActiveDeviceId(devices[0].id);
+    }
+  }, [devices, activeDeviceId, setActiveDeviceId]);
+
+  useEffect(() => {
+    if (activeDeviceId) {
+      const device = devices.find(d => d.id === activeDeviceId);
+      if (device?.status === 'connected') {
+        fetchChats(activeDeviceId);
+      }
+    }
+  }, [activeDeviceId, devices]);
+
+  useEffect(() => {
+    if (!activeDeviceId) return;
+
+    const handleChatsLoaded = (data) => {
+      if (data.deviceId !== activeDeviceId) return;
+      setChats(data.chats.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0)));
+      setLoadingChats(false);
+    };
+
+    const handleChatUpdated = (data) => {
+      if (data.deviceId !== activeDeviceId) return;
+      const updatedChat = data.chat;
+      setChats(prev => {
+        const existing = prev.find(c => c.id === updatedChat.id);
+        if (existing) {
+          if (activeChatId === updatedChat.id && updatedChat.unreadCount > 0) {
+            updatedChat.unreadCount = 0; // Optimistic
+          }
+          return [updatedChat, ...prev.filter(c => c.id !== updatedChat.id)];
+        }
+        return [updatedChat, ...prev];
+      });
+    };
+
+    const handleNewMessage = (data) => {
+      if (data.deviceId !== activeDeviceId) return;
+      const msg = data.message;
+
+      // Play sound if message is not from me
+      if (!msg.fromMe) {
+        playNotificationSound();
+      }
+
+      if (msg.chatId === activeChatId) {
+        setMessages(prev => {
+          if (prev.find(m => m.id === msg.id)) return prev;
+          return [...prev, msg];
+        });
+      }
+    };
+
+    const handleMessageAck = (data) => {
+      if (data.deviceId !== activeDeviceId) return;
+      if (data.chatId === activeChatId) {
+        setMessages(prev => prev.map(m =>
+          m.id === data.messageId ? { ...m, ack: data.ack } : m
+        ));
+      }
+    };
+
+    socket.on('chats_loaded', handleChatsLoaded);
+    socket.on('chat_updated', handleChatUpdated);
+    socket.on('new_message', handleNewMessage);
+    socket.on('message_ack', handleMessageAck);
+
+    return () => {
+      socket.off('chats_loaded', handleChatsLoaded);
+      socket.off('chat_updated', handleChatUpdated);
+      socket.off('new_message', handleNewMessage);
+      socket.off('message_ack', handleMessageAck);
+    };
+  }, [activeDeviceId, activeChatId]);
+
+  useEffect(() => {
+    if (activeChatId && activeDeviceId) {
+      setReplyTo(null);
+      fetchMessages(activeDeviceId, activeChatId);
+
+      setChats(prev => prev.map(c =>
+        c.id === activeChatId ? { ...c, unreadCount: 0 } : c
+      ));
+    }
+  }, [activeChatId, activeDeviceId]);
+
+  const fetchChats = async (deviceId) => {
+    try {
+      setLoadingChats(true);
+      const res = await api.get(`/chats?deviceId=${deviceId}`);
+      setChats(res.data);
+      setLoadingChats(false);
+    } catch (error) {
+      console.error('Error fetching chats:', error);
+      setLoadingChats(false);
+    }
+  };
+
+  const fetchMessages = async (deviceId, chatId) => {
+    try {
+      const res = await api.get(`/chats/${chatId}/messages?deviceId=${deviceId}`);
+      setMessages(res.data);
+    } catch (error) {
+      console.error('Error fetching messages:', error);
+    }
+  };
+
+  const handleSendMessage = async (text, file) => {
+    if (!activeChatId || !activeDeviceId) return;
+
+    try {
+      if (file) {
+        const formData = new FormData();
+        formData.append('file', file);
+        if (text) formData.append('caption', text);
+        if (replyTo) formData.append('quotedMessageId', replyTo.id);
+
+        await api.post(`/chats/${activeChatId}/send-media?deviceId=${activeDeviceId}`, formData, {
+          headers: { 'Content-Type': 'multipart/form-data' }
+        });
+      } else {
+        const payload = { message: text };
+        if (replyTo) payload.quotedMessageId = replyTo.id;
+
+        await api.post(`/chats/${activeChatId}/send?deviceId=${activeDeviceId}`, payload);
+      }
+      setReplyTo(null);
+    } catch (error) {
+      console.error('Error sending message:', error);
+    }
+  };
+
+  const activeChat = chats.find(c => c.id === activeChatId);
+
+  // If no active device selected and there are multiple options, show selector
+  if (!activeDeviceId && devices.length > 1) {
+    return (
+      <div style={styles.deviceSelectorContainer}>
+        {isMobile && (
+          <div style={{ position: 'absolute', top: '1rem', left: '1rem' }}>
+            <button className="mobile-header-btn" onClick={toggleSidebar}>
+              <BsList size={28} />
+            </button>
+          </div>
+        )}
+        <div style={styles.deviceSelectorBox}>
+          <h2 style={{ marginBottom: '0.5rem' }}>Select Device</h2>
+          <p className="text-muted" style={{ marginBottom: '2rem' }}>Choose which WhatsApp inbox you want to manage</p>
+          <div style={styles.deviceGrid}>
+            {devices.map(device => (
+              <button
+                key={device.id}
+                style={styles.deviceBtn}
+                onClick={() => setActiveDeviceId(device.id)}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.5rem' }}>
+                  <BsPhone size={20} color={device.status === 'connected' ? 'var(--brand-primary)' : 'var(--text-muted)'} />
+                  <span style={{ fontWeight: 600, fontSize: '1rem' }}>{device.name}</span>
+                </div>
+                <div style={{ fontSize: '0.75rem', color: device.status === 'connected' ? 'var(--success)' : 'var(--text-muted)' }}>
+                  {device.status === 'connected' ? 'Connected • Ready' : 'Disconnected / Offline'}
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const activeDevice = devices.find(d => d.id === activeDeviceId);
+
+  if (activeDevice?.status !== 'connected') {
+    return (
+      <div style={styles.disconnectedContainer}>
+        {isMobile && (
+          <div style={{ position: 'absolute', top: '1rem', left: '1rem' }}>
+            <button className="mobile-header-btn" onClick={toggleSidebar}>
+              <BsList size={28} />
+            </button>
+          </div>
+        )}
+        <div style={styles.disconnectedCard}>
+          <div style={styles.iconContainer}>
+            <BsChatSquareDots size={48} color="var(--brand-primary)" />
+          </div>
+          <h2 style={{ textAlign: 'center' }}>WhatsApp Not Connected</h2>
+          <p className="text-muted" style={{ textAlign: 'center', marginBottom: '1.5rem' }}>
+            Connect your device in the Settings page to view your inbox.
+          </p>
+          {devices.length > 1 && (
+            <button className="btn btn-outline" onClick={() => setActiveDeviceId(null)}>Switch Device</button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div style={styles.container}>
+      <div className={isMobile && activeChatId ? 'chatlist-mobile-hidden' : (isMobile ? 'chatlist-mobile' : '')}>
+        <ChatList
+          chats={chats}
+          activeChat={activeChatId}
+          onSelectChat={setActiveChatId}
+          isMobile={isMobile}
+          toggleSidebar={toggleSidebar}
+        />
+      </div>
+
+      <div
+        className={isMobile && !activeChatId ? 'chatwindow-mobile-hidden' : (isMobile ? 'chatwindow-mobile' : '')}
+        style={styles.chatArea}
+      >
+        <div className={isMobile ? 'topbar-mobile' : ''} style={styles.topbar}>
+          <div style={{ display: 'flex', alignItems: 'center', flex: 1 }}>
+            {isMobile && (
+              <button className="mobile-header-btn" onClick={toggleSidebar} style={{ marginRight: '0.75rem' }}>
+                <BsList size={24} />
+              </button>
+            )}
+            <div className={isMobile ? 'topbarInputWrapper-mobile' : ''} style={styles.topbarInputWrapper}>
+              <BsSearch color="var(--text-muted)" size={14} style={{ marginLeft: '0.75rem' }} />
+              <input type="text" placeholder="Search" style={styles.topbarInput} />
+              <span className="hide-on-mobile" style={styles.topbarShortcut}>⌘ K</span>
+            </div>
+          </div>
+
+          <div style={styles.topbarIcons}>
+            {devices.length > 1 && (
+              <button className="btn btn-outline hide-on-mobile" style={{ padding: '0.25rem 0.5rem', fontSize: '0.75rem' }} onClick={() => setActiveDeviceId(null)}>
+                {activeDevice.name} (Switch)
+              </button>
+            )}
+            <div style={styles.iconBadgeBtn}>
+              <BsBell size={16} color="var(--text-secondary)" />
+              <div style={styles.notificationBadge}>1</div>
+            </div>
+            <div className="hide-on-mobile" style={{ display: 'flex', alignItems: 'center', gap: '1.25rem' }}>
+              <BsGlobe size={16} color="var(--text-secondary)" />
+              <span style={styles.langText}>EN</span>
+            </div>
+            <div style={styles.profileAvatar}>
+              US
+            </div>
+          </div>
+        </div>
+
+        {activeChatId && activeChat ? (
+          <>
+            <ChatWindow
+              messages={messages}
+              chat={activeChat}
+              onReply={setReplyTo}
+              isMobile={isMobile}
+              onBack={() => setActiveChatId(null)}
+            />
+            <MessageInput key={activeChatId} onSendMessage={handleSendMessage} replyTo={replyTo} onCancelReply={() => setReplyTo(null)} />
+          </>
+        ) : (
+          <div style={styles.emptyState}>
+            <div style={styles.emptyIconContainer}>
+              <BsEnvelope size={32} color="var(--brand-primary)" />
+            </div>
+            <h2 style={{ fontSize: '1.25rem' }}>OneInbox</h2>
+            <p className="text-muted" style={{ textAlign: 'center', fontSize: '0.875rem', maxWidth: '300px' }}>
+              Select a conversation from the list to view and reply to messages
+            </p>
+            <div style={{ display: 'flex', gap: '1rem', marginTop: '1rem', color: 'var(--text-secondary)', fontSize: '0.75rem' }}>
+              <span style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', color: 'var(--brand-primary)' }}>
+                <BsChatSquareDots size={12} /> {activeDevice.name}
+              </span>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+const styles = {
+  container: {
+    display: 'flex',
+    height: '100%',
+    width: '100%',
+    overflow: 'hidden'
+  },
+  chatArea: {
+    flex: 1,
+    display: 'flex',
+    flexDirection: 'column',
+    height: '100%',
+    minHeight: 0,
+    overflow: 'hidden'
+  },
+  emptyState: {
+    flex: 1,
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#efeae2'
+  },
+  emptyIconContainer: {
+    width: '72px',
+    height: '72px',
+    borderRadius: '50%',
+    backgroundColor: 'var(--wa-bubble-sent)',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: '1.5rem',
+    boxShadow: '0 1px 3px rgba(0,0,0,0.05)'
+  },
+  topbar: {
+    height: '60px',
+    borderBottom: '1px solid var(--border-color)',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: '0 1.5rem',
+    backgroundColor: 'white',
+    flexShrink: 0
+  },
+  topbarInputWrapper: {
+    display: 'flex',
+    alignItems: 'center',
+    backgroundColor: 'var(--bg-secondary)',
+    borderRadius: '8px',
+    border: '1px solid var(--border-color)',
+    width: '300px',
+  },
+  topbarInput: {
+    border: 'none',
+    backgroundColor: 'transparent',
+    padding: '0.5rem',
+    fontSize: '0.8125rem',
+    flex: 1,
+    outline: 'none',
+  },
+  topbarShortcut: {
+    fontSize: '0.65rem',
+    border: '1px solid var(--border-color)',
+    borderRadius: '4px',
+    padding: '1px 4px',
+    color: 'var(--text-muted)',
+    marginRight: '0.5rem',
+    backgroundColor: 'white'
+  },
+  topbarIcons: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '1.25rem'
+  },
+  iconBadgeBtn: {
+    position: 'relative',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    cursor: 'pointer'
+  },
+  notificationBadge: {
+    position: 'absolute',
+    top: '-4px',
+    right: '-4px',
+    backgroundColor: 'var(--danger)',
+    color: 'white',
+    fontSize: '0.6rem',
+    fontWeight: 'bold',
+    width: '14px',
+    height: '14px',
+    borderRadius: '50%',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  langText: {
+    fontSize: '0.8125rem',
+    fontWeight: 600,
+    color: 'var(--text-secondary)',
+    cursor: 'pointer'
+  },
+  profileAvatar: {
+    width: '32px',
+    height: '32px',
+    borderRadius: '50%',
+    backgroundColor: '#1E293B',
+    color: 'white',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    fontWeight: 600,
+    fontSize: '0.8125rem',
+    cursor: 'pointer'
+  },
+  disconnectedContainer: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    height: '100%',
+    backgroundColor: 'var(--bg-secondary)',
+    padding: '2rem',
+    position: 'relative'
+  },
+  disconnectedCard: {
+    backgroundColor: 'white',
+    borderRadius: '16px',
+    padding: '3rem',
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'center',
+    maxWidth: '400px',
+    boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1)'
+  },
+  iconContainer: {
+    width: '80px',
+    height: '80px',
+    borderRadius: '50%',
+    backgroundColor: 'var(--bg-secondary)',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: '1.5rem'
+  },
+  deviceSelectorContainer: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    height: '100%',
+    backgroundColor: 'var(--bg-secondary)',
+    position: 'relative'
+  },
+  deviceSelectorBox: {
+    backgroundColor: 'white',
+    borderRadius: '16px',
+    padding: '3rem',
+    maxWidth: '600px',
+    width: '100%',
+    boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1)',
+    textAlign: 'center'
+  },
+  deviceGrid: {
+    display: 'grid',
+    gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+    gap: '1rem',
+    textAlign: 'left'
+  },
+  deviceBtn: {
+    backgroundColor: 'white',
+    border: '1px solid var(--border-color)',
+    borderRadius: '8px',
+    padding: '1rem',
+    cursor: 'pointer',
+    transition: 'all 0.2s',
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'flex-start',
+    width: '100%'
+  }
+};
+
+export default InboxPage;

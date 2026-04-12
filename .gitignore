@@ -1,0 +1,15 @@
+client/node_modules/
+server/node_modules/
+client/dist/
+client/dist-ssr/
+
+server/.wwebjs_auth/
+server/.wwebjs_cache/
+server/data/devices.json
+server/uploads/
+server/media/
+
+*.log
+.DS_Store
+.idea/
+.vscode/
