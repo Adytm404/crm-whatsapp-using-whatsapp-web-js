@@ -8,6 +8,7 @@ const {
   disconnectClient, 
   getClient 
 } = require('../whatsapp');
+const { deleteAutoRespondersByDevice } = require('../autoResponder');
 
 const router = express.Router();
 
@@ -29,6 +30,7 @@ router.post('/create', (req, res) => {
 router.delete('/:id', async (req, res) => {
   try {
     const { id } = req.params;
+    deleteAutoRespondersByDevice(id);
     await deleteDevice(id);
     res.json({ success: true, message: 'Device deleted' });
   } catch (error) {

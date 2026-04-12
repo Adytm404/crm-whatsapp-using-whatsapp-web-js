@@ -10,6 +10,7 @@ const messagesRouter = require('./routes/messages');
 const { router: broadcastRouter } = require('./routes/broadcast');
 const deviceRouter = require('./routes/device');
 const dashboardRouter = require('./routes/dashboard');
+const autoResponderRouter = require('./routes/autoResponder');
 
 const app = express();
 const server = http.createServer(app);
@@ -58,6 +59,7 @@ app.use('/api/chats', messagesRouter);
 app.use('/api/broadcast', broadcastRouter);
 app.use('/api/device', deviceRouter);
 app.use('/api/dashboard', dashboardRouter);
+app.use('/api/auto-responders', autoResponderRouter);
 
 // Socket.IO connection
 io.on('connection', (socket) => {

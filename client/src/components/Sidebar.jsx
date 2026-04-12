@@ -111,6 +111,18 @@ const Sidebar = ({ devices, activeDeviceId, isMobile, isOpen, onClose, isCollaps
             <BsGear size={18} />
             {!isCollapsed && "Settings"}
           </NavLink>
+          <NavLink
+            to="/auto-responder"
+            style={({ isActive }) => ({
+              ...styles.navLink,
+              ...(isActive ? styles.navLinkActive : {}),
+              justifyContent: isCollapsed ? 'center' : 'flex-start'
+            })}
+            title="Auto Responder"
+          >
+            <BsRobot size={18} />
+            {!isCollapsed && "Auto Responder"}
+          </NavLink>
         </nav>
       </div>
 

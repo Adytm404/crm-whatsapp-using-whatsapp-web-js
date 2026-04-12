@@ -7,6 +7,8 @@ server/.wwebjs_auth/
 server/.wwebjs_cache/
 server/data/devices.json
 server/data/chat-cache/
+server/data/auto-responders.json
+server/data/auto-responder-logs.json
 server/uploads/
 server/media/
 

@@ -2,6 +2,7 @@ const { Client, LocalAuth, MessageMedia } = require('whatsapp-web.js');
 const qrcode = require('qrcode');
 const path = require('path');
 const fs = require('fs');
+const { findMatchingAutoResponder, recordAutoResponse } = require('./autoResponder');
 
 let io = null;
 
@@ -479,6 +480,42 @@ async function handleIncomingMessage(deviceId, msg) {
   if (io) {
     io.emit('new_message', { deviceId, message: messageData });
     io.emit('chat_updated', { deviceId, chat: device.chatsStore.get(chatId) });
+  }
+
+  if (!msg.fromMe) {
+    try {
+      const autoResponder = findMatchingAutoResponder(deviceId, msg);
+      if (autoResponder) {
+        if (autoResponder.enableTyping !== false) {
+          try {
+            const chat = await device.client.getChatById(chatId);
+            await chat.sendStateTyping();
+            await new Promise((resolve) => setTimeout(resolve, 1200));
+            await chat.clearState();
+          } catch (typingError) {}
+        }
+
+        if (autoResponder.media?.path) {
+          const media = MessageMedia.fromFilePath(autoResponder.media.path);
+          if (autoResponder.messageMode === 'separate') {
+            await msg.reply(media);
+            if (autoResponder.replyText) {
+              await msg.reply(autoResponder.replyText);
+            }
+          } else {
+            await msg.reply(media, undefined, {
+              caption: autoResponder.replyText || undefined
+            });
+          }
+        } else if (autoResponder.replyText) {
+          await msg.reply(autoResponder.replyText);
+        }
+
+        recordAutoResponse(autoResponder.id, deviceId, msg.from);
+      }
+    } catch (error) {
+      console.error('Error processing auto responder:', error.message);
+    }
   }
 }
 
