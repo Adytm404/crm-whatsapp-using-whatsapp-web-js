@@ -1,7 +1,7 @@
 import React from 'react';
-import { BsEnvelope, BsFilter, BsList } from 'react-icons/bs';
+import { BsEnvelope, BsFilter, BsList, BsPlus } from 'react-icons/bs';
 
-const ChatList = ({ chats, activeChat, onSelectChat, isMobile, toggleSidebar }) => {
+const ChatList = ({ chats, activeChat, onSelectChat, isMobile, toggleSidebar, onStartChat }) => {
   const formatTime = (timestamp) => {
     if (!timestamp) return '';
     const date = new Date(timestamp * 1000);
@@ -23,6 +23,11 @@ const ChatList = ({ chats, activeChat, onSelectChat, isMobile, toggleSidebar }) 
       </div>
 
       <div style={styles.searchContainer}>
+        <div style={styles.actionsRow}>
+          <button style={styles.newChatBtn} onClick={onStartChat} title="New chat">
+            <BsPlus size={18} />
+          </button>
+        </div>
         <div style={styles.searchInputWrapper}>
           <input
             type="text"
@@ -121,6 +126,23 @@ const styles = {
   searchContainer: {
     padding: '1.25rem 1.25rem 1rem',
     borderBottom: '1px solid var(--border-color)'
+  },
+  actionsRow: {
+    display: 'flex',
+    justifyContent: 'flex-end',
+    marginBottom: '0.75rem'
+  },
+  newChatBtn: {
+    width: '32px',
+    height: '32px',
+    borderRadius: '999px',
+    border: '1px solid var(--border-color)',
+    backgroundColor: '#fff',
+    color: 'var(--brand-primary)',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    cursor: 'pointer'
   },
   searchInputWrapper: {
     marginBottom: '0.75rem',

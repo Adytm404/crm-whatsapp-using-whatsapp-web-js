@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import ChatList from '../components/ChatList';
 import ChatWindow from '../components/ChatWindow';
 import MessageInput from '../components/MessageInput';
-import { BsChatSquareDots, BsSearch, BsBell, BsGlobe, BsEnvelope, BsList, BsPhone } from 'react-icons/bs';
+import { BsChatSquareDots, BsSearch, BsBell, BsGlobe, BsEnvelope, BsList, BsPhone, BsX } from 'react-icons/bs';
 import api from '../services/api';
 import socket from '../services/socket';
 
@@ -50,6 +50,10 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
   const [messages, setMessages] = useState([]);
   const [loadingChats, setLoadingChats] = useState(false);
   const [replyTo, setReplyTo] = useState(null);
+  const [isStartChatOpen, setIsStartChatOpen] = useState(false);
+  const [newChatNumber, setNewChatNumber] = useState('');
+  const [startChatError, setStartChatError] = useState('');
+  const [isStartingChat, setIsStartingChat] = useState(false);
 
   // Auto-select if only 1 connected device exists
   useEffect(() => {
@@ -155,7 +159,7 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
 
   const fetchMessages = async (deviceId, chatId) => {
     try {
-      const res = await api.get(`/chats/${chatId}/messages?deviceId=${deviceId}`);
+      const res = await api.get(`/chats/${encodeURIComponent(chatId)}/messages?deviceId=${deviceId}`);
       setMessages(res.data);
     } catch (error) {
       console.error('Error fetching messages:', error);
@@ -172,18 +176,39 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
         if (text) formData.append('caption', text);
         if (replyTo) formData.append('quotedMessageId', replyTo.id);
 
-        await api.post(`/chats/${activeChatId}/send-media?deviceId=${activeDeviceId}`, formData, {
+        await api.post(`/chats/${encodeURIComponent(activeChatId)}/send-media?deviceId=${activeDeviceId}`, formData, {
           headers: { 'Content-Type': 'multipart/form-data' }
         });
       } else {
         const payload = { message: text };
         if (replyTo) payload.quotedMessageId = replyTo.id;
 
-        await api.post(`/chats/${activeChatId}/send?deviceId=${activeDeviceId}`, payload);
+        await api.post(`/chats/${encodeURIComponent(activeChatId)}/send?deviceId=${activeDeviceId}`, payload);
       }
       setReplyTo(null);
     } catch (error) {
       console.error('Error sending message:', error);
+    }
+  };
+
+  const handleStartChat = async () => {
+    if (!activeDeviceId || isStartingChat) return;
+
+    try {
+      setIsStartingChat(true);
+      setStartChatError('');
+      const res = await api.post(`/chats/start?deviceId=${activeDeviceId}`, { number: newChatNumber });
+      const chat = res.data;
+
+      setChats(prev => [chat, ...prev.filter(item => item.id !== chat.id)]);
+      setActiveChatId(chat.id);
+      setMessages([]);
+      setNewChatNumber('');
+      setIsStartChatOpen(false);
+    } catch (error) {
+      setStartChatError(error.response?.data?.error || 'Failed to start chat');
+    } finally {
+      setIsStartingChat(false);
     }
   };
 
@@ -262,6 +287,10 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
           onSelectChat={setActiveChatId}
           isMobile={isMobile}
           toggleSidebar={toggleSidebar}
+          onStartChat={() => {
+            setStartChatError('');
+            setIsStartChatOpen(true);
+          }}
         />
       </div>
 
@@ -331,6 +360,57 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
           </div>
         )}
       </div>
+
+      {isStartChatOpen && (
+        <div style={styles.modalOverlay}>
+          <div style={styles.modalCard}>
+            <div style={styles.modalHeader}>
+              <h3 style={styles.modalTitle}>New Chat</h3>
+              <button
+                style={styles.modalCloseBtn}
+                onClick={() => {
+                  setIsStartChatOpen(false);
+                  setNewChatNumber('');
+                  setStartChatError('');
+                }}
+              >
+                <BsX size={20} />
+              </button>
+            </div>
+            <div style={styles.modalBody}>
+              <label style={styles.modalLabel} htmlFor="new-chat-number">WhatsApp Number</label>
+              <input
+                id="new-chat-number"
+                type="text"
+                value={newChatNumber}
+                onChange={(e) => setNewChatNumber(e.target.value)}
+                placeholder="6281234567890"
+                style={styles.modalInput}
+              />
+              {startChatError ? <p style={styles.modalError}>{startChatError}</p> : null}
+            </div>
+            <div style={styles.modalFooter}>
+              <button
+                className="btn btn-outline"
+                onClick={() => {
+                  setIsStartChatOpen(false);
+                  setNewChatNumber('');
+                  setStartChatError('');
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                className="btn btn-primary"
+                onClick={handleStartChat}
+                disabled={isStartingChat || !newChatNumber.trim()}
+              >
+                {isStartingChat ? 'Opening...' : 'Open Chat'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
@@ -513,6 +593,77 @@ const styles = {
     flexDirection: 'column',
     alignItems: 'flex-start',
     width: '100%'
+  },
+  modalOverlay: {
+    position: 'fixed',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(0, 0, 0, 0.45)',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 9999,
+    padding: '1rem'
+  },
+  modalCard: {
+    width: '100%',
+    maxWidth: '420px',
+    borderRadius: '12px',
+    backgroundColor: '#fff',
+    boxShadow: '0 10px 25px rgba(0, 0, 0, 0.12)',
+    overflow: 'hidden'
+  },
+  modalHeader: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: '1rem 1.25rem',
+    borderBottom: '1px solid var(--border-color)'
+  },
+  modalTitle: {
+    margin: 0,
+    fontSize: '1rem'
+  },
+  modalCloseBtn: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    background: 'none',
+    border: 'none',
+    cursor: 'pointer',
+    color: 'var(--text-muted)'
+  },
+  modalBody: {
+    padding: '1rem 1.25rem'
+  },
+  modalLabel: {
+    display: 'block',
+    marginBottom: '0.5rem',
+    fontSize: '0.875rem',
+    fontWeight: 500
+  },
+  modalInput: {
+    width: '100%',
+    padding: '0.75rem 0.875rem',
+    border: '1px solid var(--border-color)',
+    borderRadius: '8px',
+    fontSize: '0.875rem',
+    outline: 'none'
+  },
+  modalError: {
+    margin: '0.75rem 0 0 0',
+    color: 'var(--danger)',
+    fontSize: '0.8125rem'
+  },
+  modalFooter: {
+    display: 'flex',
+    justifyContent: 'flex-end',
+    gap: '0.75rem',
+    padding: '1rem 1.25rem',
+    borderTop: '1px solid var(--border-color)',
+    backgroundColor: 'var(--bg-secondary)'
   }
 };
 

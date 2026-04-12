@@ -27,35 +27,36 @@ function extractDigits(value) {
   return String(value || '').replace(/[^0-9]/g, '');
 }
 
+function isImportablePhoneNumber(digits) {
+  if (!/^\d{8,15}$/.test(digits)) {
+    return false;
+  }
+
+  // WA LID users often look like 100xxxxxxxxxxxx and are not dialable phone numbers.
+  if (/^100\d{9,}$/.test(digits)) {
+    return false;
+  }
+
+  return true;
+}
+
+function isDirectChatId(value) {
+  return /@(c|lid)\.us$/.test(String(value || '').trim());
+}
+
 async function collectSessionNumbers(client) {
   const numbers = new Set();
 
   try {
-    const contacts = await client.getContacts();
-    for (const contact of contacts) {
-      if (!contact || contact.isGroup || contact.isMe || !contact.isUser || !contact.isWAContact) {
-        continue;
-      }
-
-      const digits = extractDigits(contact.number || contact.id?.user || contact.id?._serialized);
-      if (digits) {
-        numbers.add(digits);
-      }
-    }
-  } catch (error) {
-    console.error('Error collecting broadcast contacts:', error.message);
-  }
-
-  try {
     const chats = await client.getChats();
     for (const chat of chats) {
-      if (!chat || chat.isGroup) {
+      if (!chat || chat.isGroup || chat.id?._serialized === 'status@broadcast') {
         continue;
       }
 
-      const digits = extractDigits(chat.id?.user || chat.id?._serialized);
-      if (digits) {
-        numbers.add(digits);
+      const chatId = String(chat.id?._serialized || '').trim();
+      if (isDirectChatId(chatId)) {
+        numbers.add(chatId);
       }
     }
   } catch (error) {
@@ -154,7 +155,15 @@ router.get('/import-session', async (req, res) => {
 });
 
 function normalizeChatId(input) {
-  const digits = String(input || '').replace(/[^0-9]/g, '');
+  const rawInput = String(input || '').trim();
+  if (isDirectChatId(rawInput)) {
+    return {
+      digits: extractDigits(rawInput),
+      chatId: rawInput
+    };
+  }
+
+  const digits = extractDigits(rawInput);
   if (!digits) {
     throw new Error('Invalid target number');
   }
@@ -192,11 +201,13 @@ async function processBroadcast({ broadcastId, numberList, message, file, delayM
       const { digits, chatId: fallbackChatId } = normalizeChatId(numberList[i]);
       let chatId = fallbackChatId;
 
-      try {
-        // Use canonical WA ID when available, but don't block sending on lookup failures.
-        const registered = await client.getNumberId(digits);
-        if (registered && registered._serialized) {
-          chatId = registered._serialized;
+    try {
+        if (!isDirectChatId(numberList[i])) {
+          // Use canonical WA ID when available, but don't block sending on lookup failures.
+          const registered = await client.getNumberId(digits);
+          if (registered && registered._serialized) {
+            chatId = registered._serialized;
+          }
         }
       } catch (checkErr) {
         console.warn(`Broadcast lookup fallback for ${digits}:`, checkErr.message);

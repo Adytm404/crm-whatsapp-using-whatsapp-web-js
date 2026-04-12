@@ -11,9 +11,16 @@ const devices = new Map();
 
 const DATA_DIR = path.join(__dirname, 'data');
 const DEVICES_FILE = path.join(DATA_DIR, 'devices.json');
+const CHAT_CACHE_DIR = path.join(DATA_DIR, 'chat-cache');
+
+const persistTimers = new Map();
 
 if (!fs.existsSync(DATA_DIR)) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
+}
+
+if (!fs.existsSync(CHAT_CACHE_DIR)) {
+  fs.mkdirSync(CHAT_CACHE_DIR, { recursive: true });
 }
 
 function loadConfiguredDevices() {
@@ -33,6 +40,88 @@ function saveConfiguredDevices(deviceList) {
   fs.writeFileSync(DEVICES_FILE, JSON.stringify(deviceList, null, 2));
 }
 
+function getDeviceCacheFile(id) {
+  return path.join(CHAT_CACHE_DIR, `${id}.json`);
+}
+
+function loadPersistedStores(id) {
+  const cacheFile = getDeviceCacheFile(id);
+  if (!fs.existsSync(cacheFile)) {
+    return {
+      chatsStore: new Map(),
+      messagesStore: new Map()
+    };
+  }
+
+  try {
+    const raw = fs.readFileSync(cacheFile, 'utf-8');
+    const parsed = JSON.parse(raw);
+
+    return {
+      chatsStore: new Map(Array.isArray(parsed?.chats) ? parsed.chats.map((chat) => [chat.id, chat]) : []),
+      messagesStore: new Map(
+        Array.isArray(parsed?.messages)
+          ? parsed.messages.map((entry) => [entry.chatId, Array.isArray(entry.items) ? entry.items : []])
+          : []
+      )
+    };
+  } catch (error) {
+    console.error(`Error reading persisted chat cache for ${id}:`, error.message);
+    return {
+      chatsStore: new Map(),
+      messagesStore: new Map()
+    };
+  }
+}
+
+function persistDeviceStores(id) {
+  const device = devices.get(id);
+  if (!device) return;
+
+  try {
+    const cacheFile = getDeviceCacheFile(id);
+    const payload = {
+      savedAt: Date.now(),
+      chats: Array.from(device.chatsStore.values()),
+      messages: Array.from(device.messagesStore.entries()).map(([chatId, items]) => ({
+        chatId,
+        items
+      }))
+    };
+
+    fs.writeFileSync(cacheFile, JSON.stringify(payload, null, 2));
+  } catch (error) {
+    console.error(`Error persisting chat cache for ${id}:`, error.message);
+  }
+}
+
+function schedulePersistDeviceStores(id) {
+  const existingTimer = persistTimers.get(id);
+  if (existingTimer) {
+    clearTimeout(existingTimer);
+  }
+
+  const nextTimer = setTimeout(() => {
+    persistTimers.delete(id);
+    persistDeviceStores(id);
+  }, 300);
+
+  persistTimers.set(id, nextTimer);
+}
+
+function clearPersistedStores(id) {
+  const existingTimer = persistTimers.get(id);
+  if (existingTimer) {
+    clearTimeout(existingTimer);
+    persistTimers.delete(id);
+  }
+
+  const cacheFile = getDeviceCacheFile(id);
+  if (fs.existsSync(cacheFile)) {
+    fs.rmSync(cacheFile, { force: true });
+  }
+}
+
 async function initWhatsApp(socketIO) {
   io = socketIO;
   
@@ -47,6 +136,8 @@ function createDeviceInstance(id, name) {
     return devices.get(id);
   }
 
+  const persistedStores = loadPersistedStores(id);
+
   const newDevice = {
     id,
     name,
@@ -54,8 +145,8 @@ function createDeviceInstance(id, name) {
     status: 'disconnected', // disconnected, qr_pending, connected, connecting, auth_failure
     info: null,
     qr: null,
-    messagesStore: new Map(), // chatId -> messages[]
-    chatsStore: new Map() // chatId -> chat info
+    messagesStore: persistedStores.messagesStore, // chatId -> messages[]
+    chatsStore: persistedStores.chatsStore // chatId -> chat info
   };
 
   devices.set(id, newDevice);
@@ -140,6 +231,7 @@ async function deleteDevice(id) {
   let list = loadConfiguredDevices();
   list = list.filter(d => d.id !== id);
   saveConfiguredDevices(list);
+  clearPersistedStores(id);
   
   // Emit updated list
   if (io) {
@@ -268,6 +360,8 @@ async function disconnectClient(id) {
   const device = devices.get(id);
   if (!device) return;
 
+  clearPersistedStores(id);
+
   if (device.client) {
     try {
       await device.client.logout();
@@ -380,6 +474,8 @@ async function handleIncomingMessage(deviceId, msg) {
     });
   }
 
+  schedulePersistDeviceStores(deviceId);
+
   if (io) {
     io.emit('new_message', { deviceId, message: messageData });
     io.emit('chat_updated', { deviceId, chat: device.chatsStore.get(chatId) });
@@ -424,6 +520,8 @@ async function loadChats(deviceId) {
     if (io) {
       io.emit('chats_loaded', { deviceId, chats: Array.from(device.chatsStore.values()) });
     }
+
+    schedulePersistDeviceStores(deviceId);
   } catch (e) {
     console.error('Error loading chats:', e.message);
   }
@@ -439,5 +537,6 @@ module.exports = {
   getAllDevicesState,
   getClient,
   getMessagesStore,
-  getChatsStore
+  getChatsStore,
+  persistDeviceStores
 };

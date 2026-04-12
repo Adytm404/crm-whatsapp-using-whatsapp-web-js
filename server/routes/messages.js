@@ -2,7 +2,7 @@ const express = require('express');
 const multer = require('multer');
 const path = require('path');
 const { MessageMedia } = require('whatsapp-web.js');
-const { getClient, getMessagesStore, getChatsStore } = require('../whatsapp');
+const { getClient, getMessagesStore, getChatsStore, persistDeviceStores } = require('../whatsapp');
 
 const router = express.Router();
 
@@ -21,6 +21,37 @@ const upload = multer({
   storage,
   limits: { fileSize: 64 * 1024 * 1024 } // 64MB limit
 });
+
+function extractDigits(value) {
+  return String(value || '').replace(/[^0-9]/g, '');
+}
+
+async function buildChatSummary(client, chatId, contact, existingChat = null) {
+  let profilePic = existingChat?.profilePic || null;
+  if (!profilePic && contact?.id?._serialized) {
+    profilePic = await client.getProfilePicUrl(contact.id._serialized).catch(() => null);
+  }
+
+  let formattedPhoneNumber = null;
+  try {
+    formattedPhoneNumber = await client.getFormattedNumber(chatId);
+  } catch (e) {}
+
+  const phoneNumber = extractDigits(contact?.number) || extractDigits(formattedPhoneNumber) || extractDigits(chatId) || null;
+  const displayName = contact?.pushname || contact?.name || existingChat?.name || (phoneNumber ? `+${phoneNumber}` : chatId);
+
+  return {
+    id: chatId,
+    name: displayName,
+    isGroup: false,
+    phoneNumber,
+    formattedPhoneNumber: formattedPhoneNumber || (phoneNumber ? `+${phoneNumber}` : null),
+    unreadCount: existingChat?.unreadCount || 0,
+    lastMessage: existingChat?.lastMessage || null,
+    timestamp: existingChat?.timestamp || 0,
+    profilePic
+  };
+}
 
 // GET /api/chats - List all chats
 router.get('/', async (req, res) => {
@@ -41,6 +72,66 @@ router.get('/', async (req, res) => {
     res.json(chats);
   } catch (error) {
     console.error('Error getting chats:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// GET /api/chats/:chatId/messages - Get messages for a chat
+router.post('/start', async (req, res) => {
+  try {
+    const deviceId = req.query.deviceId || req.body.deviceId;
+    if (!deviceId) return res.status(400).json({ error: 'deviceId is required' });
+
+    const client = getClient(deviceId);
+    const chatsStore = getChatsStore(deviceId);
+    const messagesStore = getMessagesStore(deviceId);
+    if (!client || !chatsStore || !messagesStore) {
+      return res.status(400).json({ error: 'WhatsApp not connected' });
+    }
+
+    const digits = extractDigits(req.body.number);
+    if (!digits) {
+      return res.status(400).json({ error: 'Invalid WhatsApp number' });
+    }
+
+    let chatId = `${digits}@c.us`;
+    try {
+      const registered = await client.getNumberId(digits);
+      if (registered?._serialized) {
+        chatId = registered._serialized;
+      }
+    } catch (e) {}
+
+    let contact = null;
+    let existingChat = chatsStore.get(chatId) || null;
+
+    try {
+      const chat = await client.getChatById(chatId);
+      contact = await chat.getContact().catch(() => null);
+      existingChat = {
+        ...existingChat,
+        unreadCount: chat.unreadCount || 0,
+        lastMessage: existingChat?.lastMessage || (chat.lastMessage ? {
+          body: chat.lastMessage.body,
+          timestamp: chat.lastMessage.timestamp,
+          fromMe: chat.lastMessage.fromMe,
+          type: chat.lastMessage.type,
+          hasMedia: chat.lastMessage.hasMedia
+        } : null),
+        timestamp: existingChat?.timestamp || chat.lastMessage?.timestamp || 0
+      };
+    } catch (e) {}
+
+    const chatSummary = await buildChatSummary(client, chatId, contact, existingChat);
+    chatsStore.set(chatId, chatSummary);
+    if (!messagesStore.has(chatId)) {
+      messagesStore.set(chatId, []);
+    }
+    persistDeviceStores(deviceId);
+
+    res.json(chatSummary);
+  } catch (error) {
+    console.error('Error starting chat:', error);
     res.status(500).json({ error: error.message });
   }
 });
@@ -117,6 +208,7 @@ router.get('/:chatId/messages', async (req, res) => {
         }
 
         messagesStore.set(chatId, messages);
+        persistDeviceStores(deviceId);
       } catch (e) {
         console.error('Error fetching messages:', e.message);
       }

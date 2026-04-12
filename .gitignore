@@ -6,6 +6,7 @@ client/dist-ssr/
 server/.wwebjs_auth/
 server/.wwebjs_cache/
 server/data/devices.json
+server/data/chat-cache/
 server/uploads/
 server/media/
 
