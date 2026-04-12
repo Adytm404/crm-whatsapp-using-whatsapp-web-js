@@ -50,6 +50,7 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
   const [messages, setMessages] = useState([]);
   const [loadingChats, setLoadingChats] = useState(false);
   const [replyTo, setReplyTo] = useState(null);
+  const [chatTemplates, setChatTemplates] = useState([]);
   const [isStartChatOpen, setIsStartChatOpen] = useState(false);
   const [newChatNumber, setNewChatNumber] = useState('');
   const [startChatError, setStartChatError] = useState('');
@@ -68,6 +69,9 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
       if (device?.status === 'connected') {
         fetchChats(activeDeviceId);
       }
+      fetchChatTemplates(activeDeviceId);
+    } else {
+      setChatTemplates([]);
     }
   }, [activeDeviceId, devices]);
 
@@ -154,6 +158,16 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
     } catch (error) {
       console.error('Error fetching chats:', error);
       setLoadingChats(false);
+    }
+  };
+
+  const fetchChatTemplates = async (deviceId) => {
+    try {
+      const res = await api.get(`/chat-templates?deviceId=${deviceId}`);
+      setChatTemplates(Array.isArray(res.data) ? res.data : []);
+    } catch (error) {
+      console.error('Error fetching chat templates:', error);
+      setChatTemplates([]);
     }
   };
 
@@ -341,7 +355,7 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
               isMobile={isMobile}
               onBack={() => setActiveChatId(null)}
             />
-            <MessageInput key={activeChatId} onSendMessage={handleSendMessage} replyTo={replyTo} onCancelReply={() => setReplyTo(null)} />
+            <MessageInput key={activeChatId} onSendMessage={handleSendMessage} replyTo={replyTo} onCancelReply={() => setReplyTo(null)} templates={chatTemplates} />
           </>
         ) : (
           <div style={styles.emptyState}>

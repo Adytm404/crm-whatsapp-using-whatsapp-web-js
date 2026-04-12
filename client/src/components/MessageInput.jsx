@@ -1,9 +1,31 @@
 import React, { useRef, useState, useEffect } from 'react';
-import { BsPaperclip, BsSend, BsX, BsReply } from 'react-icons/bs';
+import { BsPaperclip, BsSend, BsX, BsReply, BsCardText } from 'react-icons/bs';
 
-const MessageInput = ({ onSendMessage, replyTo, onCancelReply }) => {
+function extractTemplateQuery(value, cursorPosition) {
+  const safeValue = String(value || '');
+  const end = typeof cursorPosition === 'number' ? cursorPosition : safeValue.length;
+  const beforeCursor = safeValue.slice(0, end);
+  const match = beforeCursor.match(/(^|\s)(\/?[a-zA-Z0-9_-]{1,40})$/);
+  if (!match) {
+    return null;
+  }
+
+  const token = match[2] || '';
+  if (!token) {
+    return null;
+  }
+
+  return {
+    token,
+    tokenStart: end - token.length,
+    tokenEnd: end
+  };
+}
+
+const MessageInput = ({ onSendMessage, replyTo, onCancelReply, templates = [] }) => {
   const [message, setMessage] = useState('');
   const [file, setFile] = useState(null);
+  const [templateState, setTemplateState] = useState({ query: '', tokenStart: 0, tokenEnd: 0, selectedIndex: 0 });
   const fileInputRef = useRef(null);
   const textInputRef = useRef(null);
 
@@ -21,12 +43,62 @@ const MessageInput = ({ onSendMessage, replyTo, onCancelReply }) => {
     onSendMessage(message, file);
     setMessage('');
     setFile(null);
+    setTemplateState({ query: '', tokenStart: 0, tokenEnd: 0, selectedIndex: 0 });
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
   };
 
+  const normalizedQuery = templateState.query.replace(/^\//, '').toLowerCase();
+  const matchingTemplates = normalizedQuery
+    ? templates.filter((template) => {
+        const shortcut = String(template.shortcut || '').replace(/^\//, '').toLowerCase();
+        const name = String(template.name || '').toLowerCase();
+        return shortcut.includes(normalizedQuery) || name.includes(normalizedQuery);
+      }).slice(0, 6)
+    : [];
+
+  const applyTemplate = (template) => {
+    const prefix = message.slice(0, templateState.tokenStart);
+    const suffix = message.slice(templateState.tokenEnd);
+    const needsLeadingSpace = prefix && !/\s$/.test(prefix);
+    const nextMessage = `${prefix}${needsLeadingSpace ? ' ' : ''}${template.content}${suffix}`;
+    setMessage(nextMessage);
+    setTemplateState({ query: '', tokenStart: 0, tokenEnd: 0, selectedIndex: 0 });
+
+    requestAnimationFrame(() => {
+      if (textInputRef.current) {
+        textInputRef.current.focus();
+        const caretPosition = (prefix + (needsLeadingSpace ? ' ' : '') + template.content).length;
+        textInputRef.current.selectionStart = caretPosition;
+        textInputRef.current.selectionEnd = caretPosition;
+        textInputRef.current.style.height = 'auto';
+        textInputRef.current.style.height = `${textInputRef.current.scrollHeight}px`;
+      }
+    });
+  };
+
   const handleKeyDown = (e) => {
+    if (matchingTemplates.length > 0) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setTemplateState((prev) => ({ ...prev, selectedIndex: (prev.selectedIndex + 1) % matchingTemplates.length }));
+        return;
+      }
+
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setTemplateState((prev) => ({ ...prev, selectedIndex: (prev.selectedIndex - 1 + matchingTemplates.length) % matchingTemplates.length }));
+        return;
+      }
+
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        applyTemplate(matchingTemplates[templateState.selectedIndex] || matchingTemplates[0]);
+        return;
+      }
+    }
+
     if (e.key === 'Enter') {
       if (e.shiftKey || e.ctrlKey) {
         if (e.ctrlKey) {
@@ -43,6 +115,11 @@ const MessageInput = ({ onSendMessage, replyTo, onCancelReply }) => {
           }, 0);
         }
       } else {
+        if (matchingTemplates.length > 0) {
+          e.preventDefault();
+          applyTemplate(matchingTemplates[templateState.selectedIndex] || matchingTemplates[0]);
+          return;
+        }
         e.preventDefault();
         handleSubmit(e);
         if (e.target) {
@@ -86,6 +163,32 @@ const MessageInput = ({ onSendMessage, replyTo, onCancelReply }) => {
           </button>
         </div>
       )}
+
+      {matchingTemplates.length > 0 && (
+        <div style={styles.templateDropdown}>
+          {matchingTemplates.map((template, index) => (
+            <button
+              key={template.id}
+              type="button"
+              style={{
+                ...styles.templateOption,
+                ...(index === templateState.selectedIndex ? styles.templateOptionActive : {})
+              }}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                applyTemplate(template);
+              }}
+            >
+              <div style={styles.templateShortcutRow}>
+                <BsCardText size={14} color="var(--brand-primary)" />
+                <span style={styles.templateShortcut}>{template.shortcut}</span>
+              </div>
+              <div style={styles.templateLabel}>{template.name}</div>
+              <div style={styles.templateSnippet}>{template.content}</div>
+            </button>
+          ))}
+        </div>
+      )}
       
       <form onSubmit={handleSubmit} style={styles.inputArea}>
         <input
@@ -107,8 +210,24 @@ const MessageInput = ({ onSendMessage, replyTo, onCancelReply }) => {
           value={message}
           onChange={(e) => {
             setMessage(e.target.value);
+            const nextState = extractTemplateQuery(e.target.value, e.target.selectionStart);
+            setTemplateState(nextState ? {
+              query: nextState.token,
+              tokenStart: nextState.tokenStart,
+              tokenEnd: nextState.tokenEnd,
+              selectedIndex: 0
+            } : { query: '', tokenStart: 0, tokenEnd: 0, selectedIndex: 0 });
             e.target.style.height = 'auto';
             e.target.style.height = (e.target.scrollHeight) + 'px';
+          }}
+          onClick={(e) => {
+            const nextState = extractTemplateQuery(e.target.value, e.target.selectionStart);
+            setTemplateState(nextState ? {
+              query: nextState.token,
+              tokenStart: nextState.tokenStart,
+              tokenEnd: nextState.tokenEnd,
+              selectedIndex: 0
+            } : { query: '', tokenStart: 0, tokenEnd: 0, selectedIndex: 0 });
           }}
           onKeyDown={handleKeyDown}
           placeholder="Type a message..."
@@ -188,6 +307,54 @@ const styles = {
     borderRadius: '8px',
     marginBottom: '0.5rem',
     border: '1px solid var(--border-color)'
+  },
+  templateDropdown: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '0.35rem',
+    marginBottom: '0.5rem',
+    backgroundColor: 'white',
+    border: '1px solid var(--border-color)',
+    borderRadius: '12px',
+    padding: '0.5rem',
+    boxShadow: '0 8px 24px rgba(15, 23, 42, 0.08)',
+    maxHeight: '260px',
+    overflowY: 'auto'
+  },
+  templateOption: {
+    textAlign: 'left',
+    background: 'none',
+    border: 'none',
+    borderRadius: '10px',
+    padding: '0.65rem 0.75rem',
+    cursor: 'pointer'
+  },
+  templateOptionActive: {
+    backgroundColor: 'var(--bg-secondary)'
+  },
+  templateShortcutRow: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '0.45rem'
+  },
+  templateShortcut: {
+    color: 'var(--brand-primary)',
+    fontWeight: 700,
+    fontSize: '0.875rem'
+  },
+  templateLabel: {
+    marginTop: '0.25rem',
+    color: 'var(--text-primary)',
+    fontSize: '0.8125rem',
+    fontWeight: 600
+  },
+  templateSnippet: {
+    marginTop: '0.2rem',
+    color: 'var(--text-secondary)',
+    fontSize: '0.8125rem',
+    whiteSpace: 'nowrap',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis'
   },
   fileInfo: {
     display: 'flex',

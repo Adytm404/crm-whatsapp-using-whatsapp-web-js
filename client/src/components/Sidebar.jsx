@@ -59,10 +59,18 @@ const Sidebar = ({ devices, activeDeviceId, isMobile, isOpen, onClose, isCollaps
             <BsEnvelope size={18} />
             {!isCollapsed && "Inbox"}
           </NavLink>
-          <div style={{...styles.navLinkDisabled, justifyContent: isCollapsed ? 'center' : 'flex-start'}} title="Templates">
+          <NavLink
+            to="/chat-templates"
+            style={({ isActive }) => ({
+              ...styles.navLink,
+              ...(isActive ? styles.navLinkActive : {}),
+              justifyContent: isCollapsed ? 'center' : 'flex-start'
+            })}
+            title="Templates"
+          >
             <BsCardText size={18} />
             {!isCollapsed && "Templates"}
-          </div>
+          </NavLink>
           <NavLink
             to="/broadcast"
             style={({ isActive }) => ({

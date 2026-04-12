@@ -9,6 +9,7 @@ server/data/devices.json
 server/data/chat-cache/
 server/data/auto-responders.json
 server/data/auto-responder-logs.json
+server/data/chat-templates.json
 server/uploads/
 server/media/
 

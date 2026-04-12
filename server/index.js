@@ -11,6 +11,7 @@ const { router: broadcastRouter } = require('./routes/broadcast');
 const deviceRouter = require('./routes/device');
 const dashboardRouter = require('./routes/dashboard');
 const autoResponderRouter = require('./routes/autoResponder');
+const chatTemplatesRouter = require('./routes/chatTemplates');
 
 const app = express();
 const server = http.createServer(app);
@@ -60,6 +61,7 @@ app.use('/api/broadcast', broadcastRouter);
 app.use('/api/device', deviceRouter);
 app.use('/api/dashboard', dashboardRouter);
 app.use('/api/auto-responders', autoResponderRouter);
+app.use('/api/chat-templates', chatTemplatesRouter);
 
 // Socket.IO connection
 io.on('connection', (socket) => {
