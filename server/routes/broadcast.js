@@ -3,6 +3,11 @@ const multer = require('multer');
 const path = require('path');
 const { MessageMedia } = require('whatsapp-web.js');
 const { getClient } = require('../whatsapp');
+const {
+  extractDigits,
+  extractPhoneNumbersFromText,
+  resolveWhatsAppContactNumber
+} = require('../phoneNumbers');
 
 const router = express.Router();
 
@@ -23,21 +28,8 @@ const upload = multer({ storage, limits: { fileSize: 64 * 1024 * 1024 } });
 const activeBroadcasts = new Map();
 const getActiveBroadcasts = () => activeBroadcasts;
 
-function extractDigits(value) {
-  return String(value || '').replace(/[^0-9]/g, '');
-}
-
 function isImportablePhoneNumber(digits) {
-  if (!/^\d{8,15}$/.test(digits)) {
-    return false;
-  }
-
-  // WA LID users often look like 100xxxxxxxxxxxx and are not dialable phone numbers.
-  if (/^100\d{9,}$/.test(digits)) {
-    return false;
-  }
-
-  return true;
+  return /^62\d{8,13}$/.test(String(digits || ''));
 }
 
 function isDirectChatId(value) {
@@ -45,7 +37,14 @@ function isDirectChatId(value) {
 }
 
 async function collectSessionNumbers(client) {
-  const numbers = new Set();
+  const details = await inspectSessionNumbers(client);
+  return Array.from(new Set(
+    details.filter((item) => item.resolvedNumber).map((item) => item.resolvedNumber)
+  )).sort();
+}
+
+async function inspectSessionNumbers(client) {
+  const items = [];
 
   try {
     const chats = await client.getChats();
@@ -55,15 +54,52 @@ async function collectSessionNumbers(client) {
       }
 
       const chatId = String(chat.id?._serialized || '').trim();
-      if (isDirectChatId(chatId)) {
-        numbers.add(chatId);
-      }
+      const contact = await chat.getContact().catch(() => null);
+      let formattedNumber = null;
+
+      try {
+        formattedNumber = await client.getFormattedNumber(chatId);
+      } catch (e) {}
+
+      const textValues = [
+        chat.name,
+        contact?.pushname,
+        contact?.name,
+        contact?.shortName,
+        contact?.verifiedName,
+        formattedNumber
+      ].filter(Boolean);
+
+      const textCandidates = textValues.flatMap((value) => extractPhoneNumbersFromText(value));
+      const resolvedNumber = resolveWhatsAppContactNumber({
+        chatId,
+        contactNumber: contact?.number,
+        formattedNumber,
+        textValues
+      });
+
+      items.push({
+        chatId,
+        chatName: chat.name || null,
+        contactName: contact?.name || null,
+        pushname: contact?.pushname || null,
+        shortName: contact?.shortName || null,
+        verifiedName: contact?.verifiedName || null,
+        contactNumber: extractDigits(contact?.number) || null,
+        formattedNumber: extractDigits(formattedNumber) || null,
+        textCandidates,
+        resolvedNumber: resolvedNumber && isImportablePhoneNumber(resolvedNumber) ? resolvedNumber : null
+      });
     }
   } catch (error) {
     console.error('Error collecting broadcast chats:', error.message);
   }
 
-  return Array.from(numbers).sort();
+  return items.sort((a, b) => {
+    if (a.resolvedNumber && !b.resolvedNumber) return -1;
+    if (!a.resolvedNumber && b.resolvedNumber) return 1;
+    return String(a.chatName || '').localeCompare(String(b.chatName || ''));
+  });
 }
 
 // POST /api/broadcast/send
@@ -150,6 +186,28 @@ router.get('/import-session', async (req, res) => {
     res.json({ numbers, total: numbers.length });
   } catch (error) {
     console.error('Error importing session numbers:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+router.get('/import-session-debug', async (req, res) => {
+  try {
+    const deviceId = req.query.deviceId;
+    if (!deviceId) return res.status(400).json({ error: 'deviceId is required' });
+
+    const client = getClient(deviceId);
+    if (!client) {
+      return res.status(400).json({ error: 'WhatsApp not connected' });
+    }
+
+    const items = await inspectSessionNumbers(client);
+    res.json({
+      total: items.length,
+      resolved: items.filter((item) => item.resolvedNumber).length,
+      items
+    });
+  } catch (error) {
+    console.error('Error debugging session numbers:', error);
     res.status(500).json({ error: error.message });
   }
 });

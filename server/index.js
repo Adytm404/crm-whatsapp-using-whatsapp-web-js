@@ -10,8 +10,12 @@ const messagesRouter = require('./routes/messages');
 const { router: broadcastRouter } = require('./routes/broadcast');
 const deviceRouter = require('./routes/device');
 const dashboardRouter = require('./routes/dashboard');
+const pipelineRouter = require('./routes/pipelines');
 const autoResponderRouter = require('./routes/autoResponder');
 const chatTemplatesRouter = require('./routes/chatTemplates');
+const aiSettingsRouter = require('./routes/aiSettings');
+const aiChatbotsRouter = require('./routes/aiChatbots');
+const aiKnowledgeBasesRouter = require('./routes/aiKnowledgeBases');
 
 const app = express();
 const server = http.createServer(app);
@@ -60,8 +64,12 @@ app.use('/api/chats', messagesRouter);
 app.use('/api/broadcast', broadcastRouter);
 app.use('/api/device', deviceRouter);
 app.use('/api/dashboard', dashboardRouter);
+app.use('/api/pipelines', pipelineRouter);
 app.use('/api/auto-responders', autoResponderRouter);
 app.use('/api/chat-templates', chatTemplatesRouter);
+app.use('/api/ai-settings', aiSettingsRouter);
+app.use('/api/ai-chatbots', aiChatbotsRouter);
+app.use('/api/ai-knowledge-bases', aiKnowledgeBasesRouter);
 
 // Socket.IO connection
 io.on('connection', (socket) => {

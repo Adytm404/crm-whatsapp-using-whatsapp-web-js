@@ -3,6 +3,7 @@ const multer = require('multer');
 const path = require('path');
 const { MessageMedia } = require('whatsapp-web.js');
 const { getClient, getMessagesStore, getChatsStore, persistDeviceStores } = require('../whatsapp');
+const { resolveWhatsAppContactNumber, formatPhoneNumber } = require('../phoneNumbers');
 
 const router = express.Router();
 
@@ -22,10 +23,6 @@ const upload = multer({
   limits: { fileSize: 64 * 1024 * 1024 } // 64MB limit
 });
 
-function extractDigits(value) {
-  return String(value || '').replace(/[^0-9]/g, '');
-}
-
 async function buildChatSummary(client, chatId, contact, existingChat = null) {
   let profilePic = existingChat?.profilePic || null;
   if (!profilePic && contact?.id?._serialized) {
@@ -37,7 +34,12 @@ async function buildChatSummary(client, chatId, contact, existingChat = null) {
     formattedPhoneNumber = await client.getFormattedNumber(chatId);
   } catch (e) {}
 
-  const phoneNumber = extractDigits(contact?.number) || extractDigits(formattedPhoneNumber) || extractDigits(chatId) || null;
+  const phoneNumber = resolveWhatsAppContactNumber({
+    chatId,
+    contactNumber: contact?.number,
+    formattedNumber: formattedPhoneNumber,
+    textValues: [contact?.pushname, contact?.name, contact?.shortName, contact?.verifiedName, existingChat?.name]
+  });
   const displayName = contact?.pushname || contact?.name || existingChat?.name || (phoneNumber ? `+${phoneNumber}` : chatId);
 
   return {
@@ -45,7 +47,8 @@ async function buildChatSummary(client, chatId, contact, existingChat = null) {
     name: displayName,
     isGroup: false,
     phoneNumber,
-    formattedPhoneNumber: formattedPhoneNumber || (phoneNumber ? `+${phoneNumber}` : null),
+    formattedPhoneNumber: formatPhoneNumber(phoneNumber),
+    pipeline: existingChat?.pipeline || null,
     unreadCount: existingChat?.unreadCount || 0,
     lastMessage: existingChat?.lastMessage || null,
     timestamp: existingChat?.timestamp || 0,

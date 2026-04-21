@@ -1,17 +1,40 @@
-import React, { useState, useEffect } from 'react';
-import { BsPhone, BsExclamationTriangle, BsCheckCircle, BsList, BsPlus, BsTrash } from 'react-icons/bs';
+import React, { useEffect, useState } from 'react';
+import { BsPhone, BsExclamationTriangle, BsCheckCircle, BsList, BsPlus, BsTrash, BsRobot } from 'react-icons/bs';
 import api from '../services/api';
-import socket from '../services/socket';
 import QRCode from '../components/QRCode';
 import Modal from '../components/Modal';
 
 const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
   const [loading, setLoading] = useState(false);
+  const [savingAiSettings, setSavingAiSettings] = useState(false);
   const [newDeviceName, setNewDeviceName] = useState('');
   const [showAddForm, setShowAddForm] = useState(false);
+  const [activeTab, setActiveTab] = useState('devices');
+  const [aiSettings, setAiSettings] = useState({
+    baseURL: '',
+    apiKey: '',
+    model: ''
+  });
   const [modal, setModal] = useState({ isOpen: false, type: 'alert', title: '', message: '', onConfirm: null });
 
-  const closeModal = () => setModal(prev => ({ ...prev, isOpen: false }));
+  const closeModal = () => setModal((prev) => ({ ...prev, isOpen: false }));
+
+  useEffect(() => {
+    const fetchAiSettings = async () => {
+      try {
+        const res = await api.get('/ai-settings');
+        setAiSettings({
+          baseURL: res.data?.baseURL || '',
+          apiKey: res.data?.apiKey || '',
+          model: res.data?.model || ''
+        });
+      } catch (error) {
+        console.error('Error fetching AI settings:', error);
+      }
+    };
+
+    fetchAiSettings();
+  }, []);
 
   const handleConnect = async (id) => {
     try {
@@ -94,7 +117,6 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
       await api.post('/device/create', { name: newDeviceName });
       setNewDeviceName('');
       setShowAddForm(false);
-      // Let socket device_list_updated update the list
     } catch (error) {
       console.error('Error adding device:', error);
       setModal({
@@ -109,178 +131,283 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
     }
   };
 
+  const handleSaveAiSettings = async (event) => {
+    event.preventDefault();
+
+    try {
+      setSavingAiSettings(true);
+      const res = await api.put('/ai-settings', aiSettings);
+      setAiSettings({
+        baseURL: res.data?.baseURL || '',
+        apiKey: res.data?.apiKey || '',
+        model: res.data?.model || ''
+      });
+      setModal({
+        isOpen: true,
+        type: 'success',
+        title: 'Saved',
+        message: 'AI credentials have been updated.',
+        onConfirm: closeModal
+      });
+    } catch (error) {
+      setModal({
+        isOpen: true,
+        type: 'danger',
+        title: 'Save Failed',
+        message: error.response?.data?.error || 'Failed to save AI credentials.',
+        onConfirm: closeModal
+      });
+    } finally {
+      setSavingAiSettings(false);
+    }
+  };
+
+  const renderDeviceTab = () => (
+    <div style={{ ...styles.grid, gridTemplateColumns: isMobile ? '1fr' : 'repeat(auto-fit, minmax(400px, 1fr))' }}>
+      <div className="card">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
+          <h3 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', margin: 0 }}>
+            <BsPhone color="var(--brand-primary)" /> WhatsApp Devices
+          </h3>
+          {!showAddForm && (
+            <button className="btn btn-primary" onClick={() => setShowAddForm(true)} style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', padding: '0.5rem 1rem' }}>
+              <BsPlus size={18} /> Add Device
+            </button>
+          )}
+        </div>
+
+        {showAddForm && (
+          <form onSubmit={handleAddDevice} style={{ marginBottom: '2rem', padding: '1rem', backgroundColor: 'var(--bg-tertiary)', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
+            <h4 style={{ marginTop: 0, marginBottom: '1rem', fontSize: '1rem' }}>Add New Device</h4>
+            <div className="input-group">
+              <label className="input-label">Device Tag/Name</label>
+              <input
+                type="text"
+                className="input-field"
+                placeholder="e.g. WhatsApp Kantor"
+                value={newDeviceName}
+                onChange={(e) => setNewDeviceName(e.target.value)}
+                autoFocus
+              />
+            </div>
+            <div style={{ display: 'flex', gap: '1rem' }}>
+              <button type="submit" className="btn btn-primary" disabled={loading || !newDeviceName.trim()}>Save</button>
+              <button type="button" className="btn btn-outline" onClick={() => setShowAddForm(false)}>Cancel</button>
+            </div>
+          </form>
+        )}
+
+        {devices.length === 0 && !showAddForm ? (
+          <div style={styles.emptyStateContainer}>
+            <div style={styles.iconContainer}>
+              <BsPhone size={48} color="var(--text-muted)" />
+            </div>
+            <h3>No Devices Configured</h3>
+            <p className="text-muted" style={{ textAlign: 'center', marginBottom: '1.5rem' }}>
+              Add your first WhatsApp device tag to get started.
+            </p>
+            <button className="btn btn-primary" onClick={() => setShowAddForm(true)} style={{ padding: '0.75rem 1.5rem', fontSize: '1rem' }}>
+              Configure Device
+            </button>
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+            {devices.map((device) => (
+              <div key={device.id} style={{ border: '1px solid var(--border-color)', borderRadius: '12px', padding: '1.5rem', backgroundColor: device.status === 'connected' ? '#f0fdf4' : 'white' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+                  <h4 style={{ margin: 0, fontSize: '1.125rem' }}>{device.name}</h4>
+                  <button className="btn btn-outline" style={{ padding: '0.25rem 0.5rem', color: 'var(--danger)', borderColor: 'var(--danger)' }} onClick={() => handleDelete(device.id)} title="Delete Device">
+                    <BsTrash />
+                  </button>
+                </div>
+
+                {device.status === 'connected' ? (
+                  <div>
+                    <div className="alert" style={{ backgroundColor: '#d1fae5', color: '#065f46', border: '1px solid #10b981', padding: '0.5rem 1rem', marginBottom: '1rem' }}>
+                      <BsCheckCircle size={18} />
+                      <strong style={{ marginLeft: '0.5rem' }}>Connected</strong>
+                    </div>
+                    <div style={styles.infoCard}>
+                      <div style={styles.infoRow}>
+                        <span className="text-muted">Pushname</span>
+                        <span style={{ fontWeight: 600 }}>{device.info?.pushname || '-'}</span>
+                      </div>
+                      <div style={{ ...styles.infoRow, borderBottom: 'none' }}>
+                        <span className="text-muted">Phone Number</span>
+                        <span style={{ fontWeight: 600 }}>+{device.info?.phone || '-'}</span>
+                      </div>
+                    </div>
+                    <button
+                      className="btn btn-outline"
+                      onClick={() => handleDisconnect(device.id)}
+                      disabled={loading}
+                      style={{ marginTop: '1rem', width: '100%', borderColor: 'var(--danger)', color: 'var(--danger)' }}
+                    >
+                      Disconnect / Logout
+                    </button>
+                  </div>
+                ) : device.status === 'connecting' ? (
+                  <div style={styles.emptyStateContainer}>
+                    <div className="spinner" style={styles.spinner}></div>
+                    <h4>Initializing...</h4>
+                    <p className="text-muted" style={{ fontSize: '0.875rem' }}>Starting WhatsApp client, please wait...</p>
+                  </div>
+                ) : device.status === 'qr_pending' ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+                    <div className="alert alert-warning" style={{ width: '100%', padding: '0.5rem 1rem', marginBottom: '1rem' }}>
+                      <BsExclamationTriangle size={18} />
+                      <span style={{ marginLeft: '0.5rem' }}>Scan the QR Code Below</span>
+                    </div>
+                    {device.qr ? (
+                      <QRCode qrUrl={device.qr} />
+                    ) : (
+                      <div style={styles.emptyStateContainer}>
+                        <div className="spinner" style={styles.spinner}></div>
+                        <p className="text-muted" style={{ fontSize: '0.875rem' }}>Generating QR Code...</p>
+                      </div>
+                    )}
+                    <button className="btn btn-outline" onClick={() => handleDisconnect(device.id)} disabled={loading} style={{ marginTop: '1rem', width: '100%' }}>
+                      Cancel Connection
+                    </button>
+                  </div>
+                ) : (
+                  <div style={{ textAlign: 'center', padding: '1rem 0' }}>
+                    <p className="text-muted" style={{ marginBottom: '1rem', fontSize: '0.875rem' }}>
+                      Device is disconnected. Click below to generate a QR code and connect.
+                    </p>
+                    <button className="btn btn-primary" onClick={() => handleConnect(device.id)} disabled={loading} style={{ width: '100%' }}>
+                      Connect Device
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="card">
+        <h3 style={{ marginBottom: '1.5rem' }}>About Multi-Device</h3>
+        <p className="text-muted" style={{ marginBottom: '1rem', lineHeight: '1.6' }}>
+          This CRM supports managing multiple WhatsApp accounts concurrently. Each device creates its own isolated browser session securely stored in the backend.
+        </p>
+        <div className="alert alert-warning" style={{ alignItems: 'flex-start' }}>
+          <BsExclamationTriangle size={20} style={{ marginTop: '0.25rem', flexShrink: 0 }} />
+          <div>
+            <strong style={{ display: 'block', marginBottom: '0.25rem' }}>Important Note on Memory</strong>
+            <p style={{ fontSize: '0.875rem', marginTop: 0, marginBottom: 0 }}>
+              Each active WhatsApp device instance consumes approximately 150-300MB of RAM. Running too many devices simultaneously on a low-end server may cause crashes.
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+
+  const renderAiSettingsTab = () => (
+    <div style={{ ...styles.grid, gridTemplateColumns: isMobile ? '1fr' : 'minmax(0, 2fr) minmax(320px, 1fr)' }}>
+      <div className="card">
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '1.5rem' }}>
+          <BsRobot color="var(--brand-primary)" size={20} />
+          <div>
+            <h3 style={{ margin: 0 }}>AI Credentials</h3>
+            <p className="text-muted" style={{ margin: '0.35rem 0 0 0', fontSize: '0.875rem' }}>
+              Configure OpenAI SDK compatible credentials used by the AI chatbot route.
+            </p>
+          </div>
+        </div>
+
+        <form onSubmit={handleSaveAiSettings}>
+          <div className="input-group">
+            <label className="input-label">Base URL</label>
+            <input
+              type="text"
+              className="input-field"
+              placeholder="https://api.openai.com/v1"
+              value={aiSettings.baseURL}
+              onChange={(e) => setAiSettings((prev) => ({ ...prev, baseURL: e.target.value }))}
+            />
+            <small style={styles.helpText}>Leave empty to use default OpenAI endpoint, or fill with another OpenAI SDK compatible URL.</small>
+          </div>
+
+          <div className="input-group">
+            <label className="input-label">API Key</label>
+            <input
+              type="password"
+              className="input-field"
+              placeholder="sk-..."
+              value={aiSettings.apiKey}
+              onChange={(e) => setAiSettings((prev) => ({ ...prev, apiKey: e.target.value }))}
+            />
+          </div>
+
+          <div className="input-group">
+            <label className="input-label">Model</label>
+            <input
+              type="text"
+              className="input-field"
+              placeholder="gpt-4o-mini"
+              value={aiSettings.model}
+              onChange={(e) => setAiSettings((prev) => ({ ...prev, model: e.target.value }))}
+            />
+          </div>
+
+          <div style={{ display: 'flex', gap: '0.75rem' }}>
+            <button type="submit" className="btn btn-primary" disabled={savingAiSettings}>
+              {savingAiSettings ? 'Saving...' : 'Save AI Credentials'}
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <div className="card">
+        <h3 style={{ marginBottom: '1rem' }}>Usage Notes</h3>
+        <div style={styles.tipBox}>
+          <strong>Supported provider</strong>
+          <span>Any LLM provider that is compatible with the OpenAI SDK and chat completion API.</span>
+        </div>
+        <div style={styles.tipBox}>
+          <strong>Used by</strong>
+          <span>The new `AI Chatbot` menu reads these credentials when generating WhatsApp replies from the configured knowledge list.</span>
+        </div>
+        <div style={styles.tipBox}>
+          <strong>Recommendation</strong>
+          <span>Use a lightweight model for faster chatbot replies and keep knowledge items focused per bot.</span>
+        </div>
+      </div>
+    </div>
+  );
+
   return (
     <div style={styles.container}>
       <div className="page-header">
-        <div style={{display: 'flex', alignItems: 'center'}}>
+        <div style={{ display: 'flex', alignItems: 'center' }}>
           {isMobile && (
-            <button className="mobile-header-btn" onClick={toggleSidebar} style={{marginRight: '1rem'}}>
+            <button className="mobile-header-btn" onClick={toggleSidebar} style={{ marginRight: '1rem' }}>
               <BsList size={28} />
             </button>
           )}
           <div>
             <h1 className="page-title">Settings</h1>
-            <p className="page-subtitle">Manage your connected WhatsApp device(s)</p>
+            <p className="page-subtitle">Manage WhatsApp devices and AI provider credentials</p>
           </div>
         </div>
       </div>
 
-      <div style={{...styles.content, padding: isMobile ? '1rem' : '2rem'}}>
-        <div style={{...styles.grid, gridTemplateColumns: isMobile ? '1fr' : 'repeat(auto-fit, minmax(400px, 1fr))'}}>
-          <div className="card">
-            <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem'}}>
-              <h3 style={{display: 'flex', alignItems: 'center', gap: '0.5rem', margin: 0}}>
-                <BsPhone color="var(--brand-primary)" /> WhatsApp Devices
-              </h3>
-              {!showAddForm && (
-                <button className="btn btn-primary" onClick={() => setShowAddForm(true)} style={{display: 'flex', alignItems: 'center', gap: '0.25rem', padding: '0.5rem 1rem'}}>
-                  <BsPlus size={18} /> Add Device
-                </button>
-              )}
-            </div>
-
-            {showAddForm && (
-              <form onSubmit={handleAddDevice} style={{marginBottom: '2rem', padding: '1rem', backgroundColor: 'var(--bg-tertiary)', borderRadius: '8px', border: '1px solid var(--border-color)'}}>
-                <h4 style={{marginTop: 0, marginBottom: '1rem', fontSize: '1rem'}}>Add New Device</h4>
-                <div className="input-group">
-                  <label className="input-label">Device Tag/Name</label>
-                  <input 
-                    type="text" 
-                    className="input-field" 
-                    placeholder="e.g. WhatsApp Kantor" 
-                    value={newDeviceName}
-                    onChange={(e) => setNewDeviceName(e.target.value)}
-                    autoFocus
-                  />
-                </div>
-                <div style={{display: 'flex', gap: '1rem'}}>
-                  <button type="submit" className="btn btn-primary" disabled={loading || !newDeviceName.trim()}>Save</button>
-                  <button type="button" className="btn btn-outline" onClick={() => setShowAddForm(false)}>Cancel</button>
-                </div>
-              </form>
-            )}
-
-            {devices.length === 0 && !showAddForm ? (
-               <div style={styles.emptyStateContainer}>
-                <div style={styles.iconContainer}>
-                  <BsPhone size={48} color="var(--text-muted)" />
-                </div>
-                <h3>No Devices Configured</h3>
-                <p className="text-muted" style={{textAlign: 'center', marginBottom: '1.5rem'}}>
-                  Add your first WhatsApp device tag to get started.
-                </p>
-                <button 
-                  className="btn btn-primary" 
-                  onClick={() => setShowAddForm(true)}
-                  style={{padding: '0.75rem 1.5rem', fontSize: '1rem'}}
-                >
-                  Configure Device
-                </button>
-              </div>
-            ) : (
-              <div style={{display: 'flex', flexDirection: 'column', gap: '1.5rem'}}>
-                {devices.map(device => (
-                  <div key={device.id} style={{border: '1px solid var(--border-color)', borderRadius: '12px', padding: '1.5rem', backgroundColor: device.status === 'connected' ? '#f0fdf4' : 'white'}}>
-                    <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem'}}>
-                      <h4 style={{margin: 0, fontSize: '1.125rem'}}>{device.name}</h4>
-                      <button className="btn btn-outline" style={{padding: '0.25rem 0.5rem', color: 'var(--danger)', borderColor: 'var(--danger)'}} onClick={() => handleDelete(device.id)} title="Delete Device">
-                        <BsTrash />
-                      </button>
-                    </div>
-
-                    {device.status === 'connected' ? (
-                      <div>
-                        <div className="alert" style={{backgroundColor: '#d1fae5', color: '#065f46', border: '1px solid #10b981', padding: '0.5rem 1rem', marginBottom: '1rem'}}>
-                          <BsCheckCircle size={18} />
-                          <strong style={{marginLeft: '0.5rem'}}>Connected</strong>
-                        </div>
-                        <div style={styles.infoCard}>
-                          <div style={styles.infoRow}>
-                            <span className="text-muted">Pushname</span>
-                            <span style={{fontWeight: 600}}>{device.info?.pushname || '-'}</span>
-                          </div>
-                          <div style={{...styles.infoRow, borderBottom: 'none'}}>
-                            <span className="text-muted">Phone Number</span>
-                            <span style={{fontWeight: 600}}>+{device.info?.phone || '-'}</span>
-                          </div>
-                        </div>
-                        <button 
-                          className="btn btn-outline" 
-                          onClick={() => handleDisconnect(device.id)}
-                          disabled={loading}
-                          style={{marginTop: '1rem', width: '100%', borderColor: 'var(--danger)', color: 'var(--danger)'}}
-                        >
-                          Disconnect / Logout
-                        </button>
-                      </div>
-                    ) : device.status === 'connecting' ? (
-                      <div style={styles.emptyStateContainer}>
-                        <div className="spinner" style={styles.spinner}></div>
-                        <h4>Initializing...</h4>
-                        <p className="text-muted" style={{fontSize: '0.875rem'}}>Starting WhatsApp client, please wait...</p>
-                      </div>
-                    ) : device.status === 'qr_pending' ? (
-                      <div style={{display: 'flex', flexDirection: 'column', alignItems: 'center'}}>
-                        <div className="alert alert-warning" style={{width: '100%', padding: '0.5rem 1rem', marginBottom: '1rem'}}>
-                          <BsExclamationTriangle size={18} />
-                          <span style={{marginLeft: '0.5rem'}}>Scan the QR Code Below</span>
-                        </div>
-                        {device.qr ? (
-                          <QRCode qrUrl={device.qr} />
-                        ) : (
-                          <div style={styles.emptyStateContainer}>
-                            <div className="spinner" style={styles.spinner}></div>
-                            <p className="text-muted" style={{fontSize: '0.875rem'}}>Generating QR Code...</p>
-                          </div>
-                        )}
-                        <button 
-                          className="btn btn-outline" 
-                          onClick={() => handleDisconnect(device.id)}
-                          disabled={loading}
-                          style={{marginTop: '1rem', width: '100%'}}
-                        >
-                          Cancel Connection
-                        </button>
-                      </div>
-                    ) : (
-                      <div style={{textAlign: 'center', padding: '1rem 0'}}>
-                        <p className="text-muted" style={{marginBottom: '1rem', fontSize: '0.875rem'}}>
-                          Device is disconnected. Click below to generate a QR code and connect.
-                        </p>
-                        <button 
-                          className="btn btn-primary" 
-                          onClick={() => handleConnect(device.id)}
-                          disabled={loading}
-                          style={{width: '100%'}}
-                        >
-                          Connect Device
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="card">
-            <h3 style={{marginBottom: '1.5rem'}}>About Multi-Device</h3>
-            <p className="text-muted" style={{marginBottom: '1rem', lineHeight: '1.6'}}>
-              This CRM supports managing multiple WhatsApp accounts concurrently. Each device creates its own isolated browser session securely stored in the backend.
-            </p>
-            <div className="alert alert-warning" style={{alignItems: 'flex-start'}}>
-              <BsExclamationTriangle size={20} style={{marginTop: '0.25rem', flexShrink: 0}} />
-              <div>
-                <strong style={{display: 'block', marginBottom: '0.25rem'}}>Important Note on Memory</strong>
-                <p style={{fontSize: '0.875rem', marginTop: 0, marginBottom: 0}}>
-                  Each active WhatsApp device instance consumes approximately 150-300MB of RAM. Running too many devices simultaneously on a low-end server may cause crashes.
-                </p>
-              </div>
-            </div>
-          </div>
+      <div style={{ ...styles.content, padding: isMobile ? '1rem' : '2rem' }}>
+        <div style={styles.tabRow}>
+          <button className={`btn ${activeTab === 'devices' ? 'btn-primary' : 'btn-outline'}`} onClick={() => setActiveTab('devices')}>
+            <BsPhone /> Devices
+          </button>
+          <button className={`btn ${activeTab === 'ai' ? 'btn-primary' : 'btn-outline'}`} onClick={() => setActiveTab('ai')}>
+            <BsRobot /> AI Credentials
+          </button>
         </div>
+
+        {activeTab === 'devices' ? renderDeviceTab() : renderAiSettingsTab()}
       </div>
-      <Modal 
+
+      <Modal
         isOpen={modal.isOpen}
         type={modal.type}
         title={modal.title}
@@ -288,6 +415,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
         onConfirm={modal.onConfirm || closeModal}
         onCancel={closeModal}
       />
+
       <style>{`
         .spinner {
           width: 24px;
@@ -318,6 +446,12 @@ const styles = {
     maxWidth: '1200px',
     margin: '0 auto',
     width: '100%'
+  },
+  tabRow: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    gap: '0.75rem',
+    marginBottom: '1.5rem'
   },
   grid: {
     display: 'grid',
@@ -356,6 +490,22 @@ const styles = {
   },
   spinner: {
     marginBottom: '1rem'
+  },
+  helpText: {
+    display: 'block',
+    marginTop: '0.35rem',
+    color: 'var(--text-muted)'
+  },
+  tipBox: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '0.35rem',
+    padding: '0.9rem 1rem',
+    borderRadius: '10px',
+    backgroundColor: '#f8fafc',
+    border: '1px solid var(--border-color)',
+    marginBottom: '0.75rem',
+    fontSize: '0.875rem'
   }
 };
 

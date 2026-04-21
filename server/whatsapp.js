@@ -3,6 +3,8 @@ const qrcode = require('qrcode');
 const path = require('path');
 const fs = require('fs');
 const { findMatchingAutoResponder, recordAutoResponse } = require('./autoResponder');
+const { findMatchingAiChatbot, generateAiReply } = require('./aiChatbots');
+const { resolveWhatsAppContactNumber, formatPhoneNumber } = require('./phoneNumbers');
 
 let io = null;
 
@@ -193,20 +195,29 @@ async function resolveChatPhoneNumber(client, chatId, contact, isGroup) {
     return { phoneNumber: null, formattedPhoneNumber: null };
   }
 
-  const rawContactNumber = String(contact?.number || '').replace(/[^0-9]/g, '');
-  let formattedPhoneNumber = rawContactNumber ? `+${rawContactNumber}` : null;
+  let formattedNumber = null;
 
-  if (!formattedPhoneNumber) {
-    try {
-      formattedPhoneNumber = await client.getFormattedNumber(chatId);
-    } catch (e) {}
+  try {
+    formattedNumber = await client.getFormattedNumber(chatId);
+  } catch (e) {}
+
+  const phoneNumber = resolveWhatsAppContactNumber({
+    chatId,
+    contactNumber: contact?.number,
+    formattedNumber,
+    textValues: [contact?.pushname, contact?.name, contact?.shortName, contact?.verifiedName]
+  });
+
+  if (!phoneNumber) {
+    return {
+      phoneNumber: null,
+      formattedPhoneNumber: null
+    };
   }
-
-  const phoneNumber = rawContactNumber || String(formattedPhoneNumber || '').replace(/[^0-9]/g, '') || null;
 
   return {
     phoneNumber,
-    formattedPhoneNumber: formattedPhoneNumber || (phoneNumber ? `+${phoneNumber}` : null)
+    formattedPhoneNumber: formatPhoneNumber(phoneNumber)
   };
 }
 
@@ -460,6 +471,7 @@ async function handleIncomingMessage(deviceId, msg) {
   const profilePicUrl = contact ? await device.client.getProfilePicUrl(contact.id._serialized).catch(() => null) : null;
   
   if (chat) {
+    const existingChat = device.chatsStore.get(chatId) || null;
     const { phoneNumber, formattedPhoneNumber } = await resolveChatPhoneNumber(device.client, chatId, contact, chat.isGroup);
 
     device.chatsStore.set(chatId, {
@@ -468,6 +480,7 @@ async function handleIncomingMessage(deviceId, msg) {
       isGroup: chat.isGroup,
       phoneNumber,
       formattedPhoneNumber,
+      pipeline: existingChat?.pipeline || null,
       unreadCount: chat.unreadCount,
       lastMessage: messageData,
       timestamp: msg.timestamp,
@@ -485,8 +498,11 @@ async function handleIncomingMessage(deviceId, msg) {
   if (!msg.fromMe) {
     try {
       const autoResponder = findMatchingAutoResponder(deviceId, msg);
-      if (autoResponder) {
-        if (autoResponder.enableTyping !== false) {
+      const aiChatbot = autoResponder ? null : findMatchingAiChatbot(deviceId, msg);
+      const responder = autoResponder || aiChatbot;
+
+      if (responder) {
+        if (responder.enableTyping !== false) {
           try {
             const chat = await device.client.getChatById(chatId);
             await chat.sendStateTyping();
@@ -495,7 +511,7 @@ async function handleIncomingMessage(deviceId, msg) {
           } catch (typingError) {}
         }
 
-        if (autoResponder.media?.path) {
+        if (autoResponder?.media?.path) {
           const media = MessageMedia.fromFilePath(autoResponder.media.path);
           if (autoResponder.messageMode === 'separate') {
             await msg.reply(media);
@@ -507,14 +523,22 @@ async function handleIncomingMessage(deviceId, msg) {
               caption: autoResponder.replyText || undefined
             });
           }
-        } else if (autoResponder.replyText) {
+        } else if (autoResponder?.replyText) {
           await msg.reply(autoResponder.replyText);
         }
 
-        recordAutoResponse(autoResponder.id, deviceId, msg.from);
+        if (autoResponder) {
+          recordAutoResponse(autoResponder.id, deviceId, msg.from);
+        } else if (aiChatbot) {
+          const chatHistory = (device.messagesStore.get(chatId) || []).filter((message) => message.id !== messageData.id);
+          const aiReply = await generateAiReply(aiChatbot, msg.body, chatHistory);
+          if (aiReply) {
+            await msg.reply(aiReply);
+          }
+        }
       }
     } catch (error) {
-      console.error('Error processing auto responder:', error.message);
+      console.error('Error processing automated reply:', error.message);
     }
   }
 }
@@ -529,6 +553,7 @@ async function loadChats(deviceId) {
     
     let chatIndex = 0;
     for (const chat of chats) {
+      const existingChat = device.chatsStore.get(chat.id._serialized) || null;
       const contact = await chat.getContact().catch(()=>null);
       const profilePicUrl = (contact && chatIndex < 100) ? await device.client.getProfilePicUrl(contact.id._serialized).catch(() => null) : null;
       const { phoneNumber, formattedPhoneNumber } = await resolveChatPhoneNumber(device.client, chat.id._serialized, contact, chat.isGroup);
@@ -541,6 +566,7 @@ async function loadChats(deviceId) {
         isGroup: chat.isGroup,
         phoneNumber,
         formattedPhoneNumber,
+        pipeline: existingChat?.pipeline || null,
         unreadCount: chat.unreadCount,
         lastMessage: lastMsg ? {
           body: lastMsg.body,

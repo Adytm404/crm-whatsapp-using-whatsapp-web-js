@@ -10,6 +10,7 @@ const {
 } = require('../whatsapp');
 const { deleteAutoRespondersByDevice } = require('../autoResponder');
 const { removeDeviceFromChatTemplates } = require('../chatTemplates');
+const { deleteAiChatbotsByDevice } = require('../aiChatbots');
 
 const router = express.Router();
 
@@ -33,6 +34,7 @@ router.delete('/:id', async (req, res) => {
     const { id } = req.params;
     deleteAutoRespondersByDevice(id);
     removeDeviceFromChatTemplates(id);
+    deleteAiChatbotsByDevice(id);
     await deleteDevice(id);
     res.json({ success: true, message: 'Device deleted' });
   } catch (error) {

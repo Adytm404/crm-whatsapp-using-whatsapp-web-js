@@ -1,0 +1,42 @@
+{
+  "device_1775884160320": [
+    {
+      "id": "pipeline_1776532843181",
+      "name": "sales",
+      "stages": [
+        {
+          "id": "chat-pertama",
+          "name": "chat pertama",
+          "color": "#2563eb"
+        },
+        {
+          "id": "brief",
+          "name": "brief",
+          "color": "#f59e0b"
+        },
+        {
+          "id": "deal",
+          "name": "deal",
+          "color": "#10b981"
+        },
+        {
+          "id": "dp",
+          "name": "dp",
+          "color": "#2563eb"
+        },
+        {
+          "id": "menghilang",
+          "name": "menghilang",
+          "color": "#f59e0b"
+        },
+        {
+          "id": "batal",
+          "name": "batal",
+          "color": "#10b981"
+        }
+      ],
+      "createdAt": 1776532843182,
+      "updatedAt": 1776532843182
+    }
+  ]
+}

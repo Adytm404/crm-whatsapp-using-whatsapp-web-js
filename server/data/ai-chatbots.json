@@ -1,0 +1,22 @@
+[
+  {
+    "id": "aibot_1776455781704_8u9kgv",
+    "name": "test",
+    "deviceId": "device_1775884160320",
+    "enabled": true,
+    "enableTyping": true,
+    "triggerType": "all",
+    "keywords": [],
+    "historyCount": 5,
+    "systemPrompt": "kamu adalah asisten ai nyanhosting, gunakan bahasa indonesia. selalu gunakan jawaban berdasarkan knowledge. gunakan bahasa yang sopan, tapi singkat langsung ke inti permasalahan dan jangan bertele tele. dilarang jawab hal selain yang tersedia pada knowledge. jika kamu tidak yakin bisa memberikan jawaban yang baik dan benar, maka arahkan ke ticket. jangan berikan step yang kamu tidak tau, jawab secukupnya berdasarkan knowledge database. kirim link dalam format raw saya, jangan berikan ()[] pada link.",
+    "fallbackMessage": "maaf saya tidak ada data untuk informasi tersebut.",
+    "knowledgeBaseId": "kb_1776455738731_0n9h70",
+    "knowledgeItems": [],
+    "scheduleType": "time",
+    "days": [],
+    "startTime": "22:00",
+    "endTime": "08:59",
+    "updatedAt": 1776534633733,
+    "createdAt": 1776455781705
+  }
+]

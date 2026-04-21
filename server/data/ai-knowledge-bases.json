@@ -1,0 +1,40 @@
+[
+  {
+    "id": "kb_1776455738731_0n9h70",
+    "name": "nyanhosting",
+    "items": [
+      {
+        "id": "item_1776455674524",
+        "title": "nameserver",
+        "content": "informasi nameserver dikirimkan ke email dengan judul \"New Account Information\", jika tidak ada maka periksa folder spam."
+      },
+      {
+        "id": "item_1776455721970_1",
+        "title": "domain",
+        "content": "bisa gunakan domain dari luar nyanhosting. bisa menggunakan domain baru atau lama."
+      },
+      {
+        "id": "item_1776456430134_2",
+        "title": "ticket",
+        "content": "Diatas jam 22:00 WIB merupakan jam offline kami, segala pesan yang masuk akan kami proses esok hari pada jam kerja. Jika mengalami masalah pada jam offline kami, Anda dapat mengirim ticket pada url: https://nyanhosting.id/member/submitticket.php."
+      },
+      {
+        "id": "item_1776534182136_3",
+        "title": "[WAJIB] whatsapp format chat",
+        "content": "Italic\nTo italicize your message, place an underscore on both sides of the text:\n_text_\nBold\nTo bold your message, place an asterisk on both sides of the text:\n*text*\nStrikethrough\nTo strikethrough your message, place a tilde on both sides of the text:\n~text~\nMonospace\nTo monospace your message, place three backticks on both sides of the text:\n```text```\nBulleted list\nTo add a bulleted list to your message, place an asterisk or hyphen and a space before each word or sentence:\n* text\n* text\nOr\n- text\n- text\nNumbered list\nTo add a numbered list to your message, place a number, period, and space before each line of text:\n1. text\n2. text\nQuote\nTo add a quote to your message, place an angle bracket and space before the text:\n> text\nInline code\nTo add inline code to your message, place a backtick on both sides of the message:\n`text`"
+      },
+      {
+        "id": "item_1776534281403_4",
+        "title": "promo",
+        "content": "domain 8rb pertahun gunakan kode promo 8000DOMAIN."
+      },
+      {
+        "id": "item_1776534426265_5",
+        "title": "link referensi",
+        "content": "cara install ssl: https://blog.nyanhosting.id/cara-mengaktifkan-ssl-pada-hosting-cpanel/\nforce https: https://blog.nyanhosting.id/cara-membuat-force-https-menggunakan-htaccess-pada-cpanel/\ncara deploy vite: https://blog.nyanhosting.id/cara-build-project-react-vite-upload-ke-cpanel/\nlaravel htaccess: https://blog.nyanhosting.id/cara-build-project-react-vite-upload-ke-cpanel/"
+      }
+    ],
+    "updatedAt": 1776534560900,
+    "createdAt": 1776455738731
+  }
+]

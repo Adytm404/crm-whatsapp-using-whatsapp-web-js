@@ -51,10 +51,12 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
   const [loadingChats, setLoadingChats] = useState(false);
   const [replyTo, setReplyTo] = useState(null);
   const [chatTemplates, setChatTemplates] = useState([]);
+  const [pipelines, setPipelines] = useState([]);
   const [isStartChatOpen, setIsStartChatOpen] = useState(false);
   const [newChatNumber, setNewChatNumber] = useState('');
   const [startChatError, setStartChatError] = useState('');
   const [isStartingChat, setIsStartingChat] = useState(false);
+  const [isAssigningPipeline, setIsAssigningPipeline] = useState(false);
 
   // Auto-select if only 1 connected device exists
   useEffect(() => {
@@ -70,8 +72,10 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
         fetchChats(activeDeviceId);
       }
       fetchChatTemplates(activeDeviceId);
+      fetchPipelines(activeDeviceId);
     } else {
       setChatTemplates([]);
+      setPipelines([]);
     }
   }, [activeDeviceId, devices]);
 
@@ -177,6 +181,37 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
       setMessages(res.data);
     } catch (error) {
       console.error('Error fetching messages:', error);
+    }
+  };
+
+  const fetchPipelines = async (deviceId) => {
+    try {
+      const res = await api.get(`/pipelines?deviceId=${deviceId}`);
+      setPipelines(Array.isArray(res.data) ? res.data : []);
+    } catch (error) {
+      console.error('Error fetching pipelines:', error);
+      setPipelines([]);
+    }
+  };
+
+  const handleAssignPipeline = async (chatId, pipelineId, stageId) => {
+    if (!activeDeviceId || isAssigningPipeline) return;
+
+    try {
+      setIsAssigningPipeline(true);
+      const res = await api.patch(`/pipelines/assign?deviceId=${activeDeviceId}`, {
+        chatId,
+        pipelineId,
+        stageId
+      });
+
+      const updatedChat = res.data;
+      setChats((prev) => prev.map((chat) => (chat.id === updatedChat.id ? updatedChat : chat)));
+      await fetchPipelines(activeDeviceId);
+    } catch (error) {
+      console.error('Error assigning pipeline:', error);
+    } finally {
+      setIsAssigningPipeline(false);
     }
   };
 
@@ -354,6 +389,9 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
               onReply={setReplyTo}
               isMobile={isMobile}
               onBack={() => setActiveChatId(null)}
+              pipelines={pipelines}
+              onAssignPipeline={handleAssignPipeline}
+              isAssigningPipeline={isAssigningPipeline}
             />
             <MessageInput key={activeChatId} onSendMessage={handleSendMessage} replyTo={replyTo} onCancelReply={() => setReplyTo(null)} templates={chatTemplates} />
           </>

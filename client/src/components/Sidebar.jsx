@@ -1,6 +1,6 @@
 import React from 'react';
 import { NavLink } from 'react-router-dom';
-import { BsChatDots, BsBroadcast, BsGear, BsPhone, BsGrid, BsEnvelope, BsCardText, BsPeople, BsKanban, BsRobot, BsCodeSlash, BsX, BsChevronLeft, BsChevronRight } from 'react-icons/bs';
+import { BsChatDots, BsBroadcast, BsGear, BsPhone, BsGrid, BsEnvelope, BsCardText, BsPeople, BsKanban, BsRobot, BsReplyAll, BsCodeSlash, BsX, BsChevronLeft, BsChevronRight } from 'react-icons/bs';
 import { MdVerified } from 'react-icons/md';
 
 const Sidebar = ({ devices, activeDeviceId, isMobile, isOpen, onClose, isCollapsed, onToggleCollapse }) => {
@@ -93,20 +93,36 @@ const Sidebar = ({ devices, activeDeviceId, isMobile, isOpen, onClose, isCollaps
             <BsPeople size={18} />
             {!isCollapsed && "Customers"}
           </div>
-          <div style={{...styles.navLinkDisabled, justifyContent: isCollapsed ? 'center' : 'flex-start'}} title="Pipeline">
+          <NavLink
+            to="/pipelines"
+            style={({ isActive }) => ({
+              ...styles.navLink,
+              ...(isActive ? styles.navLinkActive : {}),
+              justifyContent: isCollapsed ? 'center' : 'flex-start'
+            })}
+            title="Pipeline"
+          >
             <BsKanban size={18} />
             {!isCollapsed && "Pipeline"}
-          </div>
+          </NavLink>
         </nav>
       </div>
 
       <div style={styles.navSection}>
         {!isCollapsed && <h3 style={styles.sectionTitle}>Configuration</h3>}
         <nav style={styles.nav}>
-          <div style={{...styles.navLinkDisabled, justifyContent: isCollapsed ? 'center' : 'flex-start'}} title="AI Chatbot">
+          <NavLink
+            to="/ai-chatbot"
+            style={({ isActive }) => ({
+              ...styles.navLink,
+              ...(isActive ? styles.navLinkActive : {}),
+              justifyContent: isCollapsed ? 'center' : 'flex-start'
+            })}
+            title="AI Chatbot"
+          >
             <BsRobot size={18} />
             {!isCollapsed && "AI Chatbot"}
-          </div>
+          </NavLink>
           <NavLink
             to="/settings"
             style={({ isActive }) => ({
@@ -128,7 +144,7 @@ const Sidebar = ({ devices, activeDeviceId, isMobile, isOpen, onClose, isCollaps
             })}
             title="Auto Responder"
           >
-            <BsRobot size={18} />
+            <BsReplyAll size={18} />
             {!isCollapsed && "Auto Responder"}
           </NavLink>
         </nav>

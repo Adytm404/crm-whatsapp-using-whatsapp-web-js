@@ -84,12 +84,19 @@ const ChatList = ({ chats, activeChat, onSelectChat, isMobile, toggleSidebar, on
                 </div>
 
                 <div style={styles.lastMessageContainer}>
-                  <p style={{
-                    ...styles.lastMessage,
-                    ...(chat.unreadCount > 0 ? { color: 'var(--text-primary)', fontWeight: 500 } : {})
-                  }}>
-                    {chat.lastMessage?.hasMedia ? '📷 Media' : chat.lastMessage?.body || ''}
-                  </p>
+                  <div style={styles.lastMessageBlock}>
+                    <p style={{
+                      ...styles.lastMessage,
+                      ...(chat.unreadCount > 0 ? { color: 'var(--text-primary)', fontWeight: 500 } : {})
+                    }}>
+                      {chat.lastMessage?.hasMedia ? '📷 Media' : chat.lastMessage?.body || ''}
+                    </p>
+                    {chat.pipeline?.pipelineName ? (
+                      <span style={{ ...styles.pipelineBadge, backgroundColor: chat.pipeline.stageColor || '#e2e8f0' }}>
+                        {chat.pipeline.pipelineName} • {chat.pipeline.stageName}
+                      </span>
+                    ) : null}
+                  </div>
                   {chat.unreadCount > 0 && (
                     <div style={styles.unreadBadge}>{chat.unreadCount}</div>
                   )}
@@ -251,7 +258,15 @@ const styles = {
   lastMessageContainer: {
     display: 'flex',
     justifyContent: 'space-between',
-    alignItems: 'center'
+    alignItems: 'center',
+    gap: '0.5rem'
+  },
+  lastMessageBlock: {
+    minWidth: 0,
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '0.35rem',
+    flex: 1
   },
   lastMessage: {
     margin: 0,
@@ -261,6 +276,19 @@ const styles = {
     overflow: 'hidden',
     textOverflow: 'ellipsis',
     flex: 1
+  },
+  pipelineBadge: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    width: 'fit-content',
+    maxWidth: '100%',
+    padding: '0.15rem 0.45rem',
+    borderRadius: '999px',
+    fontSize: '0.7rem',
+    color: '#0f172a',
+    whiteSpace: 'nowrap',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis'
   },
   unreadBadge: {
     backgroundColor: 'var(--brand-primary)',

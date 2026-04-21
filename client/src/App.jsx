@@ -5,8 +5,10 @@ import InboxPage from './pages/InboxPage';
 import BroadcastPage from './pages/BroadcastPage';
 import SettingsPage from './pages/SettingsPage';
 import DashboardPage from './pages/DashboardPage';
+import PipelinePage from './pages/PipelinePage';
 import AutoResponderPage from './pages/AutoResponderPage';
 import ChatTemplatesPage from './pages/ChatTemplatesPage';
+import AiChatbotPage from './pages/AiChatbotPage';
 import socket from './services/socket';
 import api from './services/api';
 
@@ -91,8 +93,10 @@ function App() {
           <Route path="/dashboard" element={<DashboardPage devices={devices} isMobile={isMobile} toggleSidebar={toggleSidebar} />} />
           <Route path="/inbox" element={<InboxPage devices={devices} activeDeviceId={activeDeviceId} setActiveDeviceId={setActiveDeviceId} isMobile={isMobile} toggleSidebar={toggleSidebar} />} />
           <Route path="/broadcast" element={<BroadcastPage devices={devices} activeDeviceId={activeDeviceId} setActiveDeviceId={setActiveDeviceId} isMobile={isMobile} toggleSidebar={toggleSidebar} />} />
+          <Route path="/pipelines" element={<PipelinePage devices={devices} activeDeviceId={activeDeviceId} setActiveDeviceId={setActiveDeviceId} isMobile={isMobile} toggleSidebar={toggleSidebar} />} />
           <Route path="/chat-templates" element={<ChatTemplatesPage devices={devices} isMobile={isMobile} toggleSidebar={toggleSidebar} />} />
           <Route path="/auto-responder" element={<AutoResponderPage devices={devices} isMobile={isMobile} toggleSidebar={toggleSidebar} />} />
+          <Route path="/ai-chatbot" element={<AiChatbotPage devices={devices} isMobile={isMobile} toggleSidebar={toggleSidebar} />} />
           <Route path="/settings" element={<SettingsPage devices={devices} isMobile={isMobile} toggleSidebar={toggleSidebar} />} />
         </Routes>
       </main>

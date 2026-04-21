@@ -1,11 +1,37 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BsCheckAll, BsCheck, BsReplyFill, BsArrowLeft, BsInfoCircle, BsX, BsFiles, BsCheckCircle } from 'react-icons/bs';
 
-const ChatWindow = ({ messages, chat, onReply, isMobile, onBack }) => {
+const ChatWindow = ({ messages, chat, onReply, isMobile, onBack, pipelines = [], onAssignPipeline, isAssigningPipeline = false }) => {
   const scrollRef = useRef(null);
   const [hoveredMsgId, setHoveredMsgId] = useState(null);
   const [showInfoPanel, setShowInfoPanel] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [selectedPipelineId, setSelectedPipelineId] = useState(chat.pipeline?.pipelineId || '');
+  const [selectedStageId, setSelectedStageId] = useState(chat.pipeline?.stageId || '');
+
+  const selectedPipeline = useMemo(
+    () => pipelines.find((pipeline) => pipeline.id === selectedPipelineId) || null,
+    [pipelines, selectedPipelineId]
+  );
+
+  useEffect(() => {
+    setSelectedPipelineId(chat.pipeline?.pipelineId || '');
+    setSelectedStageId(chat.pipeline?.stageId || '');
+  }, [chat.id, chat.pipeline?.pipelineId, chat.pipeline?.stageId]);
+
+  useEffect(() => {
+    if (!selectedPipeline) {
+      if (selectedStageId) {
+        setSelectedStageId('');
+      }
+      return;
+    }
+
+    const stageExists = selectedPipeline.stages.some((stage) => stage.id === selectedStageId);
+    if (!stageExists) {
+      setSelectedStageId(selectedPipeline.stages[0]?.id || '');
+    }
+  }, [selectedPipeline, selectedStageId]);
 
   const handleCopy = (text) => {
     navigator.clipboard.writeText(text);
@@ -61,6 +87,11 @@ const ChatWindow = ({ messages, chat, onReply, isMobile, onBack }) => {
 
   const displayPhoneNumber = chat.formattedPhoneNumber || (chat.phoneNumber ? `+${chat.phoneNumber}` : '');
 
+  const handleSavePipeline = async () => {
+    if (!onAssignPipeline) return;
+    await onAssignPipeline(chat.id, selectedPipelineId || null, selectedStageId || null);
+  };
+
   return (
     <div style={{ ...styles.container, position: 'relative', overflow: 'hidden' }}>
       <div style={{ ...styles.header, justifyContent: 'space-between' }}>
@@ -82,6 +113,11 @@ const ChatWindow = ({ messages, chat, onReply, isMobile, onBack }) => {
             <span style={styles.chatStatus}>
               {chat.isGroup ? 'Group Conversation' : 'Direct Message'}
             </span>
+            {chat.pipeline?.pipelineName ? (
+              <div style={{ ...styles.pipelineSummary, backgroundColor: chat.pipeline.stageColor || '#e2e8f0' }}>
+                {chat.pipeline.pipelineName} • {chat.pipeline.stageName}
+              </div>
+            ) : null}
           </div>
         </div>
         <button
@@ -250,6 +286,49 @@ const ChatWindow = ({ messages, chat, onReply, isMobile, onBack }) => {
               </button>
             </div>
           </div>
+
+          {!chat.isGroup && (
+            <div style={styles.infoPanelSection}>
+              <h4 style={{ color: 'var(--text-secondary)', fontSize: '0.875rem', marginBottom: '1rem' }}>Pipeline</h4>
+              <div className="input-group" style={{ marginBottom: '0.75rem' }}>
+                <label className="input-label">Pipeline</label>
+                <select
+                  className="input-field"
+                  value={selectedPipelineId}
+                  onChange={(e) => setSelectedPipelineId(e.target.value)}
+                >
+                  <option value="">Belum dialokasikan</option>
+                  {pipelines.map((pipeline) => (
+                    <option key={pipeline.id} value={pipeline.id}>{pipeline.name}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="input-group" style={{ marginBottom: '1rem' }}>
+                <label className="input-label">Tahap</label>
+                <select
+                  className="input-field"
+                  value={selectedStageId}
+                  onChange={(e) => setSelectedStageId(e.target.value)}
+                  disabled={!selectedPipeline}
+                >
+                  {!selectedPipeline ? <option value="">Pilih pipeline dulu</option> : null}
+                  {selectedPipeline?.stages.map((stage) => (
+                    <option key={stage.id} value={stage.id}>{stage.name}</option>
+                  ))}
+                </select>
+              </div>
+
+              <button
+                className="btn btn-primary"
+                onClick={handleSavePipeline}
+                disabled={isAssigningPipeline || (!!selectedPipelineId && !selectedStageId)}
+                style={{ width: '100%' }}
+              >
+                {isAssigningPipeline ? 'Menyimpan...' : 'Simpan Pipeline'}
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -313,6 +392,15 @@ const styles = {
   chatStatus: {
     fontSize: '0.75rem',
     color: 'var(--text-secondary)'
+  },
+  pipelineSummary: {
+    marginTop: '0.35rem',
+    display: 'inline-flex',
+    alignItems: 'center',
+    padding: '0.2rem 0.5rem',
+    borderRadius: '999px',
+    fontSize: '0.7rem',
+    color: '#0f172a'
   },
   messageArea: {
     flex: 1,
