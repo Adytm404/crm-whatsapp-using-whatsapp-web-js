@@ -1,30 +1,30 @@
-const fs = require('fs');
-const path = require('path');
+const { db, jsonStringify, jsonParse } = require('./db');
 
-const DATA_DIR = path.join(__dirname, 'data');
-const CHAT_TEMPLATES_FILE = path.join(DATA_DIR, 'chat-templates.json');
+const selectAllStmt = db.prepare('SELECT * FROM chat_templates ORDER BY shortcut ASC');
+const insertStmt = db.prepare(`
+  INSERT INTO chat_templates (id, name, shortcut, content, device_ids_json, created_at, updated_at)
+  VALUES (?, ?, ?, ?, ?, ?, ?)
+`);
+const updateStmt = db.prepare(`
+  UPDATE chat_templates
+  SET name = ?, shortcut = ?, content = ?, device_ids_json = ?, updated_at = ?
+  WHERE id = ?
+`);
+const deleteStmt = db.prepare('DELETE FROM chat_templates WHERE id = ?');
+const selectByIdStmt = db.prepare('SELECT * FROM chat_templates WHERE id = ?');
+const selectByShortcutStmt = db.prepare('SELECT * FROM chat_templates WHERE shortcut = ?');
 
-if (!fs.existsSync(DATA_DIR)) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-}
-
-function readTemplates() {
-  if (!fs.existsSync(CHAT_TEMPLATES_FILE)) {
-    return [];
-  }
-
-  try {
-    const raw = fs.readFileSync(CHAT_TEMPLATES_FILE, 'utf-8');
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch (error) {
-    console.error('Error reading chat templates:', error.message);
-    return [];
-  }
-}
-
-function writeTemplates(templates) {
-  fs.writeFileSync(CHAT_TEMPLATES_FILE, JSON.stringify(templates, null, 2));
+function rowToTemplate(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    name: row.name || '',
+    shortcut: row.shortcut || '',
+    content: row.content || '',
+    deviceIds: jsonParse(row.device_ids_json, []),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  };
 }
 
 function normalizeDeviceIds(deviceIds, allowedDeviceIds) {
@@ -71,7 +71,7 @@ function validateTemplateInput(input, allowedDeviceIds, existingTemplate = null)
 }
 
 function getChatTemplates(deviceId = null) {
-  const templates = readTemplates().sort((a, b) => a.shortcut.localeCompare(b.shortcut));
+  const templates = selectAllStmt.all().map(rowToTemplate);
   if (!deviceId) {
     return templates;
   }
@@ -80,64 +80,80 @@ function getChatTemplates(deviceId = null) {
 }
 
 function createChatTemplate(input, allowedDeviceIds) {
-  const templates = readTemplates();
   const newTemplate = validateTemplateInput(input, allowedDeviceIds);
 
-  if (templates.some((template) => template.shortcut === newTemplate.shortcut)) {
+  if (selectByShortcutStmt.get(newTemplate.shortcut)) {
     throw new Error('Shortcut already exists');
   }
 
-  templates.unshift(newTemplate);
-  writeTemplates(templates);
+  insertStmt.run(
+    newTemplate.id,
+    newTemplate.name,
+    newTemplate.shortcut,
+    newTemplate.content,
+    jsonStringify(newTemplate.deviceIds),
+    newTemplate.createdAt,
+    newTemplate.updatedAt
+  );
   return newTemplate;
 }
 
 function updateChatTemplate(id, input, allowedDeviceIds) {
-  const templates = readTemplates();
-  const existingTemplate = templates.find((template) => template.id === id);
-  if (!existingTemplate) {
+  const existingRow = selectByIdStmt.get(id);
+  if (!existingRow) {
     throw new Error('Chat template not found');
   }
 
+  const existingTemplate = rowToTemplate(existingRow);
   const updatedTemplate = validateTemplateInput({ ...existingTemplate, ...input }, allowedDeviceIds, existingTemplate);
-  if (templates.some((template) => template.id !== id && template.shortcut === updatedTemplate.shortcut)) {
+
+  const shortcutConflict = selectByShortcutStmt.get(updatedTemplate.shortcut);
+  if (shortcutConflict && shortcutConflict.id !== id) {
     throw new Error('Shortcut already exists');
   }
 
-  writeTemplates(templates.map((template) => (template.id === id ? updatedTemplate : template)));
+  updateStmt.run(
+    updatedTemplate.name,
+    updatedTemplate.shortcut,
+    updatedTemplate.content,
+    jsonStringify(updatedTemplate.deviceIds),
+    updatedTemplate.updatedAt,
+    id
+  );
   return updatedTemplate;
 }
 
 function deleteChatTemplate(id) {
-  const templates = readTemplates();
-  const nextTemplates = templates.filter((template) => template.id !== id);
-  if (nextTemplates.length === templates.length) {
+  const info = deleteStmt.run(id);
+  if (info.changes === 0) {
     throw new Error('Chat template not found');
   }
-
-  writeTemplates(nextTemplates);
 }
 
 function removeDeviceFromChatTemplates(deviceId) {
-  const templates = readTemplates();
-  let hasChanges = false;
-  const nextTemplates = templates
-    .map((template) => {
-      const nextDeviceIds = (template.deviceIds || []).filter((assignedDeviceId) => assignedDeviceId !== deviceId);
-      if (nextDeviceIds.length !== (template.deviceIds || []).length) {
-        hasChanges = true;
-      }
+  const templates = selectAllStmt.all().map(rowToTemplate);
+  const toDelete = [];
+  const toUpdate = [];
 
-      return {
-        ...template,
-        deviceIds: nextDeviceIds
-      };
-    })
-    .filter((template) => template.deviceIds.length > 0);
-
-  if (hasChanges || nextTemplates.length !== templates.length) {
-    writeTemplates(nextTemplates);
+  for (const template of templates) {
+    if (!Array.isArray(template.deviceIds) || !template.deviceIds.includes(deviceId)) continue;
+    const nextDeviceIds = template.deviceIds.filter((assignedDeviceId) => assignedDeviceId !== deviceId);
+    if (nextDeviceIds.length === 0) {
+      toDelete.push(template.id);
+    } else {
+      toUpdate.push({ ...template, deviceIds: nextDeviceIds });
+    }
   }
+
+  const tx = db.transaction(() => {
+    for (const id of toDelete) {
+      deleteStmt.run(id);
+    }
+    for (const t of toUpdate) {
+      updateStmt.run(t.name, t.shortcut, t.content, jsonStringify(t.deviceIds), Date.now(), t.id);
+    }
+  });
+  tx();
 }
 
 module.exports = {

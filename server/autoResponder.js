@@ -1,51 +1,60 @@
 const fs = require('fs');
-const path = require('path');
+const { db, jsonStringify, jsonParse, toInt, fromInt } = require('./db');
 
-const DATA_DIR = path.join(__dirname, 'data');
-const AUTO_RESPONDERS_FILE = path.join(DATA_DIR, 'auto-responders.json');
-const AUTO_RESPONDER_LOGS_FILE = path.join(DATA_DIR, 'auto-responder-logs.json');
 const DAY_ORDER = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 
-if (!fs.existsSync(DATA_DIR)) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-}
+const selectAllStmt = db.prepare('SELECT * FROM auto_responders ORDER BY updated_at DESC');
+const selectByIdStmt = db.prepare('SELECT * FROM auto_responders WHERE id = ?');
+const selectByDeviceStmt = db.prepare('SELECT * FROM auto_responders WHERE device_id = ? ORDER BY updated_at DESC');
+const insertStmt = db.prepare(`
+  INSERT INTO auto_responders (
+    id, device_id, name, enabled, enable_typing, once_per_day_per_user,
+    trigger_type, keywords_json, reply_text, message_mode, media_json,
+    schedule_type, days_json, start_time, end_time, created_at, updated_at
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+`);
+const updateStmt = db.prepare(`
+  UPDATE auto_responders
+  SET device_id = ?, name = ?, enabled = ?, enable_typing = ?, once_per_day_per_user = ?,
+      trigger_type = ?, keywords_json = ?, reply_text = ?, message_mode = ?, media_json = ?,
+      schedule_type = ?, days_json = ?, start_time = ?, end_time = ?, updated_at = ?
+  WHERE id = ?
+`);
+const deleteStmt = db.prepare('DELETE FROM auto_responders WHERE id = ?');
+const deleteByDeviceStmt = db.prepare('DELETE FROM auto_responders WHERE device_id = ?');
 
-function readRules() {
-  if (!fs.existsSync(AUTO_RESPONDERS_FILE)) {
-    return [];
-  }
+const insertLogStmt = db.prepare(`
+  INSERT INTO auto_responder_logs (rule_id, device_id, user_chat_id, day_key, timestamp)
+  VALUES (?, ?, ?, ?, ?)
+`);
+const findLogStmt = db.prepare(`
+  SELECT 1 FROM auto_responder_logs
+  WHERE rule_id = ? AND device_id = ? AND user_chat_id = ? AND day_key = ?
+  LIMIT 1
+`);
+const trimLogsStmt = db.prepare('DELETE FROM auto_responder_logs WHERE timestamp < ?');
 
-  try {
-    const raw = fs.readFileSync(AUTO_RESPONDERS_FILE, 'utf-8');
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch (error) {
-    console.error('Error reading auto responders:', error.message);
-    return [];
-  }
-}
-
-function writeRules(rules) {
-  fs.writeFileSync(AUTO_RESPONDERS_FILE, JSON.stringify(rules, null, 2));
-}
-
-function readLogs() {
-  if (!fs.existsSync(AUTO_RESPONDER_LOGS_FILE)) {
-    return [];
-  }
-
-  try {
-    const raw = fs.readFileSync(AUTO_RESPONDER_LOGS_FILE, 'utf-8');
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch (error) {
-    console.error('Error reading auto responder logs:', error.message);
-    return [];
-  }
-}
-
-function writeLogs(logs) {
-  fs.writeFileSync(AUTO_RESPONDER_LOGS_FILE, JSON.stringify(logs, null, 2));
+function rowToRule(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    name: row.name || '',
+    deviceId: row.device_id,
+    enabled: fromInt(row.enabled),
+    enableTyping: fromInt(row.enable_typing),
+    oncePerDayPerUser: fromInt(row.once_per_day_per_user),
+    triggerType: row.trigger_type || 'all',
+    keywords: jsonParse(row.keywords_json, []),
+    replyText: row.reply_text || '',
+    messageMode: row.message_mode || 'caption',
+    media: jsonParse(row.media_json, null),
+    scheduleType: row.schedule_type || 'always',
+    days: jsonParse(row.days_json, []),
+    startTime: row.start_time || null,
+    endTime: row.end_time || null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  };
 }
 
 function removeStoredMedia(media) {
@@ -182,78 +191,75 @@ function validateRuleInput(input, deviceIds, existingRule = null) {
 }
 
 function getAutoResponders() {
-  return readRules().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  return selectAllStmt.all().map(rowToRule);
 }
 
 function createAutoResponder(input, deviceIds) {
-  const rules = readRules();
   const newRule = validateRuleInput(input, deviceIds);
-  rules.unshift(newRule);
-  writeRules(rules);
+  insertStmt.run(
+    newRule.id, newRule.deviceId, newRule.name,
+    toInt(newRule.enabled), toInt(newRule.enableTyping), toInt(newRule.oncePerDayPerUser),
+    newRule.triggerType, jsonStringify(newRule.keywords),
+    newRule.replyText, newRule.messageMode, jsonStringify(newRule.media),
+    newRule.scheduleType, jsonStringify(newRule.days),
+    newRule.startTime, newRule.endTime,
+    newRule.createdAt, newRule.updatedAt
+  );
   return newRule;
 }
 
 function updateAutoResponder(id, input, deviceIds) {
-  const rules = readRules();
-  const existingRule = rules.find((rule) => rule.id === id);
-  if (!existingRule) {
+  const existingRow = selectByIdStmt.get(id);
+  if (!existingRow) {
     throw new Error('Auto responder not found');
   }
 
+  const existingRule = rowToRule(existingRow);
   const updatedRule = validateRuleInput({ ...existingRule, ...input }, deviceIds, existingRule);
+
   if (existingRule.media?.path && existingRule.media.path !== updatedRule.media?.path) {
     removeStoredMedia(existingRule.media);
   }
-  writeRules(rules.map((rule) => (rule.id === id ? updatedRule : rule)));
+
+  updateStmt.run(
+    updatedRule.deviceId, updatedRule.name,
+    toInt(updatedRule.enabled), toInt(updatedRule.enableTyping), toInt(updatedRule.oncePerDayPerUser),
+    updatedRule.triggerType, jsonStringify(updatedRule.keywords),
+    updatedRule.replyText, updatedRule.messageMode, jsonStringify(updatedRule.media),
+    updatedRule.scheduleType, jsonStringify(updatedRule.days),
+    updatedRule.startTime, updatedRule.endTime,
+    updatedRule.updatedAt, id
+  );
   return updatedRule;
 }
 
 function deleteAutoResponder(id) {
-  const rules = readRules();
-  const nextRules = rules.filter((rule) => rule.id !== id);
-  if (nextRules.length === rules.length) {
+  const existingRow = selectByIdStmt.get(id);
+  if (!existingRow) {
     throw new Error('Auto responder not found');
   }
 
-  const existingRule = rules.find((rule) => rule.id === id);
-  if (existingRule?.media) {
+  const existingRule = rowToRule(existingRow);
+  if (existingRule.media) {
     removeStoredMedia(existingRule.media);
   }
 
-  writeRules(nextRules);
+  deleteStmt.run(id);
 }
 
 function deleteAutoRespondersByDevice(deviceId) {
-  const rules = readRules();
-  const nextRules = rules.filter((rule) => rule.deviceId !== deviceId);
-  if (nextRules.length !== rules.length) {
-    writeRules(nextRules);
-  }
+  deleteByDeviceStmt.run(deviceId);
 }
 
 function hasSentAutoResponseToday(ruleId, deviceId, userChatId, now = new Date()) {
   const dayKey = getLogDayKey(now);
-  return readLogs().some((entry) => (
-    entry.ruleId === ruleId
-    && entry.deviceId === deviceId
-    && entry.userChatId === userChatId
-    && entry.dayKey === dayKey
-  ));
+  return Boolean(findLogStmt.get(ruleId, deviceId, userChatId, dayKey));
 }
 
 function recordAutoResponse(ruleId, deviceId, userChatId, now = new Date()) {
-  const logs = readLogs();
-  logs.push({
-    ruleId,
-    deviceId,
-    userChatId,
-    dayKey: getLogDayKey(now),
-    timestamp: now.getTime()
-  });
-
+  insertLogStmt.run(ruleId, deviceId, userChatId, getLogDayKey(now), now.getTime());
   const recentLimit = now.getTime() - (45 * 24 * 60 * 60 * 1000);
-  const trimmedLogs = logs.filter((entry) => (entry.timestamp || 0) >= recentLimit);
-  writeLogs(trimmedLogs);
+  trimLogsStmt.run(recentLimit);
 }
 
 function isRuleActiveForNow(rule, now = new Date()) {
@@ -306,9 +312,7 @@ function doesRuleMatchMessage(rule, msg) {
 }
 
 function findMatchingAutoResponder(deviceId, msg, now = new Date()) {
-  const rules = getAutoResponders()
-    .filter((rule) => rule.deviceId === deviceId)
-    .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  const rules = selectByDeviceStmt.all(deviceId).map(rowToRule);
 
   return rules.find((rule) => {
     if (!isRuleActiveForNow(rule, now) || !doesRuleMatchMessage(rule, msg)) {

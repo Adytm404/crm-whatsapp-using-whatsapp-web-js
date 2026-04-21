@@ -1,34 +1,51 @@
-const fs = require('fs');
-const path = require('path');
 const OpenAI = require('openai');
+const { db, jsonStringify, jsonParse, toInt, fromInt } = require('./db');
 const { DAY_ORDER, isRuleActiveForNow } = require('./autoResponder');
 const { getAiSettings } = require('./aiSettings');
 const { getAiKnowledgeBaseById, normalizeKnowledgeItems } = require('./aiKnowledgeBases');
 
-const DATA_DIR = path.join(__dirname, 'data');
-const AI_CHATBOTS_FILE = path.join(DATA_DIR, 'ai-chatbots.json');
+const selectAllStmt = db.prepare('SELECT * FROM ai_chatbots ORDER BY updated_at DESC');
+const selectByIdStmt = db.prepare('SELECT * FROM ai_chatbots WHERE id = ?');
+const selectByDeviceStmt = db.prepare('SELECT * FROM ai_chatbots WHERE device_id = ? ORDER BY updated_at DESC');
+const insertStmt = db.prepare(`
+  INSERT INTO ai_chatbots (
+    id, device_id, name, enabled, enable_typing, trigger_type, keywords_json,
+    history_count, system_prompt, fallback_message, knowledge_base_id, knowledge_items_json,
+    schedule_type, days_json, start_time, end_time, created_at, updated_at
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+`);
+const updateStmt = db.prepare(`
+  UPDATE ai_chatbots
+  SET device_id = ?, name = ?, enabled = ?, enable_typing = ?, trigger_type = ?, keywords_json = ?,
+      history_count = ?, system_prompt = ?, fallback_message = ?, knowledge_base_id = ?, knowledge_items_json = ?,
+      schedule_type = ?, days_json = ?, start_time = ?, end_time = ?, updated_at = ?
+  WHERE id = ?
+`);
+const deleteStmt = db.prepare('DELETE FROM ai_chatbots WHERE id = ?');
+const deleteByDeviceStmt = db.prepare('DELETE FROM ai_chatbots WHERE device_id = ?');
 
-if (!fs.existsSync(DATA_DIR)) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-}
-
-function readChatbots() {
-  if (!fs.existsSync(AI_CHATBOTS_FILE)) {
-    return [];
-  }
-
-  try {
-    const raw = fs.readFileSync(AI_CHATBOTS_FILE, 'utf-8');
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch (error) {
-    console.error('Error reading AI chatbots:', error.message);
-    return [];
-  }
-}
-
-function writeChatbots(chatbots) {
-  fs.writeFileSync(AI_CHATBOTS_FILE, JSON.stringify(chatbots, null, 2));
+function rowToChatbot(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    name: row.name || '',
+    deviceId: row.device_id,
+    enabled: fromInt(row.enabled),
+    enableTyping: fromInt(row.enable_typing),
+    triggerType: row.trigger_type || 'all',
+    keywords: jsonParse(row.keywords_json, []),
+    historyCount: Number(row.history_count) || 0,
+    systemPrompt: row.system_prompt || '',
+    fallbackMessage: row.fallback_message || '',
+    knowledgeBaseId: row.knowledge_base_id || '',
+    knowledgeItems: jsonParse(row.knowledge_items_json, []),
+    scheduleType: row.schedule_type || 'always',
+    days: jsonParse(row.days_json, []),
+    startTime: row.start_time || null,
+    endTime: row.end_time || null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  };
 }
 
 function normalizeTime(value) {
@@ -158,50 +175,59 @@ function doesChatbotMatchMessage(chatbot, msg) {
 }
 
 function getAiChatbots() {
-  return readChatbots().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  return selectAllStmt.all().map(rowToChatbot);
 }
 
 function createAiChatbot(input, deviceIds) {
-  const chatbots = readChatbots();
   const chatbot = validateChatbotInput(input, deviceIds);
-  chatbots.unshift(chatbot);
-  writeChatbots(chatbots);
+  insertStmt.run(
+    chatbot.id, chatbot.deviceId, chatbot.name,
+    toInt(chatbot.enabled), toInt(chatbot.enableTyping),
+    chatbot.triggerType, jsonStringify(chatbot.keywords),
+    chatbot.historyCount, chatbot.systemPrompt, chatbot.fallbackMessage,
+    chatbot.knowledgeBaseId, jsonStringify(chatbot.knowledgeItems),
+    chatbot.scheduleType, jsonStringify(chatbot.days),
+    chatbot.startTime, chatbot.endTime,
+    chatbot.createdAt, chatbot.updatedAt
+  );
   return chatbot;
 }
 
 function updateAiChatbot(id, input, deviceIds) {
-  const chatbots = readChatbots();
-  const existingChatbot = chatbots.find((chatbot) => chatbot.id === id);
-  if (!existingChatbot) {
+  const existingRow = selectByIdStmt.get(id);
+  if (!existingRow) {
     throw new Error('AI chatbot not found');
   }
 
+  const existingChatbot = rowToChatbot(existingRow);
   const updatedChatbot = validateChatbotInput({ ...existingChatbot, ...input }, deviceIds, existingChatbot);
-  writeChatbots(chatbots.map((chatbot) => (chatbot.id === id ? updatedChatbot : chatbot)));
+  updateStmt.run(
+    updatedChatbot.deviceId, updatedChatbot.name,
+    toInt(updatedChatbot.enabled), toInt(updatedChatbot.enableTyping),
+    updatedChatbot.triggerType, jsonStringify(updatedChatbot.keywords),
+    updatedChatbot.historyCount, updatedChatbot.systemPrompt, updatedChatbot.fallbackMessage,
+    updatedChatbot.knowledgeBaseId, jsonStringify(updatedChatbot.knowledgeItems),
+    updatedChatbot.scheduleType, jsonStringify(updatedChatbot.days),
+    updatedChatbot.startTime, updatedChatbot.endTime,
+    updatedChatbot.updatedAt, id
+  );
   return updatedChatbot;
 }
 
 function deleteAiChatbot(id) {
-  const chatbots = readChatbots();
-  const nextChatbots = chatbots.filter((chatbot) => chatbot.id !== id);
-  if (nextChatbots.length === chatbots.length) {
+  const info = deleteStmt.run(id);
+  if (info.changes === 0) {
     throw new Error('AI chatbot not found');
   }
-
-  writeChatbots(nextChatbots);
 }
 
 function deleteAiChatbotsByDevice(deviceId) {
-  const chatbots = readChatbots();
-  const nextChatbots = chatbots.filter((chatbot) => chatbot.deviceId !== deviceId);
-  if (nextChatbots.length !== chatbots.length) {
-    writeChatbots(nextChatbots);
-  }
+  deleteByDeviceStmt.run(deviceId);
 }
 
 function findMatchingAiChatbot(deviceId, msg, now = new Date()) {
-  return getAiChatbots()
-    .filter((chatbot) => chatbot.deviceId === deviceId)
+  return selectByDeviceStmt.all(deviceId)
+    .map(rowToChatbot)
     .find((chatbot) => isRuleActiveForNow(chatbot, now) && doesChatbotMatchMessage(chatbot, msg)) || null;
 }
 

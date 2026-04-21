@@ -217,13 +217,9 @@ router.get('/:chatId/messages', async (req, res) => {
       }
     }
 
-    // Mark chat as seen
-    try {
-      const chat = await client.getChatById(chatId);
-      await chat.sendSeen();
-    } catch (e) {
-      // ignore
-    }
+    // Intentionally do NOT call chat.sendSeen() — opening a chat in the CRM
+    // must never send a read receipt to the contact. Staff can read without
+    // revealing presence; the UI still clears the unread badge locally.
 
     res.json(messages);
   } catch (error) {

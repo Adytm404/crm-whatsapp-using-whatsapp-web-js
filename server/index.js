@@ -5,6 +5,12 @@ const cors = require('cors');
 const path = require('path');
 const fs = require('fs');
 
+const { initSchema } = require('./db');
+const { runMigrations } = require('./migrate');
+
+initSchema();
+runMigrations();
+
 const { initWhatsApp, getAllDevicesState } = require('./whatsapp');
 const messagesRouter = require('./routes/messages');
 const { router: broadcastRouter } = require('./routes/broadcast');
@@ -16,6 +22,8 @@ const chatTemplatesRouter = require('./routes/chatTemplates');
 const aiSettingsRouter = require('./routes/aiSettings');
 const aiChatbotsRouter = require('./routes/aiChatbots');
 const aiKnowledgeBasesRouter = require('./routes/aiKnowledgeBases');
+const pipelineSchedulerRouter = require('./routes/pipelineScheduler');
+const { startScheduler } = require('./pipelineScheduler');
 
 const app = express();
 const server = http.createServer(app);
@@ -70,6 +78,7 @@ app.use('/api/chat-templates', chatTemplatesRouter);
 app.use('/api/ai-settings', aiSettingsRouter);
 app.use('/api/ai-chatbots', aiChatbotsRouter);
 app.use('/api/ai-knowledge-bases', aiKnowledgeBasesRouter);
+app.use('/api/pipeline-scheduler', pipelineSchedulerRouter);
 
 // Socket.IO connection
 io.on('connection', (socket) => {
@@ -86,6 +95,9 @@ io.on('connection', (socket) => {
 
 // Initialize WhatsApp
 initWhatsApp(io);
+
+// Start pipeline auto-assignment scheduler (1h interval)
+startScheduler(io);
 
 const PORT = process.env.PORT || 3001;
 server.listen(PORT, () => {

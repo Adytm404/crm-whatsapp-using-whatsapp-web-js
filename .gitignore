@@ -1,3 +1,4 @@
+node_modules/
 client/node_modules/
 server/node_modules/
 client/dist/
@@ -5,8 +6,12 @@ client/dist-ssr/
 
 server/.wwebjs_auth/
 server/.wwebjs_cache/
-server/data/devices.json
+server/data/app.db
+server/data/app.db-shm
+server/data/app.db-wal
+server/data/*.json.migrated
 server/data/chat-cache/
+server/data/devices.json
 server/data/auto-responders.json
 server/data/auto-responder-logs.json
 server/data/chat-templates.json
@@ -17,3 +22,4 @@ server/media/
 .DS_Store
 .idea/
 .vscode/
+.claude/

@@ -2,9 +2,14 @@ const { Client, LocalAuth, MessageMedia } = require('whatsapp-web.js');
 const qrcode = require('qrcode');
 const path = require('path');
 const fs = require('fs');
+const { db, jsonStringify, jsonParse, toInt, fromInt } = require('./db');
 const { findMatchingAutoResponder, recordAutoResponse } = require('./autoResponder');
 const { findMatchingAiChatbot, generateAiReply } = require('./aiChatbots');
-const { resolveWhatsAppContactNumber, formatPhoneNumber } = require('./phoneNumbers');
+const {
+  resolveWhatsAppContactNumber,
+  formatPhoneNumber,
+  normalizeAnyPhoneCandidate
+} = require('./phoneNumbers');
 
 let io = null;
 
@@ -13,8 +18,6 @@ let io = null;
 const devices = new Map();
 
 const DATA_DIR = path.join(__dirname, 'data');
-const DEVICES_FILE = path.join(DATA_DIR, 'devices.json');
-const CHAT_CACHE_DIR = path.join(DATA_DIR, 'chat-cache');
 
 const persistTimers = new Map();
 
@@ -22,59 +25,108 @@ if (!fs.existsSync(DATA_DIR)) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
 }
 
-if (!fs.existsSync(CHAT_CACHE_DIR)) {
-  fs.mkdirSync(CHAT_CACHE_DIR, { recursive: true });
+const selectDevicesStmt = db.prepare('SELECT id, name, created_at FROM devices ORDER BY created_at ASC');
+const insertDeviceStmt = db.prepare('INSERT OR IGNORE INTO devices (id, name, created_at) VALUES (?, ?, ?)');
+const deleteDeviceStmt = db.prepare('DELETE FROM devices WHERE id = ?');
+
+const selectChatsStmt = db.prepare('SELECT * FROM chats WHERE device_id = ?');
+const selectMessagesStmt = db.prepare('SELECT * FROM messages WHERE device_id = ? ORDER BY chat_id, timestamp ASC');
+const upsertChatStmt = db.prepare(`
+  INSERT INTO chats (
+    device_id, chat_id, name, is_group, phone_number, formatted_phone_number,
+    pipeline_json, unread_count, last_message_json, timestamp, profile_pic
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  ON CONFLICT(device_id, chat_id) DO UPDATE SET
+    name = excluded.name,
+    is_group = excluded.is_group,
+    phone_number = excluded.phone_number,
+    formatted_phone_number = excluded.formatted_phone_number,
+    pipeline_json = excluded.pipeline_json,
+    unread_count = excluded.unread_count,
+    last_message_json = excluded.last_message_json,
+    timestamp = excluded.timestamp,
+    profile_pic = excluded.profile_pic
+`);
+const upsertMessageStmt = db.prepare(`
+  INSERT INTO messages (
+    id, device_id, chat_id, msg_from, msg_to, from_me, body, timestamp,
+    type, has_media, media_json, ack, contact_name, quoted_message_json
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  ON CONFLICT(device_id, id) DO UPDATE SET
+    ack = excluded.ack,
+    body = excluded.body,
+    media_json = excluded.media_json
+`);
+const deleteChatsForDeviceStmt = db.prepare('DELETE FROM chats WHERE device_id = ?');
+const deleteMessagesForDeviceStmt = db.prepare('DELETE FROM messages WHERE device_id = ?');
+
+function rowToChat(row) {
+  return {
+    id: row.chat_id,
+    name: row.name || '',
+    isGroup: fromInt(row.is_group),
+    phoneNumber: row.phone_number || null,
+    formattedPhoneNumber: row.formatted_phone_number || null,
+    pipeline: jsonParse(row.pipeline_json, null),
+    unreadCount: Number(row.unread_count) || 0,
+    lastMessage: jsonParse(row.last_message_json, null),
+    timestamp: Number(row.timestamp) || 0,
+    profilePic: row.profile_pic || null
+  };
+}
+
+function rowToMessage(row) {
+  return {
+    id: row.id,
+    chatId: row.chat_id,
+    from: row.msg_from,
+    to: row.msg_to,
+    fromMe: fromInt(row.from_me),
+    body: row.body || '',
+    timestamp: Number(row.timestamp) || 0,
+    type: row.type,
+    hasMedia: fromInt(row.has_media),
+    media: jsonParse(row.media_json, null),
+    ack: Number(row.ack) || 0,
+    contactName: row.contact_name || '',
+    quotedMessage: jsonParse(row.quoted_message_json, null)
+  };
 }
 
 function loadConfiguredDevices() {
-  if (fs.existsSync(DEVICES_FILE)) {
-    try {
-      const data = fs.readFileSync(DEVICES_FILE, 'utf-8');
-      return JSON.parse(data);
-    } catch (e) {
-      console.error('Error reading devices.json', e);
-      return [];
-    }
-  }
-  return [];
+  return selectDevicesStmt.all().map((row) => ({
+    id: row.id,
+    name: row.name,
+    createdAt: row.created_at
+  }));
 }
 
-function saveConfiguredDevices(deviceList) {
-  fs.writeFileSync(DEVICES_FILE, JSON.stringify(deviceList, null, 2));
+function upsertDevice(id, name) {
+  insertDeviceStmt.run(id, name, Date.now());
 }
 
-function getDeviceCacheFile(id) {
-  return path.join(CHAT_CACHE_DIR, `${id}.json`);
+function removeDeviceRow(id) {
+  deleteDeviceStmt.run(id);
 }
 
 function loadPersistedStores(id) {
-  const cacheFile = getDeviceCacheFile(id);
-  if (!fs.existsSync(cacheFile)) {
-    return {
-      chatsStore: new Map(),
-      messagesStore: new Map()
-    };
+  const chatsStore = new Map();
+  const messagesStore = new Map();
+
+  for (const row of selectChatsStmt.all(id)) {
+    const chat = rowToChat(row);
+    chatsStore.set(chat.id, chat);
   }
 
-  try {
-    const raw = fs.readFileSync(cacheFile, 'utf-8');
-    const parsed = JSON.parse(raw);
-
-    return {
-      chatsStore: new Map(Array.isArray(parsed?.chats) ? parsed.chats.map((chat) => [chat.id, chat]) : []),
-      messagesStore: new Map(
-        Array.isArray(parsed?.messages)
-          ? parsed.messages.map((entry) => [entry.chatId, Array.isArray(entry.items) ? entry.items : []])
-          : []
-      )
-    };
-  } catch (error) {
-    console.error(`Error reading persisted chat cache for ${id}:`, error.message);
-    return {
-      chatsStore: new Map(),
-      messagesStore: new Map()
-    };
+  for (const row of selectMessagesStmt.all(id)) {
+    const message = rowToMessage(row);
+    if (!messagesStore.has(message.chatId)) {
+      messagesStore.set(message.chatId, []);
+    }
+    messagesStore.get(message.chatId).push(message);
   }
+
+  return { chatsStore, messagesStore };
 }
 
 function persistDeviceStores(id) {
@@ -82,17 +134,45 @@ function persistDeviceStores(id) {
   if (!device) return;
 
   try {
-    const cacheFile = getDeviceCacheFile(id);
-    const payload = {
-      savedAt: Date.now(),
-      chats: Array.from(device.chatsStore.values()),
-      messages: Array.from(device.messagesStore.entries()).map(([chatId, items]) => ({
-        chatId,
-        items
-      }))
-    };
+    const chats = Array.from(device.chatsStore.values());
+    const messageEntries = Array.from(device.messagesStore.entries());
 
-    fs.writeFileSync(cacheFile, JSON.stringify(payload, null, 2));
+    const tx = db.transaction(() => {
+      for (const chat of chats) {
+        upsertChatStmt.run(
+          id, chat.id, chat.name || '',
+          toInt(chat.isGroup),
+          chat.phoneNumber || null,
+          chat.formattedPhoneNumber || null,
+          jsonStringify(chat.pipeline || null),
+          Number(chat.unreadCount) || 0,
+          jsonStringify(chat.lastMessage || null),
+          Number(chat.timestamp) || 0,
+          chat.profilePic || null
+        );
+      }
+
+      for (const [chatId, items] of messageEntries) {
+        if (!Array.isArray(items)) continue;
+        for (const m of items) {
+          if (!m?.id) continue;
+          upsertMessageStmt.run(
+            m.id, id, chatId,
+            m.from || null, m.to || null,
+            toInt(m.fromMe),
+            m.body || '',
+            Number(m.timestamp) || 0,
+            m.type || null,
+            toInt(m.hasMedia),
+            jsonStringify(m.media || null),
+            Number(m.ack) || 0,
+            m.contactName || '',
+            jsonStringify(m.quotedMessage || null)
+          );
+        }
+      }
+    });
+    tx();
   } catch (error) {
     console.error(`Error persisting chat cache for ${id}:`, error.message);
   }
@@ -119,10 +199,11 @@ function clearPersistedStores(id) {
     persistTimers.delete(id);
   }
 
-  const cacheFile = getDeviceCacheFile(id);
-  if (fs.existsSync(cacheFile)) {
-    fs.rmSync(cacheFile, { force: true });
-  }
+  const tx = db.transaction(() => {
+    deleteMessagesForDeviceStmt.run(id);
+    deleteChatsForDeviceStmt.run(id);
+  });
+  tx();
 }
 
 async function initWhatsApp(socketIO) {
@@ -190,6 +271,39 @@ function getChatsStore(id) {
   return devices.get(id)?.chatsStore || null;
 }
 
+// Best-effort fallback for @lid contacts: the WA Web internal Store often
+// keeps the real phone on the Contact model even when public APIs don't expose
+// it. This is fragile (depends on WA Web minor version) — wrapped in try/catch.
+async function resolveLidPhone(client, chatId) {
+  if (!client?.pupPage) return null;
+  try {
+    const raw = await client.pupPage.evaluate((id) => {
+      const store = window.Store || window.WWebJS?.Store;
+      if (!store) return null;
+      const wid = store.WidFactory?.createWid?.(id);
+      const contact = wid ? store.Contact?.get?.(wid) : store.Contact?.get?.(id);
+      if (!contact) return null;
+      const candidates = [
+        contact.phoneNumber,
+        contact.__x_phoneNumber,
+        contact.pn,
+        contact.id?.phoneNumber,
+        contact.id?.user,
+        contact.lid?.user
+      ];
+      for (const c of candidates) {
+        if (typeof c === 'string' && /\d{8,}/.test(c)) return c;
+      }
+      return null;
+    }, chatId);
+
+    if (!raw) return null;
+    return normalizeAnyPhoneCandidate(raw);
+  } catch {
+    return null;
+  }
+}
+
 async function resolveChatPhoneNumber(client, chatId, contact, isGroup) {
   if (isGroup) {
     return { phoneNumber: null, formattedPhoneNumber: null };
@@ -201,12 +315,16 @@ async function resolveChatPhoneNumber(client, chatId, contact, isGroup) {
     formattedNumber = await client.getFormattedNumber(chatId);
   } catch (e) {}
 
-  const phoneNumber = resolveWhatsAppContactNumber({
+  let phoneNumber = resolveWhatsAppContactNumber({
     chatId,
     contactNumber: contact?.number,
     formattedNumber,
     textValues: [contact?.pushname, contact?.name, contact?.shortName, contact?.verifiedName]
   });
+
+  if (!phoneNumber && /@lid(\.us)?$/i.test(String(chatId || ''))) {
+    phoneNumber = await resolveLidPhone(client, chatId);
+  }
 
   if (!phoneNumber) {
     return {
@@ -222,29 +340,23 @@ async function resolveChatPhoneNumber(client, chatId, contact, isGroup) {
 }
 
 function createDevice(id, name) {
-  const list = loadConfiguredDevices();
-  if (!list.find(d => d.id === id)) {
-    list.push({ id, name, createdAt: Date.now() });
-    saveConfiguredDevices(list);
-  }
+  upsertDevice(id, name);
   const newDevice = createDeviceInstance(id, name);
-  
+
   if (io) {
     io.emit('device_list_updated', getAllDevicesState());
   }
-  
+
   return newDevice;
 }
 
 async function deleteDevice(id) {
   await disconnectClient(id);
   devices.delete(id);
-  
-  let list = loadConfiguredDevices();
-  list = list.filter(d => d.id !== id);
-  saveConfiguredDevices(list);
+
   clearPersistedStores(id);
-  
+  removeDeviceRow(id);
+
   // Emit updated list
   if (io) {
     io.emit('device_list_updated', getAllDevicesState());

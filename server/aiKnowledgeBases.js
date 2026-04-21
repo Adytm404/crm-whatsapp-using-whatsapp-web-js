@@ -1,30 +1,25 @@
-const fs = require('fs');
-const path = require('path');
+const { db, jsonStringify, jsonParse } = require('./db');
 
-const DATA_DIR = path.join(__dirname, 'data');
-const AI_KNOWLEDGE_BASES_FILE = path.join(DATA_DIR, 'ai-knowledge-bases.json');
+const selectAllStmt = db.prepare('SELECT * FROM ai_knowledge_bases ORDER BY updated_at DESC');
+const selectByIdStmt = db.prepare('SELECT * FROM ai_knowledge_bases WHERE id = ?');
+const insertStmt = db.prepare(`
+  INSERT INTO ai_knowledge_bases (id, name, items_json, created_at, updated_at)
+  VALUES (?, ?, ?, ?, ?)
+`);
+const updateStmt = db.prepare(`
+  UPDATE ai_knowledge_bases SET name = ?, items_json = ?, updated_at = ? WHERE id = ?
+`);
+const deleteStmt = db.prepare('DELETE FROM ai_knowledge_bases WHERE id = ?');
 
-if (!fs.existsSync(DATA_DIR)) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-}
-
-function readKnowledgeBases() {
-  if (!fs.existsSync(AI_KNOWLEDGE_BASES_FILE)) {
-    return [];
-  }
-
-  try {
-    const raw = fs.readFileSync(AI_KNOWLEDGE_BASES_FILE, 'utf-8');
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch (error) {
-    console.error('Error reading AI knowledge bases:', error.message);
-    return [];
-  }
-}
-
-function writeKnowledgeBases(knowledgeBases) {
-  fs.writeFileSync(AI_KNOWLEDGE_BASES_FILE, JSON.stringify(knowledgeBases, null, 2));
+function rowToKnowledgeBase(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    name: row.name || '',
+    items: jsonParse(row.items_json, []),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  };
 }
 
 function normalizeKnowledgeItems(items) {
@@ -62,41 +57,47 @@ function validateKnowledgeBaseInput(input, existingKnowledgeBase = null) {
 }
 
 function getAiKnowledgeBases() {
-  return readKnowledgeBases().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  return selectAllStmt.all().map(rowToKnowledgeBase);
 }
 
 function getAiKnowledgeBaseById(id) {
-  return readKnowledgeBases().find((knowledgeBase) => knowledgeBase.id === id) || null;
+  return rowToKnowledgeBase(selectByIdStmt.get(id));
 }
 
 function createAiKnowledgeBase(input) {
-  const knowledgeBases = readKnowledgeBases();
   const knowledgeBase = validateKnowledgeBaseInput(input);
-  knowledgeBases.unshift(knowledgeBase);
-  writeKnowledgeBases(knowledgeBases);
+  insertStmt.run(
+    knowledgeBase.id,
+    knowledgeBase.name,
+    jsonStringify(knowledgeBase.items),
+    knowledgeBase.createdAt,
+    knowledgeBase.updatedAt
+  );
   return knowledgeBase;
 }
 
 function updateAiKnowledgeBase(id, input) {
-  const knowledgeBases = readKnowledgeBases();
-  const existingKnowledgeBase = knowledgeBases.find((knowledgeBase) => knowledgeBase.id === id);
-  if (!existingKnowledgeBase) {
+  const existingRow = selectByIdStmt.get(id);
+  if (!existingRow) {
     throw new Error('AI knowledge base not found');
   }
 
+  const existingKnowledgeBase = rowToKnowledgeBase(existingRow);
   const updatedKnowledgeBase = validateKnowledgeBaseInput({ ...existingKnowledgeBase, ...input }, existingKnowledgeBase);
-  writeKnowledgeBases(knowledgeBases.map((knowledgeBase) => (knowledgeBase.id === id ? updatedKnowledgeBase : knowledgeBase)));
+  updateStmt.run(
+    updatedKnowledgeBase.name,
+    jsonStringify(updatedKnowledgeBase.items),
+    updatedKnowledgeBase.updatedAt,
+    id
+  );
   return updatedKnowledgeBase;
 }
 
 function deleteAiKnowledgeBase(id) {
-  const knowledgeBases = readKnowledgeBases();
-  const nextKnowledgeBases = knowledgeBases.filter((knowledgeBase) => knowledgeBase.id !== id);
-  if (nextKnowledgeBases.length === knowledgeBases.length) {
+  const info = deleteStmt.run(id);
+  if (info.changes === 0) {
     throw new Error('AI knowledge base not found');
   }
-
-  writeKnowledgeBases(nextKnowledgeBases);
 }
 
 module.exports = {

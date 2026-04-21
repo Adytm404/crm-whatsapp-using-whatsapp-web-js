@@ -147,6 +147,8 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
       setReplyTo(null);
       fetchMessages(activeDeviceId, activeChatId);
 
+      // Clear the unread badge locally, but the server will NOT send a read
+      // receipt to WhatsApp — staff reads invisibly.
       setChats(prev => prev.map(c =>
         c.id === activeChatId ? { ...c, unreadCount: 0 } : c
       ));

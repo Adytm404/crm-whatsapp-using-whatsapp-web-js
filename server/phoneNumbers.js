@@ -31,14 +31,33 @@ function normalizePhoneNumberCandidate(value) {
   return digits;
 }
 
-function extractPhoneNumbersFromText(value) {
+function normalizeAnyPhoneCandidate(value) {
+  let digits = extractDigits(value);
+  if (!digits) {
+    return null;
+  }
+
+  if (digits.startsWith('00')) {
+    digits = digits.slice(2);
+  }
+
+  if (digits.length < 8 || digits.length > 15) {
+    return null;
+  }
+
+  return digits;
+}
+
+function extractPhoneNumbersFromText(value, { strict = true } = {}) {
   const text = String(value || '');
   const matches = text.match(/(\+?\d[\d\s().-]{7,}\d)/g) || [];
   const numbers = [];
   const seen = new Set();
 
   for (const match of matches) {
-    const normalized = normalizePhoneNumberCandidate(match);
+    const normalized = strict
+      ? normalizePhoneNumberCandidate(match)
+      : (normalizePhoneNumberCandidate(match) || normalizeAnyPhoneCandidate(match));
     if (normalized && !seen.has(normalized)) {
       seen.add(normalized);
       numbers.push(normalized);
@@ -48,10 +67,12 @@ function extractPhoneNumbersFromText(value) {
   return numbers;
 }
 
-function resolveWhatsAppContactNumber({ chatId, contactNumber, formattedNumber, textValues = [] }) {
-  const textCandidates = textValues.flatMap((value) => extractPhoneNumbersFromText(value));
+function resolveWhatsAppContactNumber({ chatId, contactNumber, formattedNumber, textValues = [] }, { strict = true } = {}) {
+  const textCandidates = textValues.flatMap((value) => extractPhoneNumbersFromText(value, { strict }));
   for (const candidate of textCandidates) {
-    const normalized = normalizePhoneNumberCandidate(candidate);
+    const normalized = strict
+      ? normalizePhoneNumberCandidate(candidate)
+      : (normalizePhoneNumberCandidate(candidate) || normalizeAnyPhoneCandidate(candidate));
     if (normalized) {
       return normalized;
     }
@@ -59,7 +80,9 @@ function resolveWhatsAppContactNumber({ chatId, contactNumber, formattedNumber, 
 
   const directCandidates = [contactNumber, formattedNumber, chatId];
   for (const candidate of directCandidates) {
-    const normalized = normalizePhoneNumberCandidate(candidate);
+    const normalized = strict
+      ? normalizePhoneNumberCandidate(candidate)
+      : (normalizePhoneNumberCandidate(candidate) || normalizeAnyPhoneCandidate(candidate));
     if (normalized) {
       return normalized;
     }
@@ -75,6 +98,7 @@ function formatPhoneNumber(phoneNumber) {
 module.exports = {
   extractDigits,
   normalizePhoneNumberCandidate,
+  normalizeAnyPhoneCandidate,
   extractPhoneNumbersFromText,
   resolveWhatsAppContactNumber,
   formatPhoneNumber

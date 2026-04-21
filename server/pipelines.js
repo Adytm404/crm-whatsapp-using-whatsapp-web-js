@@ -1,41 +1,38 @@
-const fs = require('fs');
-const path = require('path');
-
-const DATA_DIR = path.join(__dirname, 'data');
-const PIPELINES_FILE = path.join(DATA_DIR, 'pipelines.json');
+const { db, jsonStringify, jsonParse } = require('./db');
 
 const DEFAULT_STAGES = [
-  { id: 'new', name: 'New Lead', color: '#2563eb' },
-  { id: 'follow-up', name: 'Follow Up', color: '#f59e0b' },
-  { id: 'won', name: 'Won', color: '#10b981' }
+  { id: 'new', name: 'New Lead', color: '#2563eb', description: '' },
+  { id: 'follow-up', name: 'Follow Up', color: '#f59e0b', description: '' },
+  { id: 'won', name: 'Won', color: '#10b981', description: '' }
 ];
 
-function ensureDataFile() {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
+const DEFAULT_MAX_CHATS = 200;
+const MIN_MAX_CHATS = 1;
+const MAX_MAX_CHATS = 500;
+const MAX_DESCRIPTION_LENGTH = 300;
 
-  if (!fs.existsSync(PIPELINES_FILE)) {
-    fs.writeFileSync(PIPELINES_FILE, JSON.stringify({}, null, 2));
-  }
-}
+const selectByDeviceStmt = db.prepare('SELECT * FROM pipelines WHERE device_id = ? ORDER BY created_at ASC');
+const selectByIdStmt = db.prepare('SELECT * FROM pipelines WHERE id = ? AND device_id = ?');
+const insertStmt = db.prepare(`
+  INSERT INTO pipelines (id, device_id, name, stages_json, max_chats, created_at, updated_at)
+  VALUES (?, ?, ?, ?, ?, ?, ?)
+`);
+const updateStmt = db.prepare(`
+  UPDATE pipelines
+  SET name = ?, stages_json = ?, max_chats = ?, updated_at = ?
+  WHERE id = ? AND device_id = ?
+`);
 
-function readPipelineStore() {
-  ensureDataFile();
-
-  try {
-    const raw = fs.readFileSync(PIPELINES_FILE, 'utf-8');
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? parsed : {};
-  } catch (error) {
-    console.error('Error reading pipelines store:', error.message);
-    return {};
-  }
-}
-
-function writePipelineStore(store) {
-  ensureDataFile();
-  fs.writeFileSync(PIPELINES_FILE, JSON.stringify(store, null, 2));
+function rowToPipeline(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    name: row.name || '',
+    stages: jsonParse(row.stages_json, []),
+    maxChats: Number(row.max_chats) || DEFAULT_MAX_CHATS,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  };
 }
 
 function sanitizeStageId(value, fallbackIndex) {
@@ -68,55 +65,120 @@ function normalizeStages(stages) {
 
     usedIds.add(finalId);
 
+    const rawDescription = String(stage?.description || '').trim();
+    const description = rawDescription.length > MAX_DESCRIPTION_LENGTH
+      ? rawDescription.slice(0, MAX_DESCRIPTION_LENGTH)
+      : rawDescription;
+
     return {
       id: finalId,
       name: String(stage?.name || `Stage ${index + 1}`).trim(),
-      color: String(stage?.color || DEFAULT_STAGES[index % DEFAULT_STAGES.length].color || '#64748b')
+      color: String(stage?.color || DEFAULT_STAGES[index % DEFAULT_STAGES.length].color || '#64748b'),
+      description
     };
   });
 }
 
-function getPipelines(deviceId) {
-  const store = readPipelineStore();
-  return Array.isArray(store[deviceId]) ? store[deviceId] : [];
+function normalizeMaxChats(value) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return DEFAULT_MAX_CHATS;
+  if (parsed < MIN_MAX_CHATS) {
+    throw new Error(`maxChats must be between ${MIN_MAX_CHATS} and ${MAX_MAX_CHATS}`);
+  }
+  if (parsed > MAX_MAX_CHATS) {
+    throw new Error(`maxChats must be between ${MIN_MAX_CHATS} and ${MAX_MAX_CHATS}`);
+  }
+  return Math.floor(parsed);
 }
 
-function savePipelines(deviceId, pipelines) {
-  const store = readPipelineStore();
-  store[deviceId] = pipelines;
-  writePipelineStore(store);
-  return store[deviceId];
+function getPipelines(deviceId) {
+  return selectByDeviceStmt.all(deviceId).map(rowToPipeline);
 }
 
 function createPipeline(deviceId, payload = {}) {
-  const pipelines = getPipelines(deviceId);
   const pipelineName = String(payload.name || '').trim();
 
   if (!pipelineName) {
     throw new Error('Pipeline name is required');
   }
 
+  const maxChats = payload.maxChats === undefined || payload.maxChats === null
+    ? DEFAULT_MAX_CHATS
+    : normalizeMaxChats(payload.maxChats);
+
+  const now = Date.now();
   const newPipeline = {
-    id: `pipeline_${Date.now()}`,
+    id: `pipeline_${now}`,
     name: pipelineName,
     stages: normalizeStages(payload.stages),
-    createdAt: Date.now(),
-    updatedAt: Date.now()
+    maxChats,
+    createdAt: now,
+    updatedAt: now
   };
 
-  pipelines.push(newPipeline);
-  savePipelines(deviceId, pipelines);
+  insertStmt.run(
+    newPipeline.id,
+    deviceId,
+    newPipeline.name,
+    jsonStringify(newPipeline.stages),
+    newPipeline.maxChats,
+    newPipeline.createdAt,
+    newPipeline.updatedAt
+  );
+
   return newPipeline;
 }
 
+function updatePipeline(deviceId, pipelineId, payload = {}) {
+  const existing = rowToPipeline(selectByIdStmt.get(pipelineId, deviceId));
+  if (!existing) {
+    throw new Error('Pipeline not found');
+  }
+
+  const nextName = payload.name === undefined ? existing.name : String(payload.name || '').trim();
+  if (!nextName) {
+    throw new Error('Pipeline name is required');
+  }
+
+  const nextStages = payload.stages === undefined
+    ? existing.stages
+    : normalizeStages(payload.stages);
+
+  const nextMaxChats = payload.maxChats === undefined || payload.maxChats === null
+    ? existing.maxChats
+    : normalizeMaxChats(payload.maxChats);
+
+  const updatedAt = Date.now();
+  updateStmt.run(
+    nextName,
+    jsonStringify(nextStages),
+    nextMaxChats,
+    updatedAt,
+    pipelineId,
+    deviceId
+  );
+
+  return {
+    ...existing,
+    name: nextName,
+    stages: nextStages,
+    maxChats: nextMaxChats,
+    updatedAt
+  };
+}
+
 function findPipeline(deviceId, pipelineId) {
-  return getPipelines(deviceId).find((pipeline) => pipeline.id === pipelineId) || null;
+  return rowToPipeline(selectByIdStmt.get(pipelineId, deviceId));
 }
 
 module.exports = {
   DEFAULT_STAGES,
+  DEFAULT_MAX_CHATS,
+  MIN_MAX_CHATS,
+  MAX_MAX_CHATS,
+  MAX_DESCRIPTION_LENGTH,
   getPipelines,
-  savePipelines,
   createPipeline,
+  updatePipeline,
   findPipeline
 };

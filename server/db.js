@@ -1,0 +1,195 @@
+const path = require('path');
+const fs = require('fs');
+const Database = require('better-sqlite3');
+
+const DATA_DIR = path.join(__dirname, 'data');
+const DB_FILE = path.join(DATA_DIR, 'app.db');
+
+if (!fs.existsSync(DATA_DIR)) {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+}
+
+const db = new Database(DB_FILE);
+db.pragma('journal_mode = WAL');
+db.pragma('synchronous = NORMAL');
+db.pragma('foreign_keys = ON');
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS devices (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS ai_settings (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  base_url TEXT,
+  api_key TEXT,
+  model TEXT
+);
+
+CREATE TABLE IF NOT EXISTS auto_responders (
+  id TEXT PRIMARY KEY,
+  device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+  name TEXT,
+  enabled INTEGER,
+  enable_typing INTEGER,
+  once_per_day_per_user INTEGER,
+  trigger_type TEXT,
+  keywords_json TEXT,
+  reply_text TEXT,
+  message_mode TEXT,
+  media_json TEXT,
+  schedule_type TEXT,
+  days_json TEXT,
+  start_time TEXT,
+  end_time TEXT,
+  created_at INTEGER,
+  updated_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_auto_responders_device ON auto_responders(device_id);
+
+CREATE TABLE IF NOT EXISTS auto_responder_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  rule_id TEXT,
+  device_id TEXT,
+  user_chat_id TEXT,
+  day_key TEXT,
+  timestamp INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_ar_logs_lookup ON auto_responder_logs(rule_id, device_id, user_chat_id, day_key);
+CREATE INDEX IF NOT EXISTS idx_ar_logs_timestamp ON auto_responder_logs(timestamp);
+
+CREATE TABLE IF NOT EXISTS ai_chatbots (
+  id TEXT PRIMARY KEY,
+  device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+  name TEXT,
+  enabled INTEGER,
+  enable_typing INTEGER,
+  trigger_type TEXT,
+  keywords_json TEXT,
+  history_count INTEGER,
+  system_prompt TEXT,
+  fallback_message TEXT,
+  knowledge_base_id TEXT,
+  knowledge_items_json TEXT,
+  schedule_type TEXT,
+  days_json TEXT,
+  start_time TEXT,
+  end_time TEXT,
+  created_at INTEGER,
+  updated_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_ai_chatbots_device ON ai_chatbots(device_id);
+
+CREATE TABLE IF NOT EXISTS ai_knowledge_bases (
+  id TEXT PRIMARY KEY,
+  name TEXT,
+  items_json TEXT,
+  created_at INTEGER,
+  updated_at INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS chat_templates (
+  id TEXT PRIMARY KEY,
+  name TEXT,
+  shortcut TEXT UNIQUE,
+  content TEXT,
+  device_ids_json TEXT,
+  created_at INTEGER,
+  updated_at INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS pipelines (
+  id TEXT PRIMARY KEY,
+  device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+  name TEXT,
+  stages_json TEXT,
+  created_at INTEGER,
+  updated_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_pipelines_device ON pipelines(device_id);
+
+CREATE TABLE IF NOT EXISTS chats (
+  device_id TEXT NOT NULL,
+  chat_id TEXT NOT NULL,
+  name TEXT,
+  is_group INTEGER,
+  phone_number TEXT,
+  formatted_phone_number TEXT,
+  pipeline_json TEXT,
+  unread_count INTEGER,
+  last_message_json TEXT,
+  timestamp INTEGER,
+  profile_pic TEXT,
+  PRIMARY KEY (device_id, chat_id),
+  FOREIGN KEY (device_id) REFERENCES devices(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_chats_timestamp ON chats(device_id, timestamp DESC);
+
+CREATE TABLE IF NOT EXISTS messages (
+  id TEXT NOT NULL,
+  device_id TEXT NOT NULL,
+  chat_id TEXT NOT NULL,
+  msg_from TEXT,
+  msg_to TEXT,
+  from_me INTEGER,
+  body TEXT,
+  timestamp INTEGER,
+  type TEXT,
+  has_media INTEGER,
+  media_json TEXT,
+  ack INTEGER,
+  contact_name TEXT,
+  quoted_message_json TEXT,
+  PRIMARY KEY (device_id, id),
+  FOREIGN KEY (device_id) REFERENCES devices(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_messages_chat ON messages(device_id, chat_id, timestamp);
+`;
+
+function initSchema() {
+  db.exec(SCHEMA);
+
+  // Idempotent column additions for pre-existing installs.
+  // SQLite lacks `ADD COLUMN IF NOT EXISTS`; wrap in try/catch and ignore
+  // the "duplicate column name" error when the column already exists.
+  const addColumnIfMissing = (sql) => {
+    try { db.exec(sql); } catch (e) {
+      if (!/duplicate column name/i.test(e.message)) throw e;
+    }
+  };
+  addColumnIfMissing('ALTER TABLE pipelines ADD COLUMN max_chats INTEGER');
+}
+
+function jsonStringify(value) {
+  if (value === null || value === undefined) return null;
+  return JSON.stringify(value);
+}
+
+function jsonParse(value, fallback = null) {
+  if (value === null || value === undefined || value === '') return fallback;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return fallback;
+  }
+}
+
+function toInt(value) {
+  return value ? 1 : 0;
+}
+
+function fromInt(value) {
+  return value === 1 || value === true;
+}
+
+module.exports = {
+  db,
+  initSchema,
+  jsonStringify,
+  jsonParse,
+  toInt,
+  fromInt,
+  DB_FILE
+};

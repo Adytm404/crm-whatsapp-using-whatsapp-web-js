@@ -26,8 +26,10 @@ const MessageInput = ({ onSendMessage, replyTo, onCancelReply, templates = [] })
   const [message, setMessage] = useState('');
   const [file, setFile] = useState(null);
   const [templateState, setTemplateState] = useState({ query: '', tokenStart: 0, tokenEnd: 0, selectedIndex: 0 });
+  const [isTyping, setIsTyping] = useState(false);
   const fileInputRef = useRef(null);
   const textInputRef = useRef(null);
+  const typingTimeoutRef = useRef(null);
 
   useEffect(() => {
     // Automatically focus when chat is open (component is mounted)
@@ -36,6 +38,24 @@ const MessageInput = ({ onSendMessage, replyTo, onCancelReply, templates = [] })
     }
   }, []);
 
+  useEffect(() => {
+    return () => {
+      if (typingTimeoutRef.current) {
+        clearTimeout(typingTimeoutRef.current);
+      }
+    };
+  }, []);
+
+  const markTyping = () => {
+    setIsTyping(true);
+    if (typingTimeoutRef.current) {
+      clearTimeout(typingTimeoutRef.current);
+    }
+    typingTimeoutRef.current = setTimeout(() => {
+      setIsTyping(false);
+    }, 1500);
+  };
+
   const handleSubmit = (e) => {
     e.preventDefault();
     if (!message.trim() && !file) return;
@@ -43,6 +63,10 @@ const MessageInput = ({ onSendMessage, replyTo, onCancelReply, templates = [] })
     onSendMessage(message, file);
     setMessage('');
     setFile(null);
+    setIsTyping(false);
+    if (typingTimeoutRef.current) {
+      clearTimeout(typingTimeoutRef.current);
+    }
     setTemplateState({ query: '', tokenStart: 0, tokenEnd: 0, selectedIndex: 0 });
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
@@ -190,6 +214,22 @@ const MessageInput = ({ onSendMessage, replyTo, onCancelReply, templates = [] })
         </div>
       )}
       
+      {isTyping && (
+        <div style={styles.typingIndicator}>
+          <span style={styles.typingLabel}>Typing</span>
+          <span style={styles.typingDot} />
+          <span style={{ ...styles.typingDot, animationDelay: '0.15s' }} />
+          <span style={{ ...styles.typingDot, animationDelay: '0.3s' }} />
+        </div>
+      )}
+
+      <style>{`
+        @keyframes mi-typing-bounce {
+          0%, 60%, 100% { transform: translateY(0); opacity: 0.4; }
+          30% { transform: translateY(-4px); opacity: 1; }
+        }
+      `}</style>
+
       <form onSubmit={handleSubmit} style={styles.inputArea}>
         <input
           type="file"
@@ -210,6 +250,11 @@ const MessageInput = ({ onSendMessage, replyTo, onCancelReply, templates = [] })
           value={message}
           onChange={(e) => {
             setMessage(e.target.value);
+            if (e.target.value.trim()) {
+              markTyping();
+            } else {
+              setIsTyping(false);
+            }
             const nextState = extractTemplateQuery(e.target.value, e.target.selectionStart);
             setTemplateState(nextState ? {
               query: nextState.token,
@@ -423,6 +468,32 @@ const styles = {
     height: '40px',
     borderRadius: '50%',
     transition: 'background-color 0.2s'
+  },
+  typingIndicator: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '0.3rem',
+    padding: '0.25rem 0.75rem',
+    marginBottom: '0.4rem',
+    alignSelf: 'flex-start',
+    backgroundColor: 'white',
+    border: '1px solid var(--border-color)',
+    borderRadius: '999px',
+    fontSize: '0.75rem',
+    color: 'var(--text-secondary)',
+    boxShadow: '0 2px 6px rgba(15, 23, 42, 0.05)'
+  },
+  typingLabel: {
+    marginRight: '0.25rem',
+    fontWeight: 500
+  },
+  typingDot: {
+    width: '5px',
+    height: '5px',
+    borderRadius: '50%',
+    backgroundColor: 'var(--brand-primary)',
+    display: 'inline-block',
+    animation: 'mi-typing-bounce 1s infinite ease-in-out'
   }
 };
 

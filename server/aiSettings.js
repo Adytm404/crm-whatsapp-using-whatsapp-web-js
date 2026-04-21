@@ -1,46 +1,19 @@
-const fs = require('fs');
-const path = require('path');
+const { db } = require('./db');
 
-const DATA_DIR = path.join(__dirname, 'data');
-const AI_SETTINGS_FILE = path.join(DATA_DIR, 'ai-settings.json');
-
-if (!fs.existsSync(DATA_DIR)) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-}
-
-function readSettings() {
-  if (!fs.existsSync(AI_SETTINGS_FILE)) {
-    return {
-      baseURL: '',
-      apiKey: '',
-      model: ''
-    };
-  }
-
-  try {
-    const raw = fs.readFileSync(AI_SETTINGS_FILE, 'utf-8');
-    const parsed = JSON.parse(raw);
-    return {
-      baseURL: String(parsed?.baseURL || '').trim(),
-      apiKey: String(parsed?.apiKey || '').trim(),
-      model: String(parsed?.model || '').trim()
-    };
-  } catch (error) {
-    console.error('Error reading AI settings:', error.message);
-    return {
-      baseURL: '',
-      apiKey: '',
-      model: ''
-    };
-  }
-}
-
-function writeSettings(settings) {
-  fs.writeFileSync(AI_SETTINGS_FILE, JSON.stringify(settings, null, 2));
-}
+const selectStmt = db.prepare('SELECT base_url, api_key, model FROM ai_settings WHERE id = 1');
+const upsertStmt = db.prepare(`
+  INSERT INTO ai_settings (id, base_url, api_key, model)
+  VALUES (1, ?, ?, ?)
+  ON CONFLICT(id) DO UPDATE SET base_url = excluded.base_url, api_key = excluded.api_key, model = excluded.model
+`);
 
 function getAiSettings() {
-  return readSettings();
+  const row = selectStmt.get();
+  return {
+    baseURL: String(row?.base_url || '').trim(),
+    apiKey: String(row?.api_key || '').trim(),
+    model: String(row?.model || '').trim()
+  };
 }
 
 function updateAiSettings(input) {
@@ -50,7 +23,7 @@ function updateAiSettings(input) {
     model: String(input?.model || '').trim()
   };
 
-  writeSettings(nextSettings);
+  upsertStmt.run(nextSettings.baseURL, nextSettings.apiKey, nextSettings.model);
   return nextSettings;
 }
 

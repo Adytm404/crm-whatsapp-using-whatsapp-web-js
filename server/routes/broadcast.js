@@ -2,10 +2,11 @@ const express = require('express');
 const multer = require('multer');
 const path = require('path');
 const { MessageMedia } = require('whatsapp-web.js');
-const { getClient } = require('../whatsapp');
+const { getClient, getChatsStore } = require('../whatsapp');
 const {
   extractDigits,
   extractPhoneNumbersFromText,
+  normalizeAnyPhoneCandidate,
   resolveWhatsAppContactNumber
 } = require('../phoneNumbers');
 
@@ -29,29 +30,139 @@ const activeBroadcasts = new Map();
 const getActiveBroadcasts = () => activeBroadcasts;
 
 function isImportablePhoneNumber(digits) {
-  return /^62\d{8,13}$/.test(String(digits || ''));
+  const value = String(digits || '');
+  return /^\d{8,15}$/.test(value);
 }
 
 function isDirectChatId(value) {
   return /@(c|lid)\.us$/.test(String(value || '').trim());
 }
 
-async function collectSessionNumbers(client) {
-  const details = await inspectSessionNumbers(client);
-  return Array.from(new Set(
-    details.filter((item) => item.resolvedNumber).map((item) => item.resolvedNumber)
+async function collectSessionNumbers(deviceId, client) {
+  const details = await inspectSessionNumbers(deviceId, client);
+  const numbers = Array.from(new Set(
+    details.items.filter((item) => item.resolvedNumber).map((item) => item.resolvedNumber)
   )).sort();
+  return {
+    numbers,
+    stats: details.stats
+  };
 }
 
-async function inspectSessionNumbers(client) {
+function resolveFromStoredChat(storedChat) {
+  if (!storedChat || storedChat.isGroup) {
+    return null;
+  }
+
+  const directCandidates = [storedChat.phoneNumber, storedChat.formattedPhoneNumber, storedChat.id];
+  for (const candidate of directCandidates) {
+    const digits = extractDigits(candidate);
+    if (digits && isImportablePhoneNumber(digits)) {
+      return digits;
+    }
+  }
+
+  const fallback = resolveWhatsAppContactNumber(
+    {
+      chatId: storedChat.id,
+      contactNumber: null,
+      formattedNumber: storedChat.formattedPhoneNumber,
+      textValues: [storedChat.name]
+    },
+    { strict: false }
+  );
+
+  if (fallback && isImportablePhoneNumber(fallback)) {
+    return fallback;
+  }
+
+  return null;
+}
+
+async function inspectSessionNumbers(deviceId, client) {
   const items = [];
+  const stats = {
+    chatsScanned: 0,
+    groupsSkipped: 0,
+    resolvedCount: 0,
+    unresolvedCount: 0,
+    source: 'live'
+  };
+
+  const storedChats = deviceId ? getChatsStore(deviceId) : null;
+  const storedChatList = storedChats ? Array.from(storedChats.values()) : [];
+  const storedResolved = [];
+  const storedChatById = new Map();
+
+  for (const storedChat of storedChatList) {
+    if (!storedChat) continue;
+    storedChatById.set(storedChat.id, storedChat);
+    if (storedChat.isGroup) continue;
+    const resolved = resolveFromStoredChat(storedChat);
+    if (resolved) {
+      storedResolved.push({ storedChat, resolved });
+    }
+  }
+
+  if (storedResolved.length > 0) {
+    stats.source = 'store';
+    for (const { storedChat, resolved } of storedResolved) {
+      stats.chatsScanned += 1;
+      stats.resolvedCount += 1;
+      items.push({
+        chatId: storedChat.id,
+        chatName: storedChat.name || null,
+        contactName: null,
+        pushname: null,
+        shortName: null,
+        verifiedName: null,
+        contactNumber: extractDigits(storedChat.phoneNumber) || null,
+        formattedNumber: extractDigits(storedChat.formattedPhoneNumber) || null,
+        textCandidates: [],
+        resolvedNumber: resolved
+      });
+    }
+
+    for (const storedChat of storedChatList) {
+      if (!storedChat) continue;
+      if (storedChat.isGroup) {
+        stats.groupsSkipped += 1;
+        continue;
+      }
+      if (!storedResolved.some((entry) => entry.storedChat.id === storedChat.id)) {
+        stats.chatsScanned += 1;
+        stats.unresolvedCount += 1;
+        items.push({
+          chatId: storedChat.id,
+          chatName: storedChat.name || null,
+          contactName: null,
+          pushname: null,
+          shortName: null,
+          verifiedName: null,
+          contactNumber: extractDigits(storedChat.phoneNumber) || null,
+          formattedNumber: extractDigits(storedChat.formattedPhoneNumber) || null,
+          textCandidates: [],
+          resolvedNumber: null
+        });
+      }
+    }
+
+    return { items: sortInspectedItems(items), stats };
+  }
 
   try {
     const chats = await client.getChats();
     for (const chat of chats) {
-      if (!chat || chat.isGroup || chat.id?._serialized === 'status@broadcast') {
+      if (!chat || chat.id?._serialized === 'status@broadcast') {
         continue;
       }
+
+      if (chat.isGroup) {
+        stats.groupsSkipped += 1;
+        continue;
+      }
+
+      stats.chatsScanned += 1;
 
       const chatId = String(chat.id?._serialized || '').trim();
       const contact = await chat.getContact().catch(() => null);
@@ -70,13 +181,31 @@ async function inspectSessionNumbers(client) {
         formattedNumber
       ].filter(Boolean);
 
-      const textCandidates = textValues.flatMap((value) => extractPhoneNumbersFromText(value));
-      const resolvedNumber = resolveWhatsAppContactNumber({
-        chatId,
-        contactNumber: contact?.number,
-        formattedNumber,
-        textValues
-      });
+      const textCandidates = textValues.flatMap((value) => extractPhoneNumbersFromText(value, { strict: false }));
+      let resolvedNumber = resolveWhatsAppContactNumber(
+        {
+          chatId,
+          contactNumber: contact?.number,
+          formattedNumber,
+          textValues
+        },
+        { strict: false }
+      );
+
+      if (!resolvedNumber) {
+        const idUser = typeof chat.id?.user === 'string' ? chat.id.user : null;
+        const fallback = normalizeAnyPhoneCandidate(idUser || chatId);
+        if (fallback) {
+          resolvedNumber = fallback;
+        }
+      }
+
+      const finalNumber = resolvedNumber && isImportablePhoneNumber(resolvedNumber) ? resolvedNumber : null;
+      if (finalNumber) {
+        stats.resolvedCount += 1;
+      } else {
+        stats.unresolvedCount += 1;
+      }
 
       items.push({
         chatId,
@@ -88,13 +217,17 @@ async function inspectSessionNumbers(client) {
         contactNumber: extractDigits(contact?.number) || null,
         formattedNumber: extractDigits(formattedNumber) || null,
         textCandidates,
-        resolvedNumber: resolvedNumber && isImportablePhoneNumber(resolvedNumber) ? resolvedNumber : null
+        resolvedNumber: finalNumber
       });
     }
   } catch (error) {
     console.error('Error collecting broadcast chats:', error.message);
   }
 
+  return { items: sortInspectedItems(items), stats };
+}
+
+function sortInspectedItems(items) {
   return items.sort((a, b) => {
     if (a.resolvedNumber && !b.resolvedNumber) return -1;
     if (!a.resolvedNumber && b.resolvedNumber) return 1;
@@ -182,8 +315,8 @@ router.get('/import-session', async (req, res) => {
       return res.status(400).json({ error: 'WhatsApp not connected' });
     }
 
-    const numbers = await collectSessionNumbers(client);
-    res.json({ numbers, total: numbers.length });
+    const { numbers, stats } = await collectSessionNumbers(deviceId, client);
+    res.json({ numbers, total: numbers.length, stats });
   } catch (error) {
     console.error('Error importing session numbers:', error);
     res.status(500).json({ error: error.message });
@@ -200,10 +333,11 @@ router.get('/import-session-debug', async (req, res) => {
       return res.status(400).json({ error: 'WhatsApp not connected' });
     }
 
-    const items = await inspectSessionNumbers(client);
+    const { items, stats } = await inspectSessionNumbers(deviceId, client);
     res.json({
       total: items.length,
       resolved: items.filter((item) => item.resolvedNumber).length,
+      stats,
       items
     });
   } catch (error) {

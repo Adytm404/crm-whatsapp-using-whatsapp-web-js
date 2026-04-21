@@ -1,12 +1,25 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import { BsEnvelope, BsFilter, BsList, BsPlus } from 'react-icons/bs';
 
 const ChatList = ({ chats, activeChat, onSelectChat, isMobile, toggleSidebar, onStartChat }) => {
+  const [searchQuery, setSearchQuery] = useState('');
+
   const formatTime = (timestamp) => {
     if (!timestamp) return '';
     const date = new Date(timestamp * 1000);
     return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   };
+
+  const filteredChats = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    if (!query) return chats;
+    return chats.filter((chat) => {
+      const name = String(chat.name || '').toLowerCase();
+      const phone = String(chat.phoneNumber || chat.formattedPhoneNumber || '').toLowerCase();
+      const lastBody = String(chat.lastMessage?.body || '').toLowerCase();
+      return name.includes(query) || phone.includes(query) || lastBody.includes(query);
+    });
+  }, [chats, searchQuery]);
 
   return (
     <div style={{
@@ -33,6 +46,8 @@ const ChatList = ({ chats, activeChat, onSelectChat, isMobile, toggleSidebar, on
             type="text"
             placeholder="Search conversations..."
             style={styles.searchInput}
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
           />
         </div>
         <div style={styles.filterRow}>
@@ -55,8 +70,12 @@ const ChatList = ({ chats, activeChat, onSelectChat, isMobile, toggleSidebar, on
             <h4 style={styles.emptyTitle}>No conversations yet</h4>
             <p style={styles.emptyText}>Messages from WhatsApp will appear here</p>
           </div>
+        ) : filteredChats.length === 0 ? (
+          <div style={styles.empty}>
+            <p style={styles.emptyText}>No chats match "{searchQuery}"</p>
+          </div>
         ) : (
-          chats.map(chat => (
+          filteredChats.map(chat => (
             <div
               key={chat.id}
               style={{

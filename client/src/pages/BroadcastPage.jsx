@@ -132,13 +132,18 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
       setIsImportingSession(true);
       const res = await api.get(`/broadcast/import-session?deviceId=${activeDeviceId}`);
       const importedNumbers = Array.isArray(res.data?.numbers) ? res.data.numbers : [];
+      const stats = res.data?.stats || {};
+      const { chatsScanned = 0, groupsSkipped = 0, unresolvedCount = 0, source } = stats;
 
       if (importedNumbers.length === 0) {
+        const detail = chatsScanned > 0
+          ? `Scanned ${chatsScanned} chat${chatsScanned === 1 ? '' : 's'} but none had a resolvable phone number. This often happens with the newer @lid contact format — try opening a few chats in the app first so the session can cache them.`
+          : 'No direct chats were available in this WhatsApp session. Make sure the device is connected and has conversations in the Inbox.';
         setModal({
           isOpen: true,
           type: 'alert',
           title: 'No Numbers Found',
-          message: 'No importable phone numbers were found in the active WhatsApp session.',
+          message: `${detail} (groups skipped: ${groupsSkipped})`,
           onConfirm: closeModal
         });
         return;
@@ -150,11 +155,20 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
       ]));
 
       setNumbers(mergedNumbers.join('\n'));
+
+      const sourceLabel = source === 'store' ? 'cached chats' : 'live WhatsApp session';
+      const detailParts = [
+        `${importedNumbers.length} number${importedNumbers.length === 1 ? '' : 's'} imported from ${sourceLabel}.`,
+        `Scanned ${chatsScanned} direct chat${chatsScanned === 1 ? '' : 's'}`
+      ];
+      if (groupsSkipped > 0) detailParts.push(`${groupsSkipped} group${groupsSkipped === 1 ? '' : 's'} skipped`);
+      if (unresolvedCount > 0) detailParts.push(`${unresolvedCount} unresolved`);
+
       setModal({
         isOpen: true,
         type: 'success',
         title: 'Import Complete',
-        message: `${importedNumbers.length} numbers imported from the active WhatsApp session.`,
+        message: `${detailParts[0]}\n${detailParts.slice(1).join(' · ')}.`,
         onConfirm: closeModal
       });
     } catch (error) {

@@ -1,6 +1,6 @@
 const express = require('express');
 const { getChatsStore, persistDeviceStores } = require('../whatsapp');
-const { DEFAULT_STAGES, getPipelines, createPipeline, findPipeline } = require('../pipelines');
+const { DEFAULT_STAGES, getPipelines, createPipeline, updatePipeline, findPipeline } = require('../pipelines');
 
 const router = express.Router();
 
@@ -43,13 +43,34 @@ router.post('/', (req, res) => {
 
     const pipeline = createPipeline(deviceId, {
       name: req.body.name,
-      stages: Array.isArray(req.body.stages) && req.body.stages.length > 0 ? req.body.stages : DEFAULT_STAGES
+      stages: Array.isArray(req.body.stages) && req.body.stages.length > 0 ? req.body.stages : DEFAULT_STAGES,
+      maxChats: req.body.maxChats
     });
 
     res.status(201).json(pipeline);
   } catch (error) {
     console.error('Error creating pipeline:', error);
     res.status(400).json({ error: error.message });
+  }
+});
+
+router.put('/:pipelineId', (req, res) => {
+  try {
+    const deviceId = getDeviceId(req);
+    if (!deviceId) return res.status(400).json({ error: 'deviceId is required' });
+
+    const { pipelineId } = req.params;
+    const pipeline = updatePipeline(deviceId, pipelineId, {
+      name: req.body.name,
+      stages: req.body.stages,
+      maxChats: req.body.maxChats
+    });
+
+    res.json(pipeline);
+  } catch (error) {
+    console.error('Error updating pipeline:', error);
+    const status = error.message === 'Pipeline not found' ? 404 : 400;
+    res.status(status).json({ error: error.message });
   }
 });
 
