@@ -85,6 +85,18 @@ app.use('/api/ai-chatbots', requireAuth, aiChatbotsRouter);
 app.use('/api/ai-knowledge-bases', requireAuth, aiKnowledgeBasesRouter);
 app.use('/api/pipeline-scheduler', requireAuth, pipelineSchedulerRouter);
 
+// Serve the built React SPA when it exists (production / Docker). In dev the
+// client runs separately on Vite (:3000) and hits this server via its proxy,
+// so this block is a no-op then.
+const CLIENT_DIST = path.join(__dirname, '..', 'client', 'dist');
+if (fs.existsSync(CLIENT_DIST)) {
+  app.use(express.static(CLIENT_DIST));
+  app.get(/^\/(?!api\/|uploads\/|media\/|socket\.io\/).*/, (_req, res) => {
+    res.sendFile(path.join(CLIENT_DIST, 'index.html'));
+  });
+  console.log(`[server] serving SPA from ${CLIENT_DIST}`);
+}
+
 // Require a valid token on the Socket.IO handshake
 io.use(socketAuth);
 

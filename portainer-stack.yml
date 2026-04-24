@@ -1,0 +1,62 @@
+# =============================================================================
+# Portainer Stack — CRM WhatsApp v2
+# =============================================================================
+# Deploy via: Portainer → Stacks → Add stack → Build method: Repository
+#   Repository URL  : https://github.com/Adytm404/crm-whatsapp-using-whatsapp-web-js
+#   Reference       : refs/heads/feat/ai-pipeline
+#   Compose path    : portainer-stack.yml
+#
+# Atau paste isi file ini ke Web editor, asalkan repo-nya sudah di-clone ke host
+# (karena compose ini pakai `build:` dari context repo).
+#
+# Sebelum first deploy — bikin folder data di host:
+#   mkdir -p /root/crm-whatsapp-using-whatssap-web-js-v2/{db,wwebjs_auth,uploads,media}
+#
+# Env var yang wajib di-set di tab "Environment variables" Portainer:
+#   JWT_SECRET  — generate: `openssl rand -hex 32`
+#
+# Env var opsional (kalau ingin override seed admin default
+# `admin@nyandrive.id` / `admin123`):
+#   SEED_ADMIN_EMAIL
+#   SEED_ADMIN_PASSWORD
+#   SEED_ADMIN_NAME
+# =============================================================================
+
+services:
+  crm:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: crm-whatsapp-v2:latest
+    container_name: crm-whatsapp-v2
+    restart: unless-stopped
+    ports:
+      # Host:Container. Port 3001 dipakai deploy lama, jadi v2 keluar di 3002.
+      # Ubah kalau mau di-proxy via NPM ke subdomain.
+      - "3002:3001"
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      # WAJIB — jangan pakai fallback dev di production.
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET env var wajib di-set di Portainer stack env}
+      # Opsional
+      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-}
+      SEED_ADMIN_NAME: ${SEED_ADMIN_NAME:-}
+      # Comma-separated. Set kalau SPA di-serve dari domain lain.
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+    volumes:
+      # SQLite + cached JSON stores
+      - /root/crm-whatsapp-using-whatssap-web-js-v2/db:/app/server/data
+      # WhatsApp LocalAuth — HILANG = scan QR ulang semua device
+      - /root/crm-whatsapp-using-whatssap-web-js-v2/wwebjs_auth:/app/server/.wwebjs_auth
+      # Outgoing media uploads
+      - /root/crm-whatsapp-using-whatssap-web-js-v2/uploads:/app/server/uploads
+      # Incoming media from WhatsApp
+      - /root/crm-whatsapp-using-whatssap-web-js-v2/media:/app/server/media
+    # Chromium butuh > default 64MB /dev/shm, tanpa ini WhatsApp Web suka crash
+    # setelah beberapa jam / banyak chat.
+    shm_size: 1gb
+    labels:
+      # Optional — biar gampang identified di Portainer dashboard
+      com.portainer.stack: crm-whatsapp-v2

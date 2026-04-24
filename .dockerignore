@@ -1,0 +1,36 @@
+# Dependencies (Docker installs fresh inside container)
+node_modules
+client/node_modules
+server/node_modules
+
+# Build outputs (rebuilt inside container)
+client/dist
+client/.vite
+
+# Persistent data (must come from mounted volumes, never baked into image)
+server/data
+server/.wwebjs_auth
+server/uploads
+server/media
+data
+
+# Git / editor / OS junk
+.git
+.gitignore
+.github
+.vscode
+.idea
+.DS_Store
+Thumbs.db
+
+# Logs & local env
+*.log
+npm-debug.log*
+.env
+.env.*
+!.env.example
+
+# Docs / planning files — not needed in image
+README.md
+CLAUDE.md
+DEPLOYMENT.md

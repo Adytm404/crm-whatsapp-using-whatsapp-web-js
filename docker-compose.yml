@@ -1,0 +1,34 @@
+services:
+  crm:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: crm-whatsapp
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-3001}:3001"
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      # Ganti ke random string di .env — fallback dev-nya nggak aman untuk production.
+      # Contoh generate: openssl rand -hex 32
+      JWT_SECRET: ${JWT_SECRET:-change-me-generate-with-openssl-rand-hex-32}
+      # Optional — override seed admin (kosongkan untuk pakai default:
+      # admin@nyandrive.id / admin123)
+      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-}
+      SEED_ADMIN_NAME: ${SEED_ADMIN_NAME:-}
+      # Comma-separated list kalau client di-serve dari origin berbeda
+      # (biasanya tidak perlu — SPA + API satu container).
+      # CORS_ORIGINS: https://crm.example.com
+    volumes:
+      # SQLite database + cached JSON stores
+      - ./data/db:/app/server/data
+      # WhatsApp session data — HILANG = harus scan QR ulang semua device
+      - ./data/wwebjs_auth:/app/server/.wwebjs_auth
+      # Outgoing media uploads
+      - ./data/uploads:/app/server/uploads
+      # Incoming media from WhatsApp
+      - ./data/media:/app/server/media
+    # Chromium needs > default 64MB /dev/shm or WhatsApp Web crashes under load
+    shm_size: 1gb
