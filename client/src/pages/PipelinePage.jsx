@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { BsKanban, BsList, BsPhone, BsPlus, BsArrowRepeat, BsLightning, BsTrash, BsPencil, BsCheck2, BsX } from 'react-icons/bs';
+import { useNavigate } from 'react-router-dom';
+import { BsKanban, BsList, BsPhone, BsPlus, BsArrowRepeat, BsLightning, BsTrash, BsPencil, BsCheck2, BsX, BsSearch, BsChatDots, BsInboxes, BsArrowUpRight, BsFilter, BsSortDown } from 'react-icons/bs';
 import api from '../services/api';
 import socket from '../services/socket';
 
@@ -23,6 +24,27 @@ function displayPhone(contact) {
   if (contact.formattedPhoneNumber) return contact.formattedPhoneNumber;
   if (contact.phoneNumber) return `+${contact.phoneNumber}`;
   return null;
+}
+
+function getInitials(contact) {
+  const source = contact?.name && !isRawWaId(contact.name) ? contact.name : contact?.formattedPhoneNumber || contact?.phoneNumber || '';
+  const clean = String(source).replace(/[+\-()\s]/g, '').trim();
+  if (!clean) return '?';
+  const parts = String(source).trim().split(/\s+/).filter(Boolean);
+  if (parts.length >= 2 && !/^\d+$/.test(parts[0])) {
+    return (parts[0][0] + parts[1][0]).toUpperCase();
+  }
+  return clean.slice(-2).toUpperCase();
+}
+
+function hexToRgba(hex, alpha) {
+  if (!hex || typeof hex !== 'string') return `rgba(34, 197, 94, ${alpha})`;
+  const m = hex.replace('#', '').match(/^([0-9a-f]{6})$/i);
+  if (!m) return `rgba(34, 197, 94, ${alpha})`;
+  const r = parseInt(m[1].slice(0, 2), 16);
+  const g = parseInt(m[1].slice(2, 4), 16);
+  const b = parseInt(m[1].slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
 const DESCRIPTION_HINTS = [
@@ -71,15 +93,11 @@ const DEFAULT_NEW_STAGES = [
   { name: 'Won', description: '' }
 ];
 const DEFAULT_MAX_CHATS = 200;
-const TAB_OVERVIEW = 'overview';
-const TAB_CREATE = 'create';
-const TAB_DETAIL = 'detail';
 
 const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggleSidebar }) => {
   const [selectedDeviceId, setSelectedDeviceId] = useState(activeDeviceId || '');
   const [pipelines, setPipelines] = useState([]);
   const [selectedPipelineId, setSelectedPipelineId] = useState('');
-  const [activeTab, setActiveTab] = useState(TAB_OVERVIEW);
   const [board, setBoard] = useState(null);
   const [loading, setLoading] = useState(false);
   const [createName, setCreateName] = useState('');
@@ -95,17 +113,62 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
   const [editStages, setEditStages] = useState([]);
   const [editMaxChats, setEditMaxChats] = useState(DEFAULT_MAX_CHATS);
   const [isSavingEdit, setIsSavingEdit] = useState(false);
+  const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [draggingId, setDraggingId] = useState(null);
+  const [hoverColumn, setHoverColumn] = useState(null);
+  const [search, setSearch] = useState('');
+  const [onlyUnread, setOnlyUnread] = useState(false);
+  const [sortBy, setSortBy] = useState('newest');
+
+  const navigate = useNavigate();
 
   const activeDevice = useMemo(
     () => devices.find((device) => device.id === selectedDeviceId),
     [devices, selectedDeviceId]
   );
 
+  const filteredBoard = useMemo(() => {
+    if (!board) return null;
+    const q = search.trim().toLowerCase();
+    const sortContacts = (list) => {
+      const copy = [...list];
+      if (sortBy === 'oldest') copy.sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+      else if (sortBy === 'name') copy.sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+      else copy.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+      return copy;
+    };
+    const matches = (c) => {
+      if (onlyUnread && !(Number(c.unreadCount) > 0)) return false;
+      if (!q) return true;
+      const hay = [c.name, c.phoneNumber, c.formattedPhoneNumber, c.lastMessage?.body]
+        .filter(Boolean).join(' ').toLowerCase();
+      return hay.includes(q);
+    };
+    return {
+      ...board,
+      columns: board.columns.map((col) => ({
+        ...col,
+        contacts: sortContacts(col.contacts.filter(matches))
+      }))
+    };
+  }, [board, search, onlyUnread, sortBy]);
+
+  const boardSummary = useMemo(() => {
+    if (!filteredBoard) return { total: 0, unread: 0, lastActivity: 0 };
+    let total = 0;
+    let unread = 0;
+    let lastActivity = 0;
+    for (const col of filteredBoard.columns) {
+      for (const c of col.contacts) {
+        total += 1;
+        if (Number(c.unreadCount) > 0) unread += Number(c.unreadCount);
+        if ((c.timestamp || 0) > lastActivity) lastActivity = c.timestamp || 0;
+      }
+    }
+    return { total, unread, lastActivity };
+  }, [filteredBoard]);
+
   const hasConfiguredDevices = devices.length > 0;
-  const connectedDevices = useMemo(
-    () => devices.filter((device) => device.status === 'connected'),
-    [devices]
-  );
 
   useEffect(() => {
     if (!selectedDeviceId && activeDeviceId) {
@@ -244,7 +307,6 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
     try {
       const res = await api.get(`/pipelines/board?deviceId=${selectedDeviceId}&pipelineId=${pipelineId}`);
       setBoard(res.data);
-      setActiveTab(TAB_DETAIL);
     } catch (fetchError) {
       console.error('Error loading pipeline board:', fetchError);
       setError(fetchError.response?.data?.error || 'Failed to load pipeline board');
@@ -279,8 +341,8 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
       setCreateName('');
       setCreateStages(DEFAULT_NEW_STAGES.map((s) => ({ ...s })));
       setCreateMaxChats(DEFAULT_MAX_CHATS);
+      setIsCreateOpen(false);
       await fetchPipelines(selectedDeviceId, res.data.id);
-      setActiveTab(TAB_DETAIL);
     } catch (submitError) {
       console.error('Error creating pipeline:', submitError);
       setError(submitError.response?.data?.error || 'Failed to create pipeline');
@@ -292,17 +354,68 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
   const handleMoveContact = async (chatId, stageId) => {
     if (!selectedDeviceId || !selectedPipelineId) return;
 
+    let sourceStageId = null;
+    let contactRef = null;
+    for (const col of board?.columns || []) {
+      const hit = col.contacts.find((c) => c.id === chatId);
+      if (hit) {
+        sourceStageId = col.id;
+        contactRef = hit;
+        break;
+      }
+    }
+    if (sourceStageId === stageId) return;
+
+    const prevBoard = board;
+    if (board && contactRef) {
+      const targetStage = board.pipeline.stages.find((s) => s.id === stageId);
+      const movedContact = targetStage
+        ? {
+            ...contactRef,
+            pipeline: {
+              ...(contactRef.pipeline || {}),
+              pipelineId: board.pipeline.id,
+              pipelineName: board.pipeline.name,
+              stageId: targetStage.id,
+              stageName: targetStage.name,
+              stageColor: targetStage.color,
+              assignedAt: Date.now()
+            }
+          }
+        : contactRef;
+
+      setBoard({
+        ...board,
+        columns: board.columns.map((col) => {
+          if (col.id === sourceStageId) {
+            return { ...col, contacts: col.contacts.filter((c) => c.id !== chatId) };
+          }
+          if (col.id === stageId) {
+            return { ...col, contacts: [movedContact, ...col.contacts.filter((c) => c.id !== chatId)] };
+          }
+          return col;
+        })
+      });
+    }
+
     try {
       await api.patch(`/pipelines/assign?deviceId=${selectedDeviceId}`, {
         chatId,
         pipelineId: selectedPipelineId,
         stageId
       });
-      await fetchPipelines(selectedDeviceId, selectedPipelineId);
+      fetchPipelines(selectedDeviceId, selectedPipelineId);
     } catch (moveError) {
       console.error('Error moving contact pipeline stage:', moveError);
       setError(moveError.response?.data?.error || 'Failed to move contact');
+      if (prevBoard) setBoard(prevBoard);
     }
+  };
+
+  const handleOpenInInbox = (chatId) => {
+    if (!chatId || !selectedDeviceId) return;
+    if (setActiveDeviceId) setActiveDeviceId(selectedDeviceId);
+    navigate(`/inbox?chatId=${encodeURIComponent(chatId)}`);
   };
 
   const handleStartEdit = () => {
@@ -462,369 +575,613 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
       </div>
       <style>{`@keyframes pipe-spin { to { transform: rotate(360deg); } }`}</style>
 
-      <div style={styles.layout}>
-        <div className="card" style={styles.sidebarCard}>
-          <div className="input-group">
-            <label className="input-label">Device Session</label>
-            <select className="input-field" value={selectedDeviceId} onChange={(e) => handleSelectDevice(e.target.value)}>
-              <option value="">Select a device</option>
-              {devices.map((device) => (
-                <option key={device.id} value={device.id}>{device.name} {device.status === 'connected' ? '' : '(Offline)'}</option>
-              ))}
-            </select>
-            <span style={styles.inputHint}>Pipeline di halaman ini hanya berlaku untuk session device yang dipilih.</span>
-          </div>
-
-          {connectedDevices.length === 0 ? (
-            <div style={styles.infoBanner}>Device boleh dipilih walau sedang offline. Kontak akan memakai data chat yang tersimpan.</div>
-          ) : null}
-
-          {activeDevice?.status !== 'connected' ? (
-            <div style={styles.infoBanner}>Session ini sedang offline. Anda tetap bisa melihat dan mengatur pipeline dari data yang sudah tersimpan.</div>
-          ) : null}
-
-          <div style={styles.panelHeader}>
-            <h3 style={{ margin: 0 }}>Daftar Pipeline</h3>
-          </div>
-
-          <div style={styles.tabRow}>
-            <button
-              type="button"
-              onClick={() => setActiveTab(TAB_OVERVIEW)}
-              style={{ ...styles.tabButton, ...(activeTab === TAB_OVERVIEW ? styles.tabButtonActive : {}) }}
-            >
-              List Pipeline
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab(TAB_CREATE)}
-              style={{ ...styles.tabButton, ...(activeTab === TAB_CREATE ? styles.tabButtonActive : {}) }}
-            >
-              Buat Pipeline
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab(TAB_DETAIL)}
-              style={{ ...styles.tabButton, ...(activeTab === TAB_DETAIL ? styles.tabButtonActive : {}) }}
-              disabled={!selectedPipelineId}
-            >
-              Detail Pipeline
-            </button>
-          </div>
-
-          {activeTab === TAB_OVERVIEW ? (
-            <div style={styles.tabPanel}>
-              <div style={styles.pipelineList}>
-                {pipelines.length === 0 ? (
-                  <div style={styles.emptyInlineState}>Belum ada pipeline untuk session ini.</div>
-                ) : (
-                  pipelines.map((pipeline) => (
-                    <button
-                      key={pipeline.id}
-                      type="button"
-                      onClick={() => handleSelectPipeline(pipeline.id)}
-                      style={{
-                        ...styles.pipelineButton,
-                        ...(selectedPipelineId === pipeline.id ? styles.pipelineButtonActive : {})
-                      }}
-                    >
-                      <div style={{ fontWeight: 600 }}>{pipeline.name}</div>
-                      <div style={styles.pipelineMeta}>{pipeline.totalContacts} kontak</div>
-                    </button>
-                  ))
-                )}
-              </div>
-            </div>
-          ) : null}
-
-          {activeTab === TAB_CREATE ? (
-            <form onSubmit={handleCreatePipeline} style={{ ...styles.createForm, borderTop: 'none', paddingTop: 0 }}>
-              <div style={styles.panelHeader}>
-                <h3 style={{ margin: 0 }}>Buat Pipeline</h3>
-                <BsPlus color="var(--brand-primary)" />
-              </div>
-              <div className="input-group">
-                <label className="input-label">Nama Pipeline</label>
-                <input className="input-field" value={createName} onChange={(e) => setCreateName(e.target.value)} placeholder="Sales April" />
-              </div>
-
-              <div className="input-group">
-                <label className="input-label">Max Chats (1-500)</label>
-                <input
-                  className="input-field"
-                  type="number"
-                  min="1"
-                  max="500"
-                  value={createMaxChats}
-                  onChange={(e) => setCreateMaxChats(e.target.value)}
-                />
-                <span style={styles.inputHint}>Jumlah maksimum chat yang akan di-classify oleh AI tiap run.</span>
-              </div>
-
-              <div className="input-group">
-                <label className="input-label">Tahapan</label>
-                <span style={styles.inputHint}>
-                  Tulis nama stage + deskripsi biar LLM paham maksudnya. Contoh description: "customer sudah transfer donasi".
-                </span>
-              </div>
-
-              {createStages.map((stage, idx) => (
-                <div key={`create-stage-${idx}`} style={styles.stageRow}>
-                  <div style={styles.stageRowHeader}>
-                    <span style={styles.stageIndex}>{idx + 1}</span>
-                    <input
-                      className="input-field"
-                      value={stage.name}
-                      placeholder="Nama stage (misal: Follow Up)"
-                      onChange={(e) => {
-                        const next = [...createStages];
-                        next[idx] = { ...next[idx], name: e.target.value };
-                        setCreateStages(next);
-                      }}
-                      style={{ flex: 1 }}
-                    />
-                    <button
-                      type="button"
-                      style={styles.stageRemoveBtn}
-                      disabled={createStages.length <= 1}
-                      onClick={() => setCreateStages(createStages.filter((_, i) => i !== idx))}
-                      title="Hapus stage"
-                    >
-                      <BsTrash size={14} />
-                    </button>
-                  </div>
-                  <textarea
-                    className="input-field"
-                    value={stage.description}
-                    rows={2}
-                    maxLength={300}
-                    placeholder={getDescriptionPlaceholder(stage.name)}
-                    onChange={(e) => {
-                      const next = [...createStages];
-                      next[idx] = { ...next[idx], description: e.target.value };
-                      setCreateStages(next);
-                    }}
-                    style={{ marginTop: '0.5rem', resize: 'vertical' }}
-                  />
-                </div>
-              ))}
-
-              <button
-                type="button"
-                className="btn btn-outline"
-                style={{ marginBottom: '1rem' }}
-                onClick={() => setCreateStages([...createStages, { name: '', description: '' }])}
-              >
-                <BsPlus /> Tambah Stage
-              </button>
-
-              <button className="btn btn-primary" type="submit" disabled={submitting || !createName.trim()}>
-                {submitting ? 'Menyimpan...' : 'Buat Pipeline'}
-              </button>
-            </form>
-          ) : null}
-
-          {activeTab === TAB_DETAIL ? (
-            <div style={styles.tabPanel}>
-              {board?.pipeline ? (
-                <div style={styles.selectedPipelineCard}>
-                  <div style={styles.detailHeader}>
-                    <div>
-                      <div style={{ fontWeight: 700, fontSize: '1rem' }}>{board.pipeline.name}</div>
-                      <div style={styles.pipelineMeta}>
-                        {board.columns.reduce((total, column) => total + column.contacts.length, 0)} kontak
-                        {' · '}
-                        Max {Number(board.pipeline.maxChats) || DEFAULT_MAX_CHATS} chats/run
-                      </div>
-                    </div>
-                    {!isEditingPipeline ? (
-                      <button type="button" className="btn btn-outline" style={styles.detailEditBtn} onClick={handleStartEdit}>
-                        <BsPencil size={12} /> Edit
-                      </button>
-                    ) : null}
-                  </div>
-
-                  {!isEditingPipeline ? (
-                    <div style={styles.stageSummaryList}>
-                      {board.pipeline.stages.map((stage) => (
-                        <div key={stage.id} style={styles.stageSummaryItem}>
-                          <span style={{ ...styles.stageDot, backgroundColor: stage.color }} />
-                          <div style={{ minWidth: 0 }}>
-                            <div>{stage.name}</div>
-                            {stage.description ? (
-                              <div style={styles.stageSummaryDesc}>{stage.description}</div>
-                            ) : null}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <form onSubmit={handleSaveEdit} style={{ marginTop: '0.75rem' }}>
-                      <div className="input-group">
-                        <label className="input-label">Nama Pipeline</label>
-                        <input className="input-field" value={editName} onChange={(e) => setEditName(e.target.value)} />
-                      </div>
-
-                      <div className="input-group">
-                        <label className="input-label">Max Chats (1-500)</label>
-                        <input
-                          className="input-field"
-                          type="number"
-                          min="1"
-                          max="500"
-                          value={editMaxChats}
-                          onChange={(e) => setEditMaxChats(e.target.value)}
-                        />
-                      </div>
-
-                      <div className="input-group">
-                        <label className="input-label">Tahapan</label>
-                      </div>
-
-                      {editStages.map((stage, idx) => (
-                        <div key={`edit-stage-${idx}`} style={styles.stageRow}>
-                          <div style={styles.stageRowHeader}>
-                            <span style={styles.stageIndex}>{idx + 1}</span>
-                            <input
-                              className="input-field"
-                              value={stage.name}
-                              placeholder="Nama stage"
-                              onChange={(e) => {
-                                const next = [...editStages];
-                                next[idx] = { ...next[idx], name: e.target.value };
-                                setEditStages(next);
-                              }}
-                              style={{ flex: 1 }}
-                            />
-                            <button
-                              type="button"
-                              style={styles.stageRemoveBtn}
-                              disabled={editStages.length <= 1}
-                              onClick={() => setEditStages(editStages.filter((_, i) => i !== idx))}
-                            >
-                              <BsTrash size={14} />
-                            </button>
-                          </div>
-                          <textarea
-                            className="input-field"
-                            value={stage.description}
-                            rows={2}
-                            maxLength={300}
-                            placeholder={getDescriptionPlaceholder(stage.name)}
-                            onChange={(e) => {
-                              const next = [...editStages];
-                              next[idx] = { ...next[idx], description: e.target.value };
-                              setEditStages(next);
-                            }}
-                            style={{ marginTop: '0.5rem', resize: 'vertical' }}
-                          />
-                        </div>
-                      ))}
-
-                      <button
-                        type="button"
-                        className="btn btn-outline"
-                        style={{ marginBottom: '1rem' }}
-                        onClick={() => setEditStages([...editStages, { name: '', description: '' }])}
-                      >
-                        <BsPlus /> Tambah Stage
-                      </button>
-
-                      <div style={{ display: 'flex', gap: '0.5rem' }}>
-                        <button className="btn btn-primary" type="submit" disabled={isSavingEdit || !editName.trim()}>
-                          <BsCheck2 size={14} /> {isSavingEdit ? 'Menyimpan...' : 'Simpan'}
-                        </button>
-                        <button className="btn btn-outline" type="button" onClick={handleCancelEdit} disabled={isSavingEdit}>
-                          <BsX size={14} /> Batal
-                        </button>
-                      </div>
-                    </form>
-                  )}
-                </div>
-              ) : (
-                <div style={styles.emptyInlineState}>Pilih pipeline dari tab list untuk melihat detail.</div>
-              )}
-            </div>
-          ) : null}
+      <div style={styles.pipelineToolbar}>
+        <div style={styles.toolbarField}>
+          <label style={styles.toolbarLabel}>Device</label>
+          <select
+            className="input-field"
+            style={styles.toolbarSelect}
+            value={selectedDeviceId}
+            onChange={(e) => handleSelectDevice(e.target.value)}
+          >
+            <option value="">Pilih device</option>
+            {devices.map((device) => (
+              <option key={device.id} value={device.id}>{device.name}{device.status === 'connected' ? '' : ' (Offline)'}</option>
+            ))}
+          </select>
         </div>
-
-        <div style={styles.boardWrapper}>
-          {error ? <div style={styles.errorBanner}>{error}</div> : null}
-          {loading ? <div className="card" style={styles.emptyBoard}>Memuat pipeline...</div> : null}
-          {!loading && activeTab === TAB_CREATE ? (
-            <div className="card" style={styles.emptyBoard}>Gunakan tab buat pipeline untuk menambahkan board baru ke session device ini.</div>
-          ) : null}
-          {!loading && activeTab !== TAB_CREATE && !selectedPipelineId ? (
-            <div className="card" style={styles.emptyBoard}>Pilih pipeline dari tab list, lalu lihat detailnya di tab detail pipeline.</div>
-          ) : null}
-          {!loading && activeTab !== TAB_CREATE && board ? (
-            <div style={styles.columns}>
-              {board.columns.map((column) => (
-                <div key={column.id} className="card" style={styles.columnCard}>
-                  <div style={styles.columnHeader}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                      <span style={{ ...styles.stageDot, backgroundColor: column.color }} />
-                      <h3 style={{ margin: 0, fontSize: '1rem' }}>{column.name}</h3>
-                    </div>
-                    <span style={styles.columnCount}>{column.contacts.length}</span>
-                  </div>
-
-                  <div style={styles.contactList}>
-                    {column.contacts.length === 0 ? (
-                      <div style={styles.emptyStage}>Belum ada kontak di tahap ini.</div>
-                    ) : (
-                      column.contacts.map((contact) => {
-                        const phoneLine = displayPhone(contact);
-                        const showName = contact.name && !isRawWaId(contact.name);
-                        return (
-                        <div key={contact.id} style={styles.contactCard}>
-                          <div style={{ fontWeight: 600 }}>{showName ? contact.name : (phoneLine || 'Kontak tanpa nama')}</div>
-                          {phoneLine && showName ? <div style={styles.contactMeta}>{phoneLine}</div> : null}
-                          <div style={styles.contactMeta}>{contact.lastMessage?.body || 'Belum ada pesan terakhir'}</div>
-                          <select
-                            className="input-field"
-                            value={contact.pipeline?.stageId || column.id}
-                            onChange={(e) => handleMoveContact(contact.id, e.target.value)}
-                            style={{ marginTop: '0.75rem' }}
-                          >
-                            {board.pipeline.stages.map((stage) => (
-                              <option key={stage.id} value={stage.id}>{stage.name}</option>
-                            ))}
-                          </select>
-                        </div>
-                        );
-                      })
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : null}
+        <div style={styles.toolbarField}>
+          <label style={styles.toolbarLabel}>Pipeline</label>
+          <select
+            className="input-field"
+            style={styles.toolbarSelect}
+            value={selectedPipelineId}
+            onChange={(e) => handleSelectPipeline(e.target.value)}
+            disabled={!selectedDeviceId || pipelines.length === 0}
+          >
+            {pipelines.length === 0 ? (
+              <option value="">Belum ada pipeline</option>
+            ) : (
+              <>
+                <option value="">Pilih pipeline</option>
+                {pipelines.map((pipeline) => (
+                  <option key={pipeline.id} value={pipeline.id}>
+                    {pipeline.name} · {pipeline.totalContacts} kontak
+                  </option>
+                ))}
+              </>
+            )}
+          </select>
+        </div>
+        <div style={styles.toolbarActions}>
+          <button
+            type="button"
+            className="btn btn-outline"
+            style={styles.toolbarBtn}
+            onClick={handleStartEdit}
+            disabled={!selectedPipelineId}
+            title="Edit pipeline"
+          >
+            <BsPencil size={13} /> Edit
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary"
+            style={styles.toolbarBtn}
+            onClick={() => setIsCreateOpen(true)}
+            disabled={!selectedDeviceId}
+          >
+            <BsPlus size={16} /> Pipeline Baru
+          </button>
         </div>
       </div>
-    </div>
-  );
+
+      {activeDevice && activeDevice.status !== 'connected' ? (
+        <div style={styles.inlineNotice}>
+          Device <strong>{activeDevice.name}</strong> sedang offline. Pipeline tetap bisa dikelola dari data tersimpan.
+        </div>
+      ) : null}
+
+      <div style={styles.boardWrapper}>
+        {error ? <div style={styles.errorBanner}>{error}</div> : null}
+        {loading ? <div className="card" style={styles.emptyBoard}>Memuat pipeline...</div> : null}
+        {!loading && !selectedDeviceId ? (
+          <div className="card" style={styles.emptyBoard}>Pilih device di toolbar untuk melihat pipeline.</div>
+        ) : null}
+        {!loading && selectedDeviceId && !selectedPipelineId ? (
+          <div className="card" style={styles.emptyBoard}>
+            {pipelines.length === 0
+              ? 'Belum ada pipeline untuk device ini. Klik "Pipeline Baru" di toolbar untuk membuat.'
+              : 'Pilih pipeline di toolbar untuk melihat kanban.'}
+          </div>
+        ) : null}
+        {!loading && filteredBoard ? (
+            <>
+              <div style={styles.boardSummary}>
+                <div style={styles.summaryItem}>
+                  <span style={styles.summaryLabel}>Total Kontak</span>
+                  <span style={styles.summaryValue}>{boardSummary.total}</span>
+                </div>
+                <div style={styles.summaryDivider} />
+                <div style={styles.summaryItem}>
+                  <span style={styles.summaryLabel}>Unread</span>
+                  <span style={{ ...styles.summaryValue, color: boardSummary.unread > 0 ? 'var(--danger)' : 'var(--text-primary)' }}>
+                    {boardSummary.unread}
+                  </span>
+                </div>
+                <div style={styles.summaryDivider} />
+                <div style={styles.summaryItem}>
+                  <span style={styles.summaryLabel}>Aktivitas Terakhir</span>
+                  <span style={styles.summaryValue}>{boardSummary.lastActivity ? formatRelative(boardSummary.lastActivity * 1000) : '—'}</span>
+                </div>
+              </div>
+
+              <div style={styles.filterBar}>
+                <div style={styles.searchWrap}>
+                  <BsSearch size={14} color="var(--text-muted)" />
+                  <input
+                    type="text"
+                    placeholder="Cari nama, nomor, atau isi pesan..."
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    style={styles.searchInput}
+                  />
+                  {search ? (
+                    <button type="button" onClick={() => setSearch('')} style={styles.searchClear} aria-label="Bersihkan">
+                      <BsX size={14} />
+                    </button>
+                  ) : null}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setOnlyUnread((v) => !v)}
+                  style={{ ...styles.filterChip, ...(onlyUnread ? styles.filterChipActive : {}) }}
+                >
+                  <BsFilter size={13} /> Only unread
+                </button>
+                <div style={styles.sortWrap}>
+                  <BsSortDown size={13} color="var(--text-secondary)" />
+                  <select value={sortBy} onChange={(e) => setSortBy(e.target.value)} style={styles.sortSelect}>
+                    <option value="newest">Terbaru</option>
+                    <option value="oldest">Terlama</option>
+                    <option value="name">Nama A-Z</option>
+                  </select>
+                </div>
+              </div>
+
+              <div style={styles.columns}>
+                {filteredBoard.columns.map((column) => {
+                  const colUnread = column.contacts.reduce((acc, c) => acc + (Number(c.unreadCount) > 0 ? 1 : 0), 0);
+                  const colLastTs = column.contacts.reduce((acc, c) => Math.max(acc, c.timestamp || 0), 0);
+                  const isHover = hoverColumn === column.id;
+                  return (
+                    <div key={column.id} className="card" style={{ ...styles.columnCard, ...(isHover ? styles.columnCardDropHover : {}) }}>
+                      <div style={{ ...styles.columnColorBar, backgroundColor: column.color }} />
+                      <div style={styles.columnHeader}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: 0 }}>
+                          <span style={{ ...styles.stageDot, backgroundColor: column.color }} />
+                          <h3 style={styles.columnTitle} title={column.name}>{column.name}</h3>
+                        </div>
+                        <span
+                          style={{
+                            ...styles.columnCountBadge,
+                            backgroundColor: hexToRgba(column.color, 0.15),
+                            color: column.color
+                          }}
+                        >
+                          {column.contacts.length}
+                        </span>
+                      </div>
+                      <div style={styles.columnSubMeta}>
+                        {colUnread > 0 ? `${colUnread} unread · ` : ''}
+                        {colLastTs ? `aktivitas ${formatRelative(colLastTs * 1000)}` : 'belum ada aktivitas'}
+                      </div>
+
+                      <div
+                        style={{ ...styles.contactList, ...(isHover ? styles.contactListHover : {}) }}
+                        onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (hoverColumn !== column.id) setHoverColumn(column.id); }}
+                        onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setHoverColumn(null); }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          const contactId = e.dataTransfer.getData('text/plain');
+                          setHoverColumn(null);
+                          setDraggingId(null);
+                          if (contactId) handleMoveContact(contactId, column.id);
+                        }}
+                      >
+                        {column.contacts.length === 0 ? (
+                          <div style={styles.emptyStageBox}>
+                            <BsInboxes size={22} color="var(--text-muted)" />
+                            <span style={styles.emptyStageText}>Belum ada kontak di tahap ini.</span>
+                            {isHover ? <span style={styles.emptyStageDrop}>Lepaskan untuk pindah ke sini</span> : null}
+                          </div>
+                        ) : (
+                          column.contacts.map((contact) => {
+                            const phoneLine = displayPhone(contact);
+                            const showName = contact.name && !isRawWaId(contact.name);
+                            const hasUnread = Number(contact.unreadCount) > 0;
+                            const isDragging = draggingId === contact.id;
+                            const lastMessage = contact.lastMessage?.body || 'Belum ada pesan terakhir';
+                            const lastMsgFromMe = contact.lastMessage?.fromMe;
+                            const lastTs = contact.lastMessage?.timestamp || contact.timestamp;
+                            return (
+                              <div
+                                key={contact.id}
+                                draggable
+                                onDragStart={(e) => {
+                                  e.dataTransfer.setData('text/plain', contact.id);
+                                  e.dataTransfer.effectAllowed = 'move';
+                                  setDraggingId(contact.id);
+                                }}
+                                onDragEnd={() => { setDraggingId(null); setHoverColumn(null); }}
+                                style={{ ...styles.contactCard, ...(isDragging ? styles.contactCardDragging : {}) }}
+                              >
+                                <div style={styles.contactTop}>
+                                  <div style={{ ...styles.avatar, backgroundColor: hexToRgba(column.color, 0.2), color: column.color }}>
+                                    {contact.profilePic ? (
+                                      <img
+                                        src={contact.profilePic}
+                                        alt=""
+                                        style={styles.avatarImg}
+                                        onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                                      />
+                                    ) : (
+                                      <span style={styles.avatarInitials}>{getInitials(contact)}</span>
+                                    )}
+                                  </div>
+                                  <div style={{ minWidth: 0, flex: 1 }}>
+                                    <div style={styles.contactName} title={showName ? contact.name : phoneLine}>
+                                      {showName ? contact.name : (phoneLine || 'Kontak tanpa nama')}
+                                    </div>
+                                    {phoneLine && showName ? <div style={styles.contactPhone}>{phoneLine}</div> : null}
+                                  </div>
+                                  {hasUnread ? (
+                                    <span style={styles.unreadBadge} title={`${contact.unreadCount} unread`}>
+                                      {contact.unreadCount}
+                                    </span>
+                                  ) : null}
+                                </div>
+
+                                <div style={styles.lastMessageLine}>
+                                  {lastMsgFromMe ? <BsArrowUpRight size={11} color="var(--text-muted)" style={{ flexShrink: 0 }} /> : null}
+                                  <span style={styles.lastMessageText}>{lastMessage}</span>
+                                </div>
+
+                                <div style={styles.contactFooter}>
+                                  <span style={styles.contactTime}>{lastTs ? formatRelative(lastTs * 1000) : ''}</span>
+                                  <div style={styles.contactActions}>
+                                    <button
+                                      type="button"
+                                      style={styles.contactIconBtn}
+                                      onClick={() => handleOpenInInbox(contact.id)}
+                                      title="Buka di Inbox"
+                                      aria-label="Buka di Inbox"
+                                    >
+                                      <BsChatDots size={13} />
+                                    </button>
+                                    {isMobile ? (
+                                      <select
+                                        className="input-field"
+                                        value={contact.pipeline?.stageId || column.id}
+                                        onChange={(e) => handleMoveContact(contact.id, e.target.value)}
+                                        style={styles.mobileStageSelect}
+                                      >
+                                        {board.pipeline.stages.map((stage) => (
+                                          <option key={stage.id} value={stage.id}>{stage.name}</option>
+                                        ))}
+                                      </select>
+                                    ) : null}
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          ) : null}
+        </div>
+
+        {isCreateOpen ? (
+          <div style={styles.modalOverlay} onClick={() => !submitting && setIsCreateOpen(false)}>
+            <div className="card" style={styles.modalCard} onClick={(e) => e.stopPropagation()}>
+              <div style={styles.modalHeader}>
+                <div>
+                  <h3 style={{ margin: 0 }}>Buat Pipeline Baru</h3>
+                  <div style={styles.modalSubtitle}>Tentukan stage + deskripsi agar AI bisa classify chat dengan akurat.</div>
+                </div>
+                <button type="button" style={styles.modalCloseBtn} onClick={() => !submitting && setIsCreateOpen(false)} aria-label="Tutup">
+                  <BsX size={20} />
+                </button>
+              </div>
+              <form onSubmit={handleCreatePipeline} style={styles.modalBody}>
+                <div className="input-group">
+                  <label className="input-label">Nama Pipeline</label>
+                  <input className="input-field" value={createName} onChange={(e) => setCreateName(e.target.value)} placeholder="Sales April" />
+                </div>
+
+                <div className="input-group">
+                  <label className="input-label">Max Chats (1-500)</label>
+                  <input
+                    className="input-field"
+                    type="number"
+                    min="1"
+                    max="500"
+                    value={createMaxChats}
+                    onChange={(e) => setCreateMaxChats(e.target.value)}
+                  />
+                  <span style={styles.inputHint}>Jumlah maksimum chat yang akan di-classify oleh AI tiap run.</span>
+                </div>
+
+                <div className="input-group">
+                  <label className="input-label">Tahapan</label>
+                  <span style={styles.inputHint}>
+                    Tulis nama stage + deskripsi biar LLM paham maksudnya. Contoh: "customer sudah transfer donasi".
+                  </span>
+                </div>
+
+                {createStages.map((stage, idx) => (
+                  <div key={`create-stage-${idx}`} style={styles.stageRow}>
+                    <div style={styles.stageRowHeader}>
+                      <span style={styles.stageIndex}>{idx + 1}</span>
+                      <input
+                        className="input-field"
+                        value={stage.name}
+                        placeholder="Nama stage (misal: Follow Up)"
+                        onChange={(e) => {
+                          const next = [...createStages];
+                          next[idx] = { ...next[idx], name: e.target.value };
+                          setCreateStages(next);
+                        }}
+                        style={{ flex: 1 }}
+                      />
+                      <button
+                        type="button"
+                        style={styles.stageRemoveBtn}
+                        disabled={createStages.length <= 1}
+                        onClick={() => setCreateStages(createStages.filter((_, i) => i !== idx))}
+                        title="Hapus stage"
+                      >
+                        <BsTrash size={14} />
+                      </button>
+                    </div>
+                    <textarea
+                      className="input-field"
+                      value={stage.description}
+                      rows={2}
+                      maxLength={300}
+                      placeholder={getDescriptionPlaceholder(stage.name)}
+                      onChange={(e) => {
+                        const next = [...createStages];
+                        next[idx] = { ...next[idx], description: e.target.value };
+                        setCreateStages(next);
+                      }}
+                      style={{ marginTop: '0.5rem', resize: 'vertical' }}
+                    />
+                  </div>
+                ))}
+
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  style={{ marginBottom: '1rem' }}
+                  onClick={() => setCreateStages([...createStages, { name: '', description: '' }])}
+                >
+                  <BsPlus /> Tambah Stage
+                </button>
+
+                <div style={styles.modalFooter}>
+                  <button className="btn btn-outline" type="button" onClick={() => setIsCreateOpen(false)} disabled={submitting}>
+                    Batal
+                  </button>
+                  <button className="btn btn-primary" type="submit" disabled={submitting || !createName.trim()}>
+                    {submitting ? 'Menyimpan...' : 'Buat Pipeline'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        ) : null}
+
+        {isEditingPipeline && board?.pipeline ? (
+          <div style={styles.modalOverlay} onClick={() => !isSavingEdit && handleCancelEdit()}>
+            <div className="card" style={styles.modalCard} onClick={(e) => e.stopPropagation()}>
+              <div style={styles.modalHeader}>
+                <div>
+                  <h3 style={{ margin: 0 }}>Edit Pipeline</h3>
+                  <div style={styles.modalSubtitle}>
+                    {board.pipeline.name} · {board.columns.reduce((total, column) => total + column.contacts.length, 0)} kontak
+                  </div>
+                </div>
+                <button type="button" style={styles.modalCloseBtn} onClick={handleCancelEdit} disabled={isSavingEdit} aria-label="Tutup">
+                  <BsX size={20} />
+                </button>
+              </div>
+              <form onSubmit={handleSaveEdit} style={styles.modalBody}>
+                <div className="input-group">
+                  <label className="input-label">Nama Pipeline</label>
+                  <input className="input-field" value={editName} onChange={(e) => setEditName(e.target.value)} />
+                </div>
+
+                <div className="input-group">
+                  <label className="input-label">Max Chats (1-500)</label>
+                  <input
+                    className="input-field"
+                    type="number"
+                    min="1"
+                    max="500"
+                    value={editMaxChats}
+                    onChange={(e) => setEditMaxChats(e.target.value)}
+                  />
+                </div>
+
+                <div className="input-group">
+                  <label className="input-label">Tahapan</label>
+                </div>
+
+                {editStages.map((stage, idx) => (
+                  <div key={`edit-stage-${idx}`} style={styles.stageRow}>
+                    <div style={styles.stageRowHeader}>
+                      <span style={styles.stageIndex}>{idx + 1}</span>
+                      <input
+                        className="input-field"
+                        value={stage.name}
+                        placeholder="Nama stage"
+                        onChange={(e) => {
+                          const next = [...editStages];
+                          next[idx] = { ...next[idx], name: e.target.value };
+                          setEditStages(next);
+                        }}
+                        style={{ flex: 1 }}
+                      />
+                      <button
+                        type="button"
+                        style={styles.stageRemoveBtn}
+                        disabled={editStages.length <= 1}
+                        onClick={() => setEditStages(editStages.filter((_, i) => i !== idx))}
+                      >
+                        <BsTrash size={14} />
+                      </button>
+                    </div>
+                    <textarea
+                      className="input-field"
+                      value={stage.description}
+                      rows={2}
+                      maxLength={300}
+                      placeholder={getDescriptionPlaceholder(stage.name)}
+                      onChange={(e) => {
+                        const next = [...editStages];
+                        next[idx] = { ...next[idx], description: e.target.value };
+                        setEditStages(next);
+                      }}
+                      style={{ marginTop: '0.5rem', resize: 'vertical' }}
+                    />
+                  </div>
+                ))}
+
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  style={{ marginBottom: '1rem' }}
+                  onClick={() => setEditStages([...editStages, { name: '', description: '' }])}
+                >
+                  <BsPlus /> Tambah Stage
+                </button>
+
+                <div style={styles.modalFooter}>
+                  <button className="btn btn-outline" type="button" onClick={handleCancelEdit} disabled={isSavingEdit}>
+                    Batal
+                  </button>
+                  <button className="btn btn-primary" type="submit" disabled={isSavingEdit || !editName.trim()}>
+                    <BsCheck2 size={14} /> {isSavingEdit ? 'Menyimpan...' : 'Simpan Perubahan'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        ) : null}
+      </div>
+    );
 };
 
 const styles = {
   container: {
     display: 'flex',
     flexDirection: 'column',
-    gap: '1.5rem',
-    padding: '1.5rem',
+    gap: '1rem',
+    padding: '1.25rem',
     height: '100%',
-    overflow: 'auto'
+    minHeight: 0,
+    overflow: 'hidden'
+  },
+  pipelineToolbar: {
+    display: 'flex',
+    alignItems: 'flex-end',
+    gap: '0.75rem',
+    padding: '0.875rem 1rem',
+    background: 'white',
+    border: '1px solid var(--border-color)',
+    borderRadius: '12px',
+    flexWrap: 'wrap'
+  },
+  toolbarField: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '0.25rem',
+    minWidth: '180px',
+    flex: '1 1 200px'
+  },
+  toolbarLabel: {
+    fontSize: '0.7rem',
+    fontWeight: 600,
+    color: 'var(--text-muted)',
+    textTransform: 'uppercase',
+    letterSpacing: '0.03em'
+  },
+  toolbarSelect: {
+    height: '38px',
+    padding: '0 0.75rem'
+  },
+  toolbarActions: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '0.5rem',
+    marginLeft: 'auto'
+  },
+  toolbarBtn: {
+    height: '38px',
+    padding: '0 0.875rem',
+    fontSize: '0.825rem',
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '0.35rem',
+    whiteSpace: 'nowrap'
+  },
+  inlineNotice: {
+    padding: '0.65rem 0.9rem',
+    borderRadius: '10px',
+    background: '#fff7ed',
+    color: '#9a3412',
+    border: '1px solid #fed7aa',
+    fontSize: '0.8rem'
+  },
+  modalOverlay: {
+    position: 'fixed',
+    inset: 0,
+    background: 'rgba(15, 23, 42, 0.45)',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: '1rem',
+    zIndex: 1000
+  },
+  modalCard: {
+    width: '100%',
+    maxWidth: '560px',
+    maxHeight: '85vh',
+    display: 'flex',
+    flexDirection: 'column',
+    padding: 0,
+    overflow: 'hidden'
+  },
+  modalHeader: {
+    display: 'flex',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: '0.75rem',
+    padding: '1rem 1.25rem',
+    borderBottom: '1px solid var(--border-color)'
+  },
+  modalSubtitle: {
+    marginTop: '0.25rem',
+    fontSize: '0.8rem',
+    color: 'var(--text-secondary)'
+  },
+  modalCloseBtn: {
+    width: 32,
+    height: 32,
+    border: 'none',
+    background: 'transparent',
+    color: 'var(--text-muted)',
+    cursor: 'pointer',
+    borderRadius: 6,
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0
+  },
+  modalBody: {
+    padding: '1rem 1.25rem',
+    overflow: 'auto',
+    flex: 1
+  },
+  modalFooter: {
+    display: 'flex',
+    justifyContent: 'flex-end',
+    gap: '0.5rem',
+    paddingTop: '0.5rem',
+    borderTop: '1px solid var(--border-color)',
+    marginTop: '0.5rem',
+    paddingBottom: '0.25rem',
+    position: 'sticky',
+    bottom: 0,
+    background: 'white'
   },
   schedulerBanner: {
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: '1rem',
-    padding: '0.9rem 1.1rem',
+    padding: '0.65rem 0.9rem',
     backgroundColor: 'white',
     border: '1px solid var(--border-color)',
-    borderRadius: '12px',
-    flexWrap: 'wrap'
+    borderRadius: '10px',
+    flexWrap: 'wrap',
+    flexShrink: 0
   },
   schedulerLeft: {
     display: 'flex',
@@ -972,44 +1329,349 @@ const styles = {
     color: 'var(--text-muted)'
   },
   boardWrapper: {
-    minWidth: 0
-  },
-  columns: {
-    display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
-    gap: '1rem'
-  },
-  columnCard: {
-    padding: '1rem',
+    minWidth: 0,
     display: 'flex',
     flexDirection: 'column',
-    minHeight: '420px'
+    gap: '1rem',
+    flex: 1,
+    minHeight: 0,
+    overflow: 'hidden',
+    position: 'relative'
+  },
+  boardSummary: {
+    display: 'flex',
+    alignItems: 'stretch',
+    gap: '0',
+    padding: '0.625rem 0.875rem',
+    background: 'white',
+    border: '1px solid var(--border-color)',
+    borderRadius: '10px',
+    flexWrap: 'wrap',
+    flexShrink: 0
+  },
+  summaryItem: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '0.2rem',
+    padding: '0 1rem',
+    flex: 1,
+    minWidth: '120px'
+  },
+  summaryLabel: {
+    fontSize: '0.7rem',
+    color: 'var(--text-muted)',
+    textTransform: 'uppercase',
+    letterSpacing: '0.03em',
+    fontWeight: 600
+  },
+  summaryValue: {
+    fontSize: '1.05rem',
+    fontWeight: 700,
+    color: 'var(--text-primary)'
+  },
+  summaryDivider: {
+    width: '1px',
+    backgroundColor: 'var(--border-color)'
+  },
+  filterBar: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '0.5rem',
+    flexWrap: 'wrap',
+    flexShrink: 0
+  },
+  searchWrap: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '0.5rem',
+    background: 'white',
+    border: '1px solid var(--border-color)',
+    borderRadius: '8px',
+    padding: '0 0.625rem',
+    flex: 1,
+    minWidth: '220px',
+    height: '38px'
+  },
+  searchInput: {
+    flex: 1,
+    border: 'none',
+    outline: 'none',
+    fontSize: '0.875rem',
+    background: 'transparent',
+    color: 'var(--text-primary)',
+    fontFamily: 'inherit'
+  },
+  searchClear: {
+    border: 'none',
+    background: 'transparent',
+    color: 'var(--text-muted)',
+    cursor: 'pointer',
+    padding: '0.25rem',
+    display: 'flex',
+    alignItems: 'center'
+  },
+  filterChip: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '0.35rem',
+    padding: '0 0.75rem',
+    height: '38px',
+    borderRadius: '8px',
+    border: '1px solid var(--border-color)',
+    background: 'white',
+    color: 'var(--text-secondary)',
+    cursor: 'pointer',
+    fontSize: '0.825rem',
+    fontWeight: 500
+  },
+  filterChipActive: {
+    borderColor: 'var(--brand-primary)',
+    background: 'var(--sidebar-active-bg)',
+    color: 'var(--sidebar-active-text)'
+  },
+  sortWrap: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '0.35rem',
+    padding: '0 0.625rem',
+    height: '38px',
+    border: '1px solid var(--border-color)',
+    borderRadius: '8px',
+    background: 'white'
+  },
+  sortSelect: {
+    border: 'none',
+    outline: 'none',
+    background: 'transparent',
+    fontSize: '0.825rem',
+    color: 'var(--text-primary)',
+    cursor: 'pointer',
+    fontFamily: 'inherit'
+  },
+  columns: {
+    display: 'flex',
+    gap: '1rem',
+    flex: 1,
+    minHeight: 0,
+    overflowX: 'auto',
+    overflowY: 'hidden',
+    paddingBottom: '0.5rem'
+  },
+  columnCard: {
+    padding: '0',
+    display: 'flex',
+    flexDirection: 'column',
+    width: '300px',
+    minWidth: '300px',
+    maxWidth: '300px',
+    height: '100%',
+    overflow: 'hidden',
+    position: 'relative',
+    transition: 'box-shadow 0.15s ease, border-color 0.15s ease'
+  },
+  columnCardDropHover: {
+    borderColor: 'var(--brand-primary)',
+    boxShadow: '0 0 0 3px rgba(34, 197, 94, 0.15)'
+  },
+  columnColorBar: {
+    height: '4px',
+    width: '100%'
   },
   columnHeader: {
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: '1rem'
+    padding: '0.875rem 1rem 0.25rem 1rem',
+    gap: '0.5rem'
+  },
+  columnTitle: {
+    margin: 0,
+    fontSize: '0.95rem',
+    fontWeight: 700,
+    color: 'var(--text-primary)',
+    whiteSpace: 'nowrap',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis'
+  },
+  columnSubMeta: {
+    padding: '0 1rem 0.75rem 1rem',
+    fontSize: '0.7rem',
+    color: 'var(--text-muted)',
+    borderBottom: '1px solid var(--border-color)'
   },
   stageDot: {
     width: '10px',
     height: '10px',
-    borderRadius: '50%'
+    borderRadius: '50%',
+    flexShrink: 0
   },
   columnCount: {
     fontSize: '0.8125rem',
     color: 'var(--text-secondary)'
   },
+  columnCountBadge: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    minWidth: '26px',
+    height: '22px',
+    padding: '0 0.5rem',
+    borderRadius: '999px',
+    fontSize: '0.75rem',
+    fontWeight: 700,
+    flexShrink: 0
+  },
   contactList: {
     display: 'flex',
     flexDirection: 'column',
-    gap: '0.75rem'
+    gap: '0.625rem',
+    padding: '0.875rem',
+    flex: 1,
+    minHeight: '100px',
+    overflowY: 'auto',
+    overflowX: 'hidden',
+    transition: 'background-color 0.15s ease'
+  },
+  contactListHover: {
+    backgroundColor: 'rgba(34, 197, 94, 0.04)'
   },
   contactCard: {
     border: '1px solid var(--border-color)',
     borderRadius: '10px',
-    padding: '0.875rem',
-    backgroundColor: '#fff'
+    padding: '0.75rem',
+    backgroundColor: '#fff',
+    cursor: 'grab',
+    transition: 'box-shadow 0.15s ease, transform 0.15s ease, opacity 0.15s ease',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '0.5rem'
+  },
+  contactCardDragging: {
+    opacity: 0.5,
+    cursor: 'grabbing',
+    boxShadow: '0 4px 12px rgba(0, 0, 0, 0.12)'
+  },
+  contactTop: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '0.625rem'
+  },
+  avatar: {
+    width: '36px',
+    height: '36px',
+    borderRadius: '50%',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+    overflow: 'hidden',
+    fontWeight: 700
+  },
+  avatarImg: {
+    width: '100%',
+    height: '100%',
+    objectFit: 'cover'
+  },
+  avatarInitials: {
+    fontSize: '0.75rem',
+    lineHeight: 1
+  },
+  contactName: {
+    fontWeight: 600,
+    fontSize: '0.875rem',
+    color: 'var(--text-primary)',
+    whiteSpace: 'nowrap',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis'
+  },
+  contactPhone: {
+    marginTop: '0.1rem',
+    fontSize: '0.7rem',
+    color: 'var(--text-muted)',
+    whiteSpace: 'nowrap',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis'
+  },
+  unreadBadge: {
+    minWidth: '20px',
+    height: '20px',
+    padding: '0 0.375rem',
+    borderRadius: '10px',
+    backgroundColor: 'var(--danger)',
+    color: 'white',
+    fontSize: '0.7rem',
+    fontWeight: 700,
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0
+  },
+  lastMessageLine: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '0.35rem',
+    minWidth: 0
+  },
+  lastMessageText: {
+    fontSize: '0.8rem',
+    color: 'var(--text-secondary)',
+    whiteSpace: 'nowrap',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    flex: 1
+  },
+  contactFooter: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: '0.5rem',
+    marginTop: '0.25rem'
+  },
+  contactTime: {
+    fontSize: '0.7rem',
+    color: 'var(--text-muted)'
+  },
+  contactActions: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '0.375rem'
+  },
+  contactIconBtn: {
+    width: '28px',
+    height: '28px',
+    borderRadius: '6px',
+    border: '1px solid var(--border-color)',
+    background: 'white',
+    color: 'var(--text-secondary)',
+    cursor: 'pointer',
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  mobileStageSelect: {
+    padding: '0.25rem 0.5rem',
+    fontSize: '0.75rem',
+    height: '28px'
+  },
+  emptyStageBox: {
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: '0.35rem',
+    padding: '1.5rem 0.75rem',
+    border: '1px dashed var(--border-color)',
+    borderRadius: '10px',
+    color: 'var(--text-muted)',
+    textAlign: 'center'
+  },
+  emptyStageText: {
+    fontSize: '0.8125rem'
+  },
+  emptyStageDrop: {
+    fontSize: '0.7rem',
+    color: 'var(--brand-primary)',
+    fontWeight: 600
   },
   selectedPipelineCard: {
     border: '1px solid var(--border-color)',

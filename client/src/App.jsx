@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import Sidebar from './components/Sidebar';
+import ProtectedRoute from './components/ProtectedRoute';
 import InboxPage from './pages/InboxPage';
 import BroadcastPage from './pages/BroadcastPage';
 import SettingsPage from './pages/SettingsPage';
@@ -9,10 +10,11 @@ import PipelinePage from './pages/PipelinePage';
 import AutoResponderPage from './pages/AutoResponderPage';
 import ChatTemplatesPage from './pages/ChatTemplatesPage';
 import AiChatbotPage from './pages/AiChatbotPage';
+import LoginPage from './pages/LoginPage';
 import socket from './services/socket';
 import api from './services/api';
 
-function App() {
+function AuthenticatedShell() {
   const [devices, setDevices] = useState([]);
   const [activeDeviceId, setActiveDeviceId] = useState(null);
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
@@ -41,7 +43,6 @@ function App() {
   const toggleSidebarCollapse = () => setIsSidebarCollapsed(!isSidebarCollapsed);
 
   useEffect(() => {
-    // Fetch initial device list
     const fetchList = async () => {
       try {
         const response = await api.get('/device/list');
@@ -50,10 +51,13 @@ function App() {
         console.error('Error fetching devices:', error);
       }
     };
-    
+
     fetchList();
 
-    // Listen for device status updates
+    if (!socket.connected) {
+      socket.connect();
+    }
+
     socket.on('device_list_updated', (list) => {
       setDevices(list);
     });
@@ -73,13 +77,13 @@ function App() {
   return (
     <div className="app-container">
       {isMobile && (
-        <div 
+        <div
           className={`sidebar-overlay ${isSidebarOpen ? 'open' : ''}`}
           onClick={() => setIsSidebarOpen(false)}
         />
       )}
-      <Sidebar 
-        devices={devices} 
+      <Sidebar
+        devices={devices}
         activeDeviceId={activeDeviceId}
         isMobile={isMobile}
         isOpen={isSidebarOpen}
@@ -98,9 +102,26 @@ function App() {
           <Route path="/auto-responder" element={<AutoResponderPage devices={devices} isMobile={isMobile} toggleSidebar={toggleSidebar} />} />
           <Route path="/ai-chatbot" element={<AiChatbotPage devices={devices} isMobile={isMobile} toggleSidebar={toggleSidebar} />} />
           <Route path="/settings" element={<SettingsPage devices={devices} isMobile={isMobile} toggleSidebar={toggleSidebar} />} />
+          <Route path="*" element={<Navigate to="/dashboard" replace />} />
         </Routes>
       </main>
     </div>
+  );
+}
+
+function App() {
+  return (
+    <Routes>
+      <Route path="/login" element={<LoginPage />} />
+      <Route
+        path="/*"
+        element={
+          <ProtectedRoute>
+            <AuthenticatedShell />
+          </ProtectedRoute>
+        }
+      />
+    </Routes>
   );
 }
 

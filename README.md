@@ -1,0 +1,121 @@
+# CRM WhatsApp (Nyandrive Shelter)
+
+Multi-device WhatsApp CRM. Setiap "device" adalah session WhatsApp Web independen (via `whatsapp-web.js` + Puppeteer) dengan inbox, auto-responder, AI chatbot, pipeline, dan broadcast masing-masing. Frontend React 19 + Vite, backend Express + Socket.IO, persistence SQLite (`better-sqlite3`).
+
+## Quick start
+
+```bash
+# Pertama kali
+npm run install:all
+
+# Jalanin dev (server :3001 + client :3000)
+npm run dev
+```
+
+Buka `http://localhost:3000` → akan redirect ke `/login`.
+
+## Default credentials
+
+Saat boot pertama, server seed satu user admin ke tabel `users` di SQLite (`server/data/app.db`).
+
+| Field    | Default              | Override env var      |
+| -------- | -------------------- | --------------------- |
+| Email    | `admin@nyandrive.id` | `SEED_ADMIN_EMAIL`    |
+| Password | `admin123`           | `SEED_ADMIN_PASSWORD` |
+| Name     | `Admin`              | `SEED_ADMIN_NAME`     |
+
+Seed log muncul sekali di console saat boot pertama:
+
+```
+[migrate] seeded admin user: admin@nyandrive.id / password: admin123
+[migrate] change the password or set SEED_ADMIN_PASSWORD env before first boot.
+```
+
+Seed bersifat **idempotent** — kalau tabel `users` sudah ada isinya, seed di-skip. Untuk reset: hapus baris user dari `app.db` (atau hapus `server/data/app.db` kalau OK reset seluruh state) dan boot ulang.
+
+### Ganti password admin
+
+Belum ada UI ganti password. Sementara ini bisa lewat SQLite langsung:
+
+```bash
+cd server
+node -e "const bcrypt=require('bcryptjs');const{db}=require('./db');db.prepare('UPDATE users SET password_hash=?, updated_at=? WHERE email=?').run(bcrypt.hashSync('PASSWORD_BARU',10),Date.now(),'admin@nyandrive.id');console.log('ok');"
+```
+
+Atau override saat boot pertama dengan env var:
+
+```bash
+SEED_ADMIN_EMAIL=you@example.com SEED_ADMIN_PASSWORD='ganti-ini' npm run dev
+```
+
+## Environment variables
+
+Semua opsional — semua punya fallback dev yang jalan tanpa konfigurasi.
+
+| Variable              | Default                    | Kegunaan                                         |
+| --------------------- | -------------------------- | ------------------------------------------------ |
+| `PORT`                | `3001`                     | Port HTTP server                                 |
+| `JWT_SECRET`          | dev fallback (warn di log) | Signing secret JWT. **WAJIB set di production.** |
+| `SEED_ADMIN_EMAIL`    | `admin@nyandrive.id`       | Override email admin saat first boot             |
+| `SEED_ADMIN_PASSWORD` | `admin123`                 | Override password admin saat first boot          |
+| `SEED_ADMIN_NAME`     | `Admin`                    | Display name user admin                          |
+
+Runtime config AI provider (base URL, API key, model) **tidak** lewat env — disimpan di SQLite via Settings UI.
+
+## Auth flow
+
+- `POST /api/auth/login` — body `{ email, password }` → `{ token, user }`
+- `GET /api/auth/me` — butuh `Authorization: Bearer <token>`
+- `POST /api/auth/logout` — no-op di server, client cukup buang token
+
+Semua endpoint lain di bawah `/api/*` protected oleh middleware JWT. Socket.IO handshake juga divalidasi — client passing token via `auth.token` di handshake.
+
+Token JWT:
+
+- Algoritma: HS256
+- Expiry: 7 hari
+- Disimpan di client di `localStorage.auth_token`, dikirim via axios interceptor sebagai `Authorization: Bearer <token>`
+- Otomatis di-clear + redirect ke `/login` kalau server balas 401
+
+## Commands
+
+Dari repo root (pakai `concurrently`, cross-platform):
+
+- `npm run install:all` — install root + server + client
+- `npm run dev` — boot server + client bareng
+- `npm run build` — production build client
+
+Per-package:
+
+**Server** (`server/`):
+
+- `npm run dev` — `node --watch index.js`
+- `npm start` — `node index.js`
+
+**Client** (`client/`):
+
+- `npm run dev` — Vite dev server (proxy `/api`, `/socket.io`, `/media`, `/uploads` → `localhost:3001`)
+- `npm run build` — production build
+- `npm run lint` — ESLint
+- `npm run preview` — serve build output
+
+Gotcha: Vite proxy nunjuk ke `localhost:3001`, jadi server harus udah up duluan sebelum client start — kalau nggak, `/api/*` 404 sampai server nyala.
+
+## Arsitektur singkat
+
+- **Persistence:** SQLite (`server/data/app.db`) + WhatsApp LocalAuth di `server/.wwebjs_auth/session-<deviceId>/`.
+- **Keying:** Hampir semua fitur per-device. API pakai `?deviceId=...` atau body `deviceId`. Socket event selalu carry `deviceId` — client filter di sisinya.
+- **Socket events yang di-emit:** `device_list_updated`, `device_status`, `qr_code`, `new_message`, `message_ack`, `chat_updated`, `chats_loaded`, `broadcast_complete`, `pipeline_updated`, `pipeline_scheduler_update`.
+- **AI provider:** pakai OpenAI SDK tapi base URL bisa di-override lewat `ai-settings` — cocok untuk OpenRouter / local LLM / endpoint OpenAI-compatible lain.
+
+Detail lebih lengkap ada di [CLAUDE.md](CLAUDE.md).
+
+## Troubleshooting
+
+**Lupa password admin** — edit langsung di SQLite (lihat "Ganti password admin" di atas) atau hapus `server/data/app.db` untuk reset lengkap.
+
+**`[auth] JWT_SECRET env var is not set — using dev fallback`** — normal di dev, tapi **jangan deploy ke production seperti ini**. Set `JWT_SECRET` ke string acak (contoh: `openssl rand -hex 32`).
+
+**Socket nggak connect setelah login** — biasanya token belum ke-pickup. Refresh page setelah login.
+
+**Device session hilang setelah restart** — pastikan folder `server/.wwebjs_auth/` nggak kehapus. WhatsApp LocalAuth simpan datanya di situ; kalau hilang, harus scan QR ulang.

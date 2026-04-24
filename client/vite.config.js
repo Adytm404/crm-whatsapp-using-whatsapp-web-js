@@ -6,6 +6,10 @@ export default defineConfig({
   server: {
     allowedHosts: true,
     port: 3000,
+    // Fail loudly if port 3000 is already taken instead of falling back to the
+    // next port — otherwise Vite may land on 3001 (the API server's port) and
+    // proxy /api to itself, causing ENOBUFS on every request.
+    strictPort: true,
     proxy: {
       '/api': {
         target: 'http://localhost:3001',

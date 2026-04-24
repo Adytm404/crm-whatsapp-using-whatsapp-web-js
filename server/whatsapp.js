@@ -351,15 +351,41 @@ function createDevice(id, name) {
 }
 
 async function deleteDevice(id) {
-  await disconnectClient(id);
+  // disconnectClient may throw if Chrome is orphaned — swallow it so the
+  // in-memory + DB cleanup below always runs. User gets a clean delete on the
+  // server side even if the auth folder is locked.
+  try {
+    await disconnectClient(id);
+  } catch (e) {
+    console.warn(`[whatsapp] disconnectClient failed during delete for ${id}: ${e.message}`);
+  }
   devices.delete(id);
 
   clearPersistedStores(id);
   removeDeviceRow(id);
 
-  // Emit updated list
   if (io) {
     io.emit('device_list_updated', getAllDevicesState());
+  }
+}
+
+// Chrome writes `SingletonLock` / `SingletonCookie` / `SingletonSocket` into
+// the user-data-dir to prevent concurrent launches. When our Node process
+// dies without a chance to shut Chrome down (Ctrl+C, crash, --watch restart),
+// these files stay behind and the next init fails with
+// "The browser is already running for <path>". They're safe to remove when no
+// Chrome is actually using the dir — if one IS using it, the rm will fail and
+// Puppeteer will surface the same error as before.
+function cleanupStaleSingletonLocks(sessionPath) {
+  if (!sessionPath || !fs.existsSync(sessionPath)) return;
+  for (const name of ['SingletonLock', 'SingletonCookie', 'SingletonSocket']) {
+    const fp = path.join(sessionPath, name);
+    try {
+      const stat = fs.lstatSync(fp);
+      if (stat) fs.rmSync(fp, { force: true });
+    } catch (_) {
+      // ENOENT or Chrome still holding it — nothing useful we can do.
+    }
   }
 }
 
@@ -370,6 +396,8 @@ async function connectClient(id) {
   if (device.client) {
     try { await device.client.destroy(); } catch (e) {}
   }
+
+  cleanupStaleSingletonLocks(path.join(__dirname, `.wwebjs_auth/session-${id}`));
 
   device.status = 'connecting';
   device.info = null;
@@ -465,8 +493,28 @@ async function connectClient(id) {
     }
   });
 
+  // Fires when the real device reads/unreads a chat — reset the CRM unread badge to match.
+  client.on('unread_count', (chat) => {
+    const chatId = chat?.id?._serialized;
+    if (!chatId) return;
+    const existingChat = device.chatsStore.get(chatId);
+    if (!existingChat) return;
+    const next = Number(chat.unreadCount) || 0;
+    if (existingChat.unreadCount === next) return;
+    existingChat.unreadCount = next;
+    schedulePersistDeviceStores(id);
+    if (io) {
+      io.emit('chat_updated', { deviceId: id, chat: existingChat });
+    }
+  });
+
   client.initialize().catch(e => {
-    console.error('Failed to init client', e);
+    const msg = e?.message || String(e);
+    if (/browser is already running/i.test(msg)) {
+      console.error(`[whatsapp] device ${id}: Chrome lock held by another process. Kill stale chrome.exe/chromium processes in Task Manager and click "Connect" again. Original error: ${msg}`);
+    } else {
+      console.error(`[whatsapp] device ${id}: failed to init client — ${msg}`);
+    }
     device.status = 'disconnected';
     emitDeviceStatus(id);
   });
@@ -493,16 +541,31 @@ async function disconnectClient(id) {
     } catch (e) {}
     device.client = null;
   }
-  
+
   device.status = 'disconnected';
   device.info = null;
   device.qr = null;
   device.messagesStore.clear();
   device.chatsStore.clear();
 
+  // Auth folder removal may fail on Windows if a zombie Chrome still holds
+  // the session dir. Retry a couple times after a short delay to give the
+  // process a chance to release handles — and if it still fails, log but
+  // don't throw so the delete flow can finish (DB row already gone).
   const authPath = path.join(__dirname, `.wwebjs_auth/session-${id}`);
   if (fs.existsSync(authPath)) {
-    fs.rmSync(authPath, { recursive: true, force: true });
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        fs.rmSync(authPath, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+        break;
+      } catch (e) {
+        if (attempt === 2) {
+          console.warn(`[whatsapp] could not remove ${authPath}: ${e.message}. Likely a stale Chrome process is holding it — kill it manually and delete the folder.`);
+        } else {
+          await new Promise((resolve) => setTimeout(resolve, 300));
+        }
+      }
+    }
   }
 
   emitDeviceStatus(id);
@@ -702,6 +765,22 @@ async function loadChats(deviceId) {
   }
 }
 
+// Destroy all live WhatsApp clients so their Chrome processes exit cleanly
+// and release the user-data-dir lock. Called on SIGINT/SIGTERM — without it,
+// Ctrl+C leaves orphaned chrome.exe on Windows which blocks the next boot.
+async function shutdownAll() {
+  const pending = [];
+  for (const [, device] of devices.entries()) {
+    if (!device.client) continue;
+    pending.push(
+      Promise.resolve()
+        .then(() => device.client.destroy())
+        .catch(() => {})
+    );
+  }
+  await Promise.allSettled(pending);
+}
+
 module.exports = {
   initWhatsApp,
   createDevice,
@@ -713,5 +792,6 @@ module.exports = {
   getClient,
   getMessagesStore,
   getChatsStore,
-  persistDeviceStores
+  persistDeviceStores,
+  shutdownAll
 };

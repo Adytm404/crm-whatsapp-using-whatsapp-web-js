@@ -1,5 +1,6 @@
 const path = require('path');
 const fs = require('fs');
+const bcrypt = require('bcryptjs');
 const { db, jsonStringify, toInt } = require('./db');
 
 const DATA_DIR = path.join(__dirname, 'data');
@@ -368,6 +369,45 @@ function migrateChatCaches() {
   return { chats: chatCount, messages: messageCount };
 }
 
+const DEFAULT_ADMIN_EMAIL = 'admin@nyandrive.id';
+const LEGACY_ADMIN_EMAILS = ['admin@sarana.ai'];
+
+function seedAdminUser() {
+  // One-time rename of legacy admin emails so existing installs inherit the
+  // new default without losing their password/session.
+  let renamed = 0;
+  const targetEmail = String(process.env.SEED_ADMIN_EMAIL || DEFAULT_ADMIN_EMAIL).trim().toLowerCase();
+  for (const legacy of LEGACY_ADMIN_EMAILS) {
+    if (legacy === targetEmail) continue;
+    const existingTarget = db.prepare('SELECT id FROM users WHERE email = ?').get(targetEmail);
+    if (existingTarget) break; // target already taken; leave legacy row as-is
+    const legacyRow = db.prepare('SELECT id FROM users WHERE email = ?').get(legacy);
+    if (legacyRow) {
+      db.prepare('UPDATE users SET email = ?, updated_at = ? WHERE id = ?').run(targetEmail, Date.now(), legacyRow.id);
+      console.log(`[migrate] renamed admin user ${legacy} → ${targetEmail}`);
+      renamed = 1;
+    }
+  }
+
+  if (!tableIsEmpty('users')) return renamed;
+
+  const email = targetEmail;
+  const password = String(process.env.SEED_ADMIN_PASSWORD || 'admin123');
+  const name = String(process.env.SEED_ADMIN_NAME || 'Admin');
+
+  const passwordHash = bcrypt.hashSync(password, 10);
+  const now = Date.now();
+  const id = `user_${now}`;
+
+  db.prepare(
+    'INSERT INTO users (id, email, name, password_hash, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
+  ).run(id, email, name, passwordHash, now, now);
+
+  console.log(`[migrate] seeded admin user: ${email} / password: ${password}`);
+  console.log('[migrate] change the password or set SEED_ADMIN_PASSWORD env before first boot.');
+  return 1;
+}
+
 function runMigrations() {
   const summary = {};
   summary.devices = migrateDevices();
@@ -381,6 +421,7 @@ function runMigrations() {
   const chatCaches = migrateChatCaches();
   summary.chats = chatCaches.chats;
   summary.messages = chatCaches.messages;
+  summary.users = seedAdminUser();
 
   const anyMigrated = Object.values(summary).some((n) => n > 0);
   if (anyMigrated) {

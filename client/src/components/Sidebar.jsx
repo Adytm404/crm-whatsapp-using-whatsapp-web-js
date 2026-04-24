@@ -1,11 +1,31 @@
 import React from 'react';
-import { NavLink } from 'react-router-dom';
-import { BsChatDots, BsBroadcast, BsGear, BsPhone, BsGrid, BsEnvelope, BsCardText, BsPeople, BsKanban, BsRobot, BsReplyAll, BsCodeSlash, BsX, BsChevronLeft, BsChevronRight } from 'react-icons/bs';
+import { NavLink, useNavigate } from 'react-router-dom';
+import { BsChatDots, BsBroadcast, BsGear, BsPhone, BsGrid, BsEnvelope, BsCardText, BsPeople, BsKanban, BsRobot, BsReplyAll, BsCodeSlash, BsX, BsChevronLeft, BsChevronRight, BsBoxArrowRight, BsPersonCircle } from 'react-icons/bs';
 import { MdVerified } from 'react-icons/md';
+import socket from '../services/socket';
+
+function readAuthUser() {
+  try {
+    const raw = localStorage.getItem('auth_user');
+    if (!raw) return null;
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
 
 const Sidebar = ({ devices, activeDeviceId, isMobile, isOpen, onClose, isCollapsed, onToggleCollapse }) => {
+  const navigate = useNavigate();
   const activeDevice = devices?.find(d => d.id === activeDeviceId);
   const connectedCount = devices?.filter(d => d.status === 'connected').length || 0;
+  const authUser = readAuthUser();
+
+  const handleLogout = () => {
+    localStorage.removeItem('auth_token');
+    localStorage.removeItem('auth_user');
+    socket.disconnect();
+    navigate('/login', { replace: true });
+  };
   return (
     <aside className={isMobile ? `sidebar-mobile ${isOpen ? 'open' : ''}` : ''} style={{...styles.sidebar, width: isCollapsed ? '80px' : '260px'}}>
       <div style={styles.header}>
@@ -178,6 +198,43 @@ const Sidebar = ({ devices, activeDeviceId, isMobile, isOpen, onClose, isCollaps
         </div>
       )}
 
+      {authUser ? (
+        <div style={{ ...styles.userFooter, padding: isCollapsed ? '0.75rem 0.5rem' : '0.875rem 1rem' }}>
+          {!isCollapsed ? (
+            <div style={styles.userRow}>
+              <div style={styles.userAvatar}>
+                <BsPersonCircle size={28} color="var(--text-secondary)" />
+              </div>
+              <div style={styles.userInfo}>
+                <div style={styles.userName} title={authUser.name || authUser.email}>
+                  {authUser.name || 'Admin'}
+                </div>
+                <div style={styles.userEmail} title={authUser.email}>{authUser.email}</div>
+              </div>
+              <button
+                type="button"
+                onClick={handleLogout}
+                style={styles.logoutBtn}
+                title="Logout"
+                aria-label="Logout"
+              >
+                <BsBoxArrowRight size={16} />
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={handleLogout}
+              style={{ ...styles.logoutBtn, margin: '0 auto' }}
+              title={`Logout (${authUser.email})`}
+              aria-label="Logout"
+            >
+              <BsBoxArrowRight size={16} />
+            </button>
+          )}
+        </div>
+      ) : null}
+
       <div style={{...styles.statusFooter, display: 'flex', flexDirection: 'column', alignItems: isCollapsed ? 'center' : 'flex-start', padding: isCollapsed ? '1rem 0.5rem' : '1.5rem'}}>
         <div style={{...styles.statusIndicator, justifyContent: isCollapsed ? 'center' : 'flex-start'}}>
           <div style={{
@@ -303,6 +360,54 @@ const styles = {
   navLinkActive: {
     backgroundColor: 'var(--sidebar-active-bg)',
     color: 'var(--sidebar-active-text)'
+  },
+  userFooter: {
+    borderTop: '1px solid var(--border-color)',
+    backgroundColor: 'var(--bg-secondary)'
+  },
+  userRow: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '0.625rem'
+  },
+  userAvatar: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0
+  },
+  userInfo: {
+    flex: 1,
+    minWidth: 0
+  },
+  userName: {
+    fontSize: '0.825rem',
+    fontWeight: 600,
+    color: 'var(--text-primary)',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap'
+  },
+  userEmail: {
+    fontSize: '0.7rem',
+    color: 'var(--text-muted)',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap'
+  },
+  logoutBtn: {
+    background: 'var(--bg-tertiary)',
+    border: 'none',
+    color: 'var(--text-secondary)',
+    width: 32,
+    height: 32,
+    borderRadius: 8,
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    cursor: 'pointer',
+    flexShrink: 0,
+    transition: 'all 0.2s'
   },
   statusFooter: {
     padding: '1.5rem',

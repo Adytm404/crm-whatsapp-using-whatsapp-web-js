@@ -11,7 +11,7 @@ const { runMigrations } = require('./migrate');
 initSchema();
 runMigrations();
 
-const { initWhatsApp, getAllDevicesState } = require('./whatsapp');
+const { initWhatsApp, getAllDevicesState, shutdownAll } = require('./whatsapp');
 const messagesRouter = require('./routes/messages');
 const { router: broadcastRouter } = require('./routes/broadcast');
 const deviceRouter = require('./routes/device');
@@ -23,6 +23,8 @@ const aiSettingsRouter = require('./routes/aiSettings');
 const aiChatbotsRouter = require('./routes/aiChatbots');
 const aiKnowledgeBasesRouter = require('./routes/aiKnowledgeBases');
 const pipelineSchedulerRouter = require('./routes/pipelineScheduler');
+const authRouter = require('./routes/auth');
+const { requireAuth, socketAuth } = require('./middleware/auth');
 const { startScheduler } = require('./pipelineScheduler');
 
 const app = express();
@@ -67,18 +69,24 @@ app.use('/media', express.static(mediaDir));
 // Make io accessible to routes
 app.set('io', io);
 
-// Routes
-app.use('/api/chats', messagesRouter);
-app.use('/api/broadcast', broadcastRouter);
-app.use('/api/device', deviceRouter);
-app.use('/api/dashboard', dashboardRouter);
-app.use('/api/pipelines', pipelineRouter);
-app.use('/api/auto-responders', autoResponderRouter);
-app.use('/api/chat-templates', chatTemplatesRouter);
-app.use('/api/ai-settings', aiSettingsRouter);
-app.use('/api/ai-chatbots', aiChatbotsRouter);
-app.use('/api/ai-knowledge-bases', aiKnowledgeBasesRouter);
-app.use('/api/pipeline-scheduler', pipelineSchedulerRouter);
+// Auth routes are public (login), /me and /logout self-protect via requireAuth
+app.use('/api/auth', authRouter);
+
+// All other /api routes require a valid token
+app.use('/api/chats', requireAuth, messagesRouter);
+app.use('/api/broadcast', requireAuth, broadcastRouter);
+app.use('/api/device', requireAuth, deviceRouter);
+app.use('/api/dashboard', requireAuth, dashboardRouter);
+app.use('/api/pipelines', requireAuth, pipelineRouter);
+app.use('/api/auto-responders', requireAuth, autoResponderRouter);
+app.use('/api/chat-templates', requireAuth, chatTemplatesRouter);
+app.use('/api/ai-settings', requireAuth, aiSettingsRouter);
+app.use('/api/ai-chatbots', requireAuth, aiChatbotsRouter);
+app.use('/api/ai-knowledge-bases', requireAuth, aiKnowledgeBasesRouter);
+app.use('/api/pipeline-scheduler', requireAuth, pipelineSchedulerRouter);
+
+// Require a valid token on the Socket.IO handshake
+io.use(socketAuth);
 
 // Socket.IO connection
 io.on('connection', (socket) => {
@@ -103,3 +111,24 @@ const PORT = process.env.PORT || 3001;
 server.listen(PORT, () => {
   console.log(`Server running on port ${PORT}`);
 });
+
+// Graceful shutdown — destroy all WhatsApp clients so Chrome subprocesses
+// release their user-data-dir locks before the process exits. Without this,
+// Ctrl+C leaves orphaned chrome.exe on Windows and the next `npm run dev`
+// fails with "The browser is already running".
+let shuttingDown = false;
+async function gracefulShutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`\n[shutdown] received ${signal}, closing WhatsApp clients...`);
+  try {
+    await Promise.race([
+      shutdownAll(),
+      new Promise((resolve) => setTimeout(resolve, 4000))
+    ]);
+  } catch (_) {}
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 1000).unref();
+}
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));

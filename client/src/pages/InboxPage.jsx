@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import ChatList from '../components/ChatList';
 import ChatWindow from '../components/ChatWindow';
 import MessageInput from '../components/MessageInput';
@@ -58,12 +59,33 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
   const [isStartingChat, setIsStartingChat] = useState(false);
   const [isAssigningPipeline, setIsAssigningPipeline] = useState(false);
 
+  const [searchParams, setSearchParams] = useSearchParams();
+
   // Auto-select if only 1 connected device exists
   useEffect(() => {
     if (devices.length === 1 && !activeDeviceId) {
       setActiveDeviceId(devices[0].id);
     }
   }, [devices, activeDeviceId, setActiveDeviceId]);
+
+  // Deep-link: /inbox?chatId=<id> selects that chat once it appears in the list.
+  useEffect(() => {
+    const targetChatId = searchParams.get('chatId');
+    if (!targetChatId) return;
+    if (!activeDeviceId) return;
+    if (activeChatId === targetChatId) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('chatId');
+      setSearchParams(next, { replace: true });
+      return;
+    }
+    if (chats.some((c) => c.id === targetChatId)) {
+      setActiveChatId(targetChatId);
+      const next = new URLSearchParams(searchParams);
+      next.delete('chatId');
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, setSearchParams, activeDeviceId, activeChatId, chats]);
 
   useEffect(() => {
     if (activeDeviceId) {
