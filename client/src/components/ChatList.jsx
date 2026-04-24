@@ -1,8 +1,36 @@
-import React, { useMemo, useState } from 'react';
-import { BsEnvelope, BsFilter, BsList, BsPlus } from 'react-icons/bs';
+import React, { useEffect, useMemo, useState } from 'react';
+import { BsEnvelope, BsList, BsPlus } from 'react-icons/bs';
+import api from '../services/api';
 
-const ChatList = ({ chats, activeChat, onSelectChat, isMobile, toggleSidebar, onStartChat }) => {
+const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const renderHighlightedText = (text, query) => {
+  const source = String(text || '');
+  const trimmedQuery = String(query || '').trim();
+
+  if (!source || !trimmedQuery) {
+    return source;
+  }
+
+  const regex = new RegExp(`(${escapeRegExp(trimmedQuery)})`, 'ig');
+  const parts = source.split(regex);
+
+  return parts.map((part, index) => {
+    if (part.toLowerCase() === trimmedQuery.toLowerCase()) {
+      return (
+        <mark key={`${part}-${index}`} style={styles.highlight}>
+          {part}
+        </mark>
+      );
+    }
+
+    return <React.Fragment key={`${part}-${index}`}>{part}</React.Fragment>;
+  });
+};
+
+const ChatList = ({ chats, activeChat, activeDeviceId, onSelectChat, isMobile, toggleSidebar, onStartChat }) => {
   const [searchQuery, setSearchQuery] = useState('');
+  const [historySearchChats, setHistorySearchChats] = useState(null);
 
   const formatTime = (timestamp) => {
     if (!timestamp) return '';
@@ -20,6 +48,49 @@ const ChatList = ({ chats, activeChat, onSelectChat, isMobile, toggleSidebar, on
       return name.includes(query) || phone.includes(query) || lastBody.includes(query);
     });
   }, [chats, searchQuery]);
+
+  useEffect(() => {
+    const query = searchQuery.trim();
+
+    if (!query || !activeDeviceId) {
+      setHistorySearchChats(null);
+      return;
+    }
+
+    let cancelled = false;
+    const timeoutId = window.setTimeout(async () => {
+      try {
+        const res = await api.get(`/chats/search?deviceId=${encodeURIComponent(activeDeviceId)}&q=${encodeURIComponent(query)}`);
+        if (!cancelled) {
+          setHistorySearchChats(Array.isArray(res.data) ? res.data : []);
+        }
+      } catch (error) {
+        console.error('Error searching chats:', error);
+        if (!cancelled) {
+          setHistorySearchChats(filteredChats);
+        }
+      }
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timeoutId);
+    };
+  }, [activeDeviceId, filteredChats, searchQuery]);
+
+  const displayedChats = searchQuery.trim() ? (historySearchChats || filteredChats) : chats;
+
+  const getPreviewText = (chat) => {
+    if (searchQuery.trim() && chat.searchMatch?.snippet) {
+      return chat.searchMatch.snippet;
+    }
+
+    if (chat.lastMessage?.hasMedia) {
+      return 'Media';
+    }
+
+    return chat.lastMessage?.body || '';
+  };
 
   return (
     <div style={{
@@ -50,15 +121,6 @@ const ChatList = ({ chats, activeChat, onSelectChat, isMobile, toggleSidebar, on
             onChange={(e) => setSearchQuery(e.target.value)}
           />
         </div>
-        <div style={styles.filterRow}>
-          <div style={styles.filterSelectWrapper}>
-            <select style={styles.filterSelect}><option>All</option></select>
-          </div>
-          <div style={styles.filterSelectWrapper}>
-            <select style={styles.filterSelect}><option>All</option></select>
-          </div>
-          <button style={styles.filterBtn}><BsFilter size={18} /></button>
-        </div>
       </div>
 
       <div style={styles.list}>
@@ -70,12 +132,12 @@ const ChatList = ({ chats, activeChat, onSelectChat, isMobile, toggleSidebar, on
             <h4 style={styles.emptyTitle}>No conversations yet</h4>
             <p style={styles.emptyText}>Messages from WhatsApp will appear here</p>
           </div>
-        ) : filteredChats.length === 0 ? (
+        ) : displayedChats.length === 0 ? (
           <div style={styles.empty}>
             <p style={styles.emptyText}>No chats match "{searchQuery}"</p>
           </div>
         ) : (
-          filteredChats.map(chat => (
+          displayedChats.map(chat => (
             <div
               key={chat.id}
               style={{
@@ -108,7 +170,8 @@ const ChatList = ({ chats, activeChat, onSelectChat, isMobile, toggleSidebar, on
                       ...styles.lastMessage,
                       ...(chat.unreadCount > 0 ? { color: 'var(--text-primary)', fontWeight: 500 } : {})
                     }}>
-                      {chat.lastMessage?.hasMedia ? '📷 Media' : chat.lastMessage?.body || ''}
+                      {chat.lastMessage?.hasMedia && !chat.searchMatch?.snippet ? '📷 ' : ''}
+                      {renderHighlightedText(getPreviewText(chat), searchQuery)}
                     </p>
                     {chat.pipeline?.pipelineName ? (
                       <span style={{ ...styles.pipelineBadge, backgroundColor: chat.pipeline.stageColor || '#e2e8f0' }}>
@@ -183,33 +246,11 @@ const styles = {
     outline: 'none',
     transition: 'all 0.2s'
   },
-  filterRow: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: '0.5rem'
-  },
-  filterSelectWrapper: {
-    flex: 1,
-  },
-  filterSelect: {
-    width: '100%',
-    padding: '0.25rem 0.5rem',
-    backgroundColor: 'white',
-    border: '1px solid var(--border-color)',
-    borderRadius: '6px',
-    fontSize: '0.8125rem',
-    color: 'var(--text-secondary)',
-    outline: 'none',
-    appearance: 'none', // to style fully later if needed
-  },
-  filterBtn: {
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    background: 'none',
-    border: 'none',
-    cursor: 'pointer',
-    color: 'var(--text-secondary)'
+  highlight: {
+    backgroundColor: '#fef08a',
+    color: 'inherit',
+    padding: 0,
+    borderRadius: '2px'
   },
   list: {
     flex: 1,
