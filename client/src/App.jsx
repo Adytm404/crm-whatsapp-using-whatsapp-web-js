@@ -11,6 +11,7 @@ import ChatTemplatesPage from './pages/ChatTemplatesPage';
 import AiChatbotPage from './pages/AiChatbotPage';
 import socket from './services/socket';
 import api from './services/api';
+import { playNotificationSound } from './utils/notificationSound';
 
 function App() {
   const [devices, setDevices] = useState([]);
@@ -67,6 +68,19 @@ function App() {
     return () => {
       socket.off('device_list_updated');
       socket.off('device_status');
+    };
+  }, []);
+
+  useEffect(() => {
+    const handleNewMessage = ({ message }) => {
+      if (!message || message.fromMe) return;
+      playNotificationSound();
+    };
+
+    socket.on('new_message', handleNewMessage);
+
+    return () => {
+      socket.off('new_message', handleNewMessage);
     };
   }, []);
 

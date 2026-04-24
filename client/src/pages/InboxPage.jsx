@@ -6,44 +6,6 @@ import { BsChatSquareDots, BsSearch, BsBell, BsGlobe, BsEnvelope, BsList, BsPhon
 import api from '../services/api';
 import socket from '../services/socket';
 
-const playNotificationSound = () => {
-  try {
-    const AudioContext = window.AudioContext || window.webkitAudioContext;
-    if (!AudioContext) return;
-    const ctx = new AudioContext();
-
-    const playNote = (freq, startTime, duration, vol) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      const filter = ctx.createBiquadFilter();
-
-      // Triangle wave creates a warm, full-bodied tone
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(freq, ctx.currentTime + startTime);
-
-      // Lowpass filter at 800Hz removes sharp "digital" highs for a premium, muted sound
-      filter.type = 'lowpass';
-      filter.frequency.setValueAtTime(800, ctx.currentTime + startTime);
-
-      // Volume Envelope (Soft attack, smooth long decay)
-      gain.gain.setValueAtTime(0, ctx.currentTime + startTime);
-      gain.gain.linearRampToValueAtTime(vol, ctx.currentTime + startTime + 0.05);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + startTime + duration);
-
-      osc.connect(filter);
-      filter.connect(gain);
-      gain.connect(ctx.destination);
-
-      osc.start(ctx.currentTime + startTime);
-      osc.stop(ctx.currentTime + startTime + duration);
-    };
-
-    // Premium, soft, deep rolling chord (G4 & D5)
-    playNote(392.00, 0, 0.7, 0.25); // G4
-    playNote(587.33, 0.08, 0.8, 0.2); // D5 (Slightly delayed for a gentle "ploop" effect)
-  } catch (e) { }
-};
-
 const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggleSidebar }) => {
   const [chats, setChats] = useState([]);
   const [activeChatId, setActiveChatId] = useState(null);
@@ -106,11 +68,6 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
     const handleNewMessage = (data) => {
       if (data.deviceId !== activeDeviceId) return;
       const msg = data.message;
-
-      // Play sound if message is not from me
-      if (!msg.fromMe) {
-        playNotificationSound();
-      }
 
       if (msg.chatId === activeChatId) {
         setMessages(prev => {
@@ -335,6 +292,7 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
         <ChatList
           chats={chats}
           activeChat={activeChatId}
+          activeDeviceId={activeDeviceId}
           onSelectChat={setActiveChatId}
           isMobile={isMobile}
           toggleSidebar={toggleSidebar}
