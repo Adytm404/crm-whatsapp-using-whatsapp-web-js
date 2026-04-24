@@ -1,5 +1,6 @@
 const fs = require('fs');
 const { db, jsonStringify, jsonParse, toInt, fromInt } = require('./db');
+const { getActiveTimezone, getTimePartsInTimezone } = require('./aiSettings');
 
 const DAY_ORDER = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 
@@ -73,10 +74,7 @@ function removeStoredMedia(media) {
 }
 
 function getLogDayKey(now = new Date()) {
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+  return getTimePartsInTimezone(now, getActiveTimezone()).dayStamp;
 }
 
 function normalizeTime(value) {
@@ -267,11 +265,13 @@ function isRuleActiveForNow(rule, now = new Date()) {
     return false;
   }
 
+  const currentTime = getTimePartsInTimezone(now, getActiveTimezone());
+
   if (rule.scheduleType === 'always') {
     return true;
   }
 
-  const dayKey = DAY_ORDER[now.getDay()];
+  const dayKey = currentTime.dayKey;
   if ((rule.scheduleType === 'days' || rule.scheduleType === 'days_time') && !rule.days?.includes(dayKey)) {
     return false;
   }
@@ -283,7 +283,7 @@ function isRuleActiveForNow(rule, now = new Date()) {
       return false;
     }
 
-    const currentMinutes = (now.getHours() * 60) + now.getMinutes();
+    const currentMinutes = currentTime.minutes;
     if (startMinutes <= endMinutes) {
       return currentMinutes >= startMinutes && currentMinutes <= endMinutes;
     }
