@@ -56,6 +56,32 @@ async function buildChatSummary(client, chatId, contact, existingChat = null) {
   };
 }
 
+function normalizeSearchValue(value) {
+  return String(value || '').toLowerCase();
+}
+
+function buildSearchSnippet(text, query) {
+  const source = String(text || '');
+  const normalizedSource = normalizeSearchValue(source);
+  const normalizedQuery = normalizeSearchValue(query).trim();
+
+  if (!source || !normalizedQuery) {
+    return null;
+  }
+
+  const matchIndex = normalizedSource.indexOf(normalizedQuery);
+  if (matchIndex === -1) {
+    return null;
+  }
+
+  const snippetStart = Math.max(0, matchIndex - 24);
+  const snippetEnd = Math.min(source.length, matchIndex + normalizedQuery.length + 36);
+  const prefix = snippetStart > 0 ? '...' : '';
+  const suffix = snippetEnd < source.length ? '...' : '';
+
+  return `${prefix}${source.slice(snippetStart, snippetEnd).trim()}${suffix}`;
+}
+
 // GET /api/chats - List all chats
 router.get('/', async (req, res) => {
   try {
@@ -75,6 +101,70 @@ router.get('/', async (req, res) => {
     res.json(chats);
   } catch (error) {
     console.error('Error getting chats:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// GET /api/chats/search - Search chats by metadata and stored message history
+router.get('/search', async (req, res) => {
+  try {
+    const deviceId = req.query.deviceId;
+    const query = normalizeSearchValue(req.query.q).trim();
+
+    if (!deviceId) return res.status(400).json({ error: 'deviceId is required' });
+
+    const chatsStore = getChatsStore(deviceId);
+    const messagesStore = getMessagesStore(deviceId);
+
+    if (!chatsStore || !messagesStore) {
+      return res.json([]);
+    }
+
+    const chats = Array.from(chatsStore.values())
+      .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+
+    if (!query) {
+      return res.json(chats);
+    }
+
+    const matchedChats = chats.flatMap((chat) => {
+      const name = normalizeSearchValue(chat.name);
+      const phoneNumber = normalizeSearchValue(chat.phoneNumber);
+      const formattedPhoneNumber = normalizeSearchValue(chat.formattedPhoneNumber);
+      const lastBody = normalizeSearchValue(chat.lastMessage?.body);
+
+      if (
+        name.includes(query) ||
+        phoneNumber.includes(query) ||
+        formattedPhoneNumber.includes(query) ||
+        lastBody.includes(query)
+      ) {
+        return [{
+          ...chat,
+          searchMatch: {
+            snippet: buildSearchSnippet(chat.lastMessage?.body || chat.name || chat.formattedPhoneNumber || chat.phoneNumber, query)
+          }
+        }];
+      }
+
+      const history = messagesStore.get(chat.id) || [];
+      const matchedMessage = history.find((message) => normalizeSearchValue(message.body).includes(query));
+
+      if (!matchedMessage) {
+        return [];
+      }
+
+      return [{
+        ...chat,
+        searchMatch: {
+          snippet: buildSearchSnippet(matchedMessage.body, query)
+        }
+      }];
+    });
+
+    res.json(matchedChats);
+  } catch (error) {
+    console.error('Error searching chats:', error);
     res.status(500).json({ error: error.message });
   }
 });

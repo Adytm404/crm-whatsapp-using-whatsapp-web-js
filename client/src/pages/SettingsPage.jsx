@@ -4,6 +4,18 @@ import api from '../services/api';
 import QRCode from '../components/QRCode';
 import Modal from '../components/Modal';
 
+const DEFAULT_TIMEZONE = 'Asia/Jakarta';
+
+const TIMEZONE_OPTIONS = typeof Intl.supportedValuesOf === 'function'
+  ? Intl.supportedValuesOf('timeZone')
+  : [
+      'Asia/Jakarta',
+      'Asia/Makassar',
+      'Asia/Jayapura',
+      'Asia/Singapore',
+      'UTC'
+    ];
+
 const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
   const [loading, setLoading] = useState(false);
   const [savingAiSettings, setSavingAiSettings] = useState(false);
@@ -13,7 +25,8 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
   const [aiSettings, setAiSettings] = useState({
     baseURL: '',
     apiKey: '',
-    model: ''
+    model: '',
+    timezone: DEFAULT_TIMEZONE
   });
   const [modal, setModal] = useState({ isOpen: false, type: 'alert', title: '', message: '', onConfirm: null });
 
@@ -26,7 +39,8 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
         setAiSettings({
           baseURL: res.data?.baseURL || '',
           apiKey: res.data?.apiKey || '',
-          model: res.data?.model || ''
+          model: res.data?.model || '',
+          timezone: res.data?.timezone || DEFAULT_TIMEZONE
         });
       } catch (error) {
         console.error('Error fetching AI settings:', error);
@@ -140,13 +154,14 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
       setAiSettings({
         baseURL: res.data?.baseURL || '',
         apiKey: res.data?.apiKey || '',
-        model: res.data?.model || ''
+        model: res.data?.model || '',
+        timezone: res.data?.timezone || DEFAULT_TIMEZONE
       });
       setModal({
         isOpen: true,
         type: 'success',
         title: 'Saved',
-        message: 'AI credentials have been updated.',
+        message: 'AI settings have been updated.',
         onConfirm: closeModal
       });
     } catch (error) {
@@ -154,7 +169,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
         isOpen: true,
         type: 'danger',
         title: 'Save Failed',
-        message: error.response?.data?.error || 'Failed to save AI credentials.',
+        message: error.response?.data?.error || 'Failed to save AI settings.',
         onConfirm: closeModal
       });
     } finally {
@@ -352,9 +367,23 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
             />
           </div>
 
+          <div className="input-group">
+            <label className="input-label">Timezone</label>
+            <select
+              className="input-field"
+              value={aiSettings.timezone}
+              onChange={(e) => setAiSettings((prev) => ({ ...prev, timezone: e.target.value }))}
+            >
+              {TIMEZONE_OPTIONS.map((timezone) => (
+                <option key={timezone} value={timezone}>{timezone}</option>
+              ))}
+            </select>
+            <small style={styles.helpText}>Timezone ini dipakai untuk evaluasi hari dan jam aktif di Auto Responder dan AI Chatbot.</small>
+          </div>
+
           <div style={{ display: 'flex', gap: '0.75rem' }}>
             <button type="submit" className="btn btn-primary" disabled={savingAiSettings}>
-              {savingAiSettings ? 'Saving...' : 'Save AI Credentials'}
+              {savingAiSettings ? 'Saving...' : 'Save AI Settings'}
             </button>
           </div>
         </form>
@@ -362,6 +391,10 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
 
       <div className="card">
         <h3 style={{ marginBottom: '1rem' }}>Usage Notes</h3>
+        <div style={styles.tipBox}>
+          <strong>Timezone</strong>
+          <span>Schedule pada Auto Responder dan AI Chatbot mengikuti timezone yang dipilih di sini.</span>
+        </div>
         <div style={styles.tipBox}>
           <strong>Supported provider</strong>
           <span>Any LLM provider that is compatible with the OpenAI SDK and chat completion API.</span>

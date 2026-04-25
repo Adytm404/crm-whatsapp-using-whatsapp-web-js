@@ -13,6 +13,7 @@ import AiChatbotPage from './pages/AiChatbotPage';
 import LoginPage from './pages/LoginPage';
 import socket from './services/socket';
 import api from './services/api';
+import { playNotificationSound } from './utils/notificationSound';
 
 function AuthenticatedShell() {
   const [devices, setDevices] = useState([]);
@@ -71,6 +72,19 @@ function AuthenticatedShell() {
     return () => {
       socket.off('device_list_updated');
       socket.off('device_status');
+    };
+  }, []);
+
+  useEffect(() => {
+    const handleNewMessage = ({ message }) => {
+      if (!message || message.fromMe) return;
+      playNotificationSound();
+    };
+
+    socket.on('new_message', handleNewMessage);
+
+    return () => {
+      socket.off('new_message', handleNewMessage);
     };
   }, []);
 

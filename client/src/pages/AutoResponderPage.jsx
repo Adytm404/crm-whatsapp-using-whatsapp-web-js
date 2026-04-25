@@ -32,6 +32,8 @@ const EMPTY_FORM = {
   removeMedia: false
 };
 
+const DEFAULT_TIMEZONE = 'Asia/Jakarta';
+
 const AutoResponderPage = ({ devices, isMobile, toggleSidebar }) => {
   const [rules, setRules] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -39,6 +41,7 @@ const AutoResponderPage = ({ devices, isMobile, toggleSidebar }) => {
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState(EMPTY_FORM);
+  const [timezone, setTimezone] = useState(DEFAULT_TIMEZONE);
   const [modal, setModal] = useState({ isOpen: false, type: 'alert', title: '', message: '', onConfirm: null });
 
   const connectedDevices = useMemo(() => devices.filter((device) => device.status === 'connected'), [devices]);
@@ -67,6 +70,10 @@ const AutoResponderPage = ({ devices, isMobile, toggleSidebar }) => {
 
   useEffect(() => {
     fetchRules();
+
+    api.get('/ai-settings')
+      .then((res) => setTimezone(res.data?.timezone || DEFAULT_TIMEZONE))
+      .catch((error) => console.error('Error fetching timezone setting:', error));
   }, []);
 
   useEffect(() => {
@@ -225,9 +232,9 @@ const AutoResponderPage = ({ devices, isMobile, toggleSidebar }) => {
 
   const formatSchedule = (rule) => {
     if (rule.scheduleType === 'always') return 'Always active';
-    if (rule.scheduleType === 'time') return `${rule.startTime} - ${rule.endTime}`;
+    if (rule.scheduleType === 'time') return `${rule.startTime} - ${rule.endTime} (${timezone})`;
     if (rule.scheduleType === 'days') return `Days: ${(rule.days || []).join(', ')}`;
-    return `${(rule.days || []).join(', ')} • ${rule.startTime} - ${rule.endTime}`;
+    return `${(rule.days || []).join(', ')} • ${rule.startTime} - ${rule.endTime} (${timezone})`;
   };
 
   return (
@@ -242,6 +249,7 @@ const AutoResponderPage = ({ devices, isMobile, toggleSidebar }) => {
           <div>
             <h1 className="page-title">Auto Responder</h1>
             <p className="page-subtitle">Attach automatic reply rules to the right WhatsApp session and schedule</p>
+            <p className="text-muted" style={{ margin: '0.35rem 0 0', fontSize: '0.8125rem' }}>Schedule timezone: {timezone}</p>
           </div>
         </div>
       </div>

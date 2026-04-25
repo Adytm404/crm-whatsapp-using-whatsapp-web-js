@@ -35,6 +35,8 @@ const EMPTY_KNOWLEDGE_FORM = {
   items: [{ id: 'item_initial', title: '', content: '' }]
 };
 
+const DEFAULT_TIMEZONE = 'Asia/Jakarta';
+
 const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
   const [activeTab, setActiveTab] = useState('chatbots');
   const [chatbots, setChatbots] = useState([]);
@@ -49,6 +51,7 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
   const [editingKnowledgeId, setEditingKnowledgeId] = useState(null);
   const [chatbotForm, setChatbotForm] = useState(EMPTY_CHATBOT_FORM);
   const [knowledgeForm, setKnowledgeForm] = useState(EMPTY_KNOWLEDGE_FORM);
+  const [timezone, setTimezone] = useState(DEFAULT_TIMEZONE);
   const [modal, setModal] = useState({ isOpen: false, type: 'alert', title: '', message: '', onConfirm: null });
 
   const connectedDevices = useMemo(() => devices.filter((device) => device.status === 'connected'), [devices]);
@@ -83,6 +86,10 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
   useEffect(() => {
     fetchChatbots();
     fetchKnowledgeBases();
+
+    api.get('/ai-settings')
+      .then((res) => setTimezone(res.data?.timezone || DEFAULT_TIMEZONE))
+      .catch((error) => console.error('Error fetching timezone setting:', error));
   }, []);
 
   useEffect(() => {
@@ -312,9 +319,9 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
 
   const formatSchedule = (chatbot) => {
     if (chatbot.scheduleType === 'always') return 'Always active';
-    if (chatbot.scheduleType === 'time') return `${chatbot.startTime} - ${chatbot.endTime}`;
+    if (chatbot.scheduleType === 'time') return `${chatbot.startTime} - ${chatbot.endTime} (${timezone})`;
     if (chatbot.scheduleType === 'days') return `Days: ${(chatbot.days || []).join(', ')}`;
-    return `${(chatbot.days || []).join(', ')} • ${chatbot.startTime} - ${chatbot.endTime}`;
+    return `${(chatbot.days || []).join(', ')} • ${chatbot.startTime} - ${chatbot.endTime} (${timezone})`;
   };
 
   const formatHistory = (chatbot) => {
@@ -336,6 +343,7 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
           <div>
             <h1 className="page-title">AI Chatbot</h1>
             <p className="page-subtitle">Kelola chatbot AI dan knowledge base terpisah, lalu hubungkan chatbot ke knowledge yang dipilih</p>
+            <p className="text-muted" style={{ margin: '0.35rem 0 0', fontSize: '0.8125rem' }}>Schedule timezone: {timezone}</p>
           </div>
         </div>
       </div>

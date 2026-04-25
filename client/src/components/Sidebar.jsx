@@ -144,18 +144,6 @@ const Sidebar = ({ devices, activeDeviceId, isMobile, isOpen, onClose, isCollaps
             {!isCollapsed && "AI Chatbot"}
           </NavLink>
           <NavLink
-            to="/settings"
-            style={({ isActive }) => ({
-              ...styles.navLink,
-              ...(isActive ? styles.navLinkActive : {}),
-              justifyContent: isCollapsed ? 'center' : 'flex-start'
-            })}
-            title="Settings"
-          >
-            <BsGear size={18} />
-            {!isCollapsed && "Settings"}
-          </NavLink>
-          <NavLink
             to="/auto-responder"
             style={({ isActive }) => ({
               ...styles.navLink,
@@ -166,6 +154,18 @@ const Sidebar = ({ devices, activeDeviceId, isMobile, isOpen, onClose, isCollaps
           >
             <BsReplyAll size={18} />
             {!isCollapsed && "Auto Responder"}
+          </NavLink>
+          <NavLink
+            to="/settings"
+            style={({ isActive }) => ({
+              ...styles.navLink,
+              ...(isActive ? styles.navLinkActive : {}),
+              justifyContent: isCollapsed ? 'center' : 'flex-start'
+            })}
+            title="Settings"
+          >
+            <BsGear size={18} />
+            {!isCollapsed && "Settings"}
           </NavLink>
         </nav>
       </div>

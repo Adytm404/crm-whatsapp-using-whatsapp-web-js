@@ -25,7 +25,8 @@ CREATE TABLE IF NOT EXISTS ai_settings (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   base_url TEXT,
   api_key TEXT,
-  model TEXT
+  model TEXT,
+  timezone TEXT
 );
 
 CREATE TABLE IF NOT EXISTS auto_responders (
@@ -170,6 +171,7 @@ function initSchema() {
     }
   };
   addColumnIfMissing('ALTER TABLE pipelines ADD COLUMN max_chats INTEGER');
+  addColumnIfMissing('ALTER TABLE ai_settings ADD COLUMN timezone TEXT');
 }
 
 function jsonStringify(value) {
