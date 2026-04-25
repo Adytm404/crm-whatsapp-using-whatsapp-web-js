@@ -1,4 +1,4 @@
-# CRM WhatsApp (Nyandrive Shelter)
+# CRM WhatsApp
 
 Multi-device WhatsApp CRM. Setiap "device" adalah session WhatsApp Web independen (via `whatsapp-web.js` + Puppeteer) dengan inbox, auto-responder, AI chatbot, pipeline, dan broadcast masing-masing. Frontend React 19 + Vite, backend Express + Socket.IO, persistence SQLite (`better-sqlite3`).
 
