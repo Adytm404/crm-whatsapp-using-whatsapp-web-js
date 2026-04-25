@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useMemo, useState, useEffect } from 'react';
 import { BsChatDots, BsMegaphone, BsPhone, BsList, BsArrowUpRight, BsArrowDownLeft, BsCalendarRange, BsInbox } from 'react-icons/bs';
 import api from '../services/api';
 import socket from '../services/socket';
@@ -14,8 +14,9 @@ const formatDateLabel = (value) => {
   });
 };
 
-const DashboardPage = ({ isMobile, toggleSidebar }) => {
+const DashboardPage = ({ devices, isMobile, toggleSidebar }) => {
   const [stats, setStats] = useState({
+    selectedDeviceId: null,
     totalDevices: 0,
     connectedDevices: 0,
     totalChats: 0,
@@ -38,11 +39,17 @@ const DashboardPage = ({ isMobile, toggleSidebar }) => {
   const [range, setRange] = useState('today');
   const [startDate, setStartDate] = useState(getTodayInputValue());
   const [endDate, setEndDate] = useState(getTodayInputValue());
+  const [selectedDeviceId, setSelectedDeviceId] = useState('all');
+
+  const deviceOptions = useMemo(() => [{ id: 'all', name: 'All Devices', status: 'all' }, ...devices], [devices]);
 
   const fetchStats = async () => {
     try {
       setLoading(true);
       const params = new URLSearchParams({ range });
+      if (selectedDeviceId !== 'all') {
+        params.set('deviceId', selectedDeviceId);
+      }
       if (range === 'custom') {
         params.set('startDate', startDate);
         params.set('endDate', endDate);
@@ -58,7 +65,7 @@ const DashboardPage = ({ isMobile, toggleSidebar }) => {
 
   useEffect(() => {
     fetchStats();
-  }, [range, startDate, endDate]);
+  }, [range, startDate, endDate, selectedDeviceId]);
 
   useEffect(() => {
     // Realtime refresh should respect the currently selected date range.
@@ -75,7 +82,7 @@ const DashboardPage = ({ isMobile, toggleSidebar }) => {
       socket.off('new_message', handleDeviceList);
       socket.off('broadcast_complete', handleDeviceList);
     };
-  }, [range, startDate, endDate]);
+  }, [range, startDate, endDate, selectedDeviceId]);
 
   const periodLabel = stats.dateRange
     ? `${formatDateLabel(stats.dateRange.startDate)} - ${formatDateLabel(stats.dateRange.endDate)}`
@@ -172,6 +179,24 @@ const DashboardPage = ({ isMobile, toggleSidebar }) => {
                 {option.label}
               </button>
             ))}
+          </div>
+
+          <div style={styles.deviceFilterRow}>
+            <label style={styles.dateField}>
+              <span style={styles.dateLabel}>Device Scope</span>
+              <select
+                className="input-field"
+                value={selectedDeviceId}
+                onChange={(e) => setSelectedDeviceId(e.target.value)}
+                style={styles.deviceSelect}
+              >
+                {deviceOptions.map((device) => (
+                  <option key={device.id} value={device.id}>
+                    {device.name}{device.id !== 'all' && device.status !== 'connected' ? ' (Offline)' : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
 
           {range === 'custom' && (
@@ -349,6 +374,12 @@ const styles = {
     gap: '1rem',
     marginTop: '1rem'
   },
+  deviceFilterRow: {
+    display: 'grid',
+    gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 280px))',
+    gap: '1rem',
+    marginTop: '1rem'
+  },
   dateField: {
     display: 'flex',
     flexDirection: 'column',
@@ -364,6 +395,9 @@ const styles = {
     borderRadius: '8px',
     padding: '0.65rem 0.75rem',
     fontSize: '0.875rem'
+  },
+  deviceSelect: {
+    backgroundColor: '#fff'
   },
   statsGrid: {
     display: 'grid',

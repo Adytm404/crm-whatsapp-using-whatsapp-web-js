@@ -259,6 +259,7 @@ router.post('/send', upload.single('file'), async (req, res) => {
 
     const broadcastState = {
       id: broadcastId,
+      deviceId,
       total: numberList.length,
       sent: 0,
       failed: 0,
