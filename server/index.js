@@ -24,6 +24,7 @@ const aiChatbotsRouter = require('./routes/aiChatbots');
 const aiKnowledgeBasesRouter = require('./routes/aiKnowledgeBases');
 const pipelineSchedulerRouter = require('./routes/pipelineScheduler');
 const authRouter = require('./routes/auth');
+const customersRouter = require('./routes/customers');
 const { requireAuth, socketAuth } = require('./middleware/auth');
 const { startScheduler } = require('./pipelineScheduler');
 
@@ -77,6 +78,7 @@ app.use('/api/chats', requireAuth, messagesRouter);
 app.use('/api/broadcast', requireAuth, broadcastRouter);
 app.use('/api/device', requireAuth, deviceRouter);
 app.use('/api/dashboard', requireAuth, dashboardRouter);
+app.use('/api/customers', requireAuth, customersRouter);
 app.use('/api/pipelines', requireAuth, pipelineRouter);
 app.use('/api/auto-responders', requireAuth, autoResponderRouter);
 app.use('/api/chat-templates', requireAuth, chatTemplatesRouter);
