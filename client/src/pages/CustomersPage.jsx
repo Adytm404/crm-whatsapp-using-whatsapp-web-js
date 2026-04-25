@@ -42,7 +42,7 @@ function displayPhone(customer) {
 function getDisplayName(customer) {
   if (customer?.name && !isRawWaId(customer.name)) return customer.name;
   const phone = displayPhone(customer);
-  return phone !== '-' ? phone : 'Customer tanpa nama';
+  return phone !== '-' ? phone : 'Unnamed customer';
 }
 
 function getInitials(customer) {
@@ -170,7 +170,7 @@ const CustomersPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
         )}
         <div style={styles.emptyCard}>
           <h2 style={{ marginTop: 0 }}>Select Device</h2>
-          <p style={styles.helperText}>Pilih device WhatsApp untuk melihat customer yang tersimpan.</p>
+          <p style={styles.helperText}>Choose a WhatsApp device to view saved customers.</p>
           <div style={styles.deviceGrid}>
             {devices.map((device) => (
               <button key={device.id} style={styles.deviceButton} onClick={() => handleSelectDevice(device.id)}>
@@ -200,7 +200,7 @@ const CustomersPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
         <div style={styles.emptyCard}>
           <BsPeople size={40} color="var(--brand-primary)" />
           <h2>No Device Configured</h2>
-          <p style={styles.helperText}>Tambahkan device WhatsApp di Settings sebelum melihat customer.</p>
+          <p style={styles.helperText}>Add a WhatsApp device in Settings before viewing customers.</p>
         </div>
       </div>
     );
@@ -217,7 +217,7 @@ const CustomersPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
           )}
           <div>
             <h1 className="page-title">Customers</h1>
-            <p className="page-subtitle">List customer tersimpan, terpisah berdasarkan device WhatsApp.</p>
+            <p className="page-subtitle">Saved customer list, separated by WhatsApp device.</p>
           </div>
         </div>
       </div>
@@ -232,7 +232,7 @@ const CustomersPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
               onChange={(e) => handleSelectDevice(e.target.value)}
               style={styles.deviceSelect}
             >
-              <option value="">Pilih device</option>
+              <option value="">Select a device</option>
               {devices.map((device) => (
                 <option key={device.id} value={device.id}>{device.name}{device.status === 'connected' ? '' : ' (Offline)'}</option>
               ))}
@@ -244,11 +244,11 @@ const CustomersPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
               type="text"
               value={search}
               onChange={(e) => handleSearchChange(e.target.value)}
-              placeholder="Cari nama atau nomor telepon..."
+              placeholder="Search by name or phone number..."
               style={styles.searchInput}
             />
             {search ? (
-              <button type="button" style={styles.clearButton} onClick={() => handleSearchChange('')} aria-label="Bersihkan search">
+              <button type="button" style={styles.clearButton} onClick={() => handleSearchChange('')} aria-label="Clear search">
                 <BsX size={16} />
               </button>
             ) : null}
@@ -257,7 +257,7 @@ const CustomersPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
 
         {activeDevice && activeDevice.status !== 'connected' ? (
           <div style={styles.notice}>
-            Device <strong>{activeDevice.name}</strong> sedang offline. Data customer tetap ditampilkan dari database lokal.
+            Device <strong>{activeDevice.name}</strong> is offline. Customer data is still shown from the local database.
           </div>
         ) : null}
 
@@ -269,8 +269,8 @@ const CustomersPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
               <h2 style={styles.tableTitle}>Customer List</h2>
               <p style={styles.tableSubtitle}>
                 {loading
-                  ? 'Memuat...'
-                  : `${customers.length} customer ditampilkan dari ${pagination.total} total data`}
+                  ? 'Loading...'
+                  : `Showing ${customers.length} customers out of ${pagination.total} total`}
               </p>
             </div>
             <div style={styles.paginationControls}>
@@ -301,7 +301,7 @@ const CustomersPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
               <thead>
                 <tr>
                   <th style={{ ...styles.th, width: '34%' }}>Customer</th>
-                  <th style={styles.th}>Nomor Telepon</th>
+                  <th style={styles.th}>Phone Number</th>
                   <th style={styles.th}>Last Message</th>
                   <th style={styles.th}>Last Activity</th>
                   <th style={{ ...styles.th, textAlign: 'right' }}>Action</th>
@@ -312,7 +312,7 @@ const CustomersPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
                   <tr>
                     <td colSpan="5" style={styles.emptyCell}>
                       <BsInbox size={26} color="var(--text-muted)" />
-                      <span>{search ? 'Tidak ada customer yang cocok.' : 'Belum ada customer tersimpan untuk device ini.'}</span>
+                      <span>{search ? 'No matching customers found.' : 'No customers have been saved for this device yet.'}</span>
                     </td>
                   </tr>
                 ) : null}

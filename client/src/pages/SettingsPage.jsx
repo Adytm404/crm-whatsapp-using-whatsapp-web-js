@@ -199,7 +199,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
               <input
                 type="text"
                 className="input-field"
-                placeholder="e.g. WhatsApp Kantor"
+                placeholder="e.g. Office WhatsApp"
                 value={newDeviceName}
                 onChange={(e) => setNewDeviceName(e.target.value)}
                 autoFocus
@@ -378,7 +378,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
                 <option key={timezone} value={timezone}>{timezone}</option>
               ))}
             </select>
-            <small style={styles.helpText}>Timezone ini dipakai untuk evaluasi hari dan jam aktif di Auto Responder dan AI Chatbot.</small>
+            <small style={styles.helpText}>This timezone is used to evaluate active days and hours in Auto Responder and AI Chatbot.</small>
           </div>
 
           <div style={{ display: 'flex', gap: '0.75rem' }}>
@@ -393,7 +393,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
         <h3 style={{ marginBottom: '1rem' }}>Usage Notes</h3>
         <div style={styles.tipBox}>
           <strong>Timezone</strong>
-          <span>Schedule pada Auto Responder dan AI Chatbot mengikuti timezone yang dipilih di sini.</span>
+          <span>Schedules in Auto Responder and AI Chatbot follow the timezone selected here.</span>
         </div>
         <div style={styles.tipBox}>
           <strong>Supported provider</strong>

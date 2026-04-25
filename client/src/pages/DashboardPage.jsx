@@ -7,7 +7,7 @@ const getTodayInputValue = () => new Date().toISOString().slice(0, 10);
 
 const formatDateLabel = (value) => {
   if (!value) return '-';
-  return new Date(value).toLocaleDateString('id-ID', {
+  return new Date(value).toLocaleDateString('en-US', {
     day: '2-digit',
     month: 'short',
     year: 'numeric'
@@ -151,16 +151,16 @@ const DashboardPage = ({ isMobile, toggleSidebar }) => {
           <div style={styles.filterHeader}>
             <div>
               <h3 style={styles.sectionTitle}>Report Filter</h3>
-              <p style={styles.sectionHint}>Pilih periode laporan untuk melihat tren chat dan pesan.</p>
+              <p style={styles.sectionHint}>Choose a reporting period to inspect chat and message trends.</p>
             </div>
             <div style={styles.periodBadge}>{periodLabel}</div>
           </div>
 
           <div style={styles.rangeActions}>
             {[
-              { key: 'today', label: 'Hari Ini' },
-              { key: 'week', label: '1 Minggu' },
-              { key: 'month', label: '1 Bulan' },
+               { key: 'today', label: 'Today' },
+               { key: 'week', label: '1 Week' },
+               { key: 'month', label: '1 Month' },
               { key: 'custom', label: 'Custom' }
             ].map((option) => (
               <button
@@ -217,22 +217,22 @@ const DashboardPage = ({ isMobile, toggleSidebar }) => {
           <div className="card" style={styles.reportCard}>
             <h3 style={styles.sectionTitle}>Period Summary</h3>
             <div style={styles.summaryList}>
-              <div style={styles.summaryItem}><span>Periode</span><strong>{periodLabel}</strong></div>
-              <div style={styles.summaryItem}><span>Chat baru masuk</span><strong>{stats.newChatsInRange}</strong></div>
-              <div style={styles.summaryItem}><span>Chat aktif</span><strong>{stats.activeChatsInRange}</strong></div>
-              <div style={styles.summaryItem}><span>Pesan masuk</span><strong>{stats.periodMessagesReceived}</strong></div>
-              <div style={styles.summaryItem}><span>Pesan keluar</span><strong>{stats.periodMessagesSent}</strong></div>
+              <div style={styles.summaryItem}><span>Period</span><strong>{periodLabel}</strong></div>
+              <div style={styles.summaryItem}><span>New incoming chats</span><strong>{stats.newChatsInRange}</strong></div>
+              <div style={styles.summaryItem}><span>Active chats</span><strong>{stats.activeChatsInRange}</strong></div>
+              <div style={styles.summaryItem}><span>Incoming messages</span><strong>{stats.periodMessagesReceived}</strong></div>
+              <div style={styles.summaryItem}><span>Outgoing messages</span><strong>{stats.periodMessagesSent}</strong></div>
             </div>
           </div>
 
           <div className="card" style={styles.reportCard}>
             <h3 style={styles.sectionTitle}>All-Time Snapshot</h3>
             <div style={styles.summaryList}>
-              <div style={styles.summaryItem}><span>Total chat tersimpan</span><strong>{stats.totalChats}</strong></div>
-              <div style={styles.summaryItem}><span>Total pesan masuk</span><strong>{stats.totalMessagesReceived}</strong></div>
-              <div style={styles.summaryItem}><span>Total pesan keluar</span><strong>{stats.totalMessagesSent}</strong></div>
-              <div style={styles.summaryItem}><span>Broadcast aktif</span><strong>{stats.broadcastsRunning}</strong></div>
-              <div style={styles.summaryItem}><span>Broadcast selesai</span><strong>{stats.broadcastsCompleted}</strong></div>
+              <div style={styles.summaryItem}><span>Total saved chats</span><strong>{stats.totalChats}</strong></div>
+              <div style={styles.summaryItem}><span>Total incoming messages</span><strong>{stats.totalMessagesReceived}</strong></div>
+              <div style={styles.summaryItem}><span>Total outgoing messages</span><strong>{stats.totalMessagesSent}</strong></div>
+              <div style={styles.summaryItem}><span>Active broadcasts</span><strong>{stats.broadcastsRunning}</strong></div>
+              <div style={styles.summaryItem}><span>Completed broadcasts</span><strong>{stats.broadcastsCompleted}</strong></div>
             </div>
           </div>
         </div>

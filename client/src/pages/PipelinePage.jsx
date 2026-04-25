@@ -50,35 +50,35 @@ function hexToRgba(hex, alpha) {
 const DESCRIPTION_HINTS = [
   {
     match: /(new|lead|awal|baru|prospek)/i,
-    text: 'misal: Customer baru pertama kali kontak, masih tanya-tanya info awal'
+    text: 'e.g. The customer just contacted us for the first time and is still asking for basic information'
   },
   {
     match: /(follow|tunggu|pending|menunggu)/i,
-    text: 'misal: Sudah dikasih info / penawaran, customer belum balas 1-2 hari'
+    text: 'e.g. Pricing or an offer has been sent, but the customer has not replied in 1-2 days'
   },
   {
     match: /(nego|negotiation|diskusi|tawar)/i,
-    text: 'misal: Sedang nego harga atau diskusi detail paket/produk'
+    text: 'e.g. The customer is negotiating price or discussing product/package details'
   },
   {
     match: /(qualified|screen|cocok|siap)/i,
-    text: 'misal: Customer cocok dengan target profil, siap ditawarkan paket'
+    text: 'e.g. The customer matches the target profile and is ready for an offer'
   },
   {
     match: /(confirm|paid|bayar|transfer|setor)/i,
-    text: 'misal: Customer sudah konfirmasi pembayaran / kirim bukti transfer'
+    text: 'e.g. The customer has confirmed payment or shared a transfer receipt'
   },
   {
     match: /(won|closed.?won|deal|jadi|selesai|donasi.*masuk)/i,
-    text: 'misal: Customer sudah transfer / donasi berhasil diterima'
+    text: 'e.g. Payment has been completed and successfully received'
   },
   {
     match: /(lost|batal|tolak|reject|cancel|hilang)/i,
-    text: 'misal: Customer menolak atau sudah 1 minggu tidak respon'
+    text: 'e.g. The customer declined or has been unresponsive for over a week'
   }
 ];
 
-const DEFAULT_DESCRIPTION_HINT = 'Jelaskan kondisi chat saat berada di tahap ini — semakin spesifik, AI makin akurat.';
+const DEFAULT_DESCRIPTION_HINT = 'Describe the chat condition for this stage. The more specific you are, the more accurate the AI classification becomes.';
 
 function getDescriptionPlaceholder(stageName) {
   const name = String(stageName || '').trim();
@@ -325,7 +325,7 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
       .filter((s) => s.name.length > 0);
 
     if (stages.length === 0) {
-      setError('Minimal 1 stage dengan nama harus diisi');
+      setError('At least one named stage is required');
       return;
     }
 
@@ -448,7 +448,7 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
       .filter((s) => s.name.length > 0);
 
     if (stages.length === 0) {
-      setError('Minimal 1 stage dengan nama harus diisi');
+      setError('At least one named stage is required');
       return;
     }
 
@@ -482,7 +482,7 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
         )}
         <div style={styles.emptyCard}>
           <h2 style={{ marginTop: 0 }}>Select Device</h2>
-          <p style={styles.helperText}>Pilih device WhatsApp yang ingin dipakai untuk melihat pipeline kontak.</p>
+          <p style={styles.helperText}>Choose the WhatsApp device you want to use to view the contact pipeline.</p>
           <div style={styles.deviceGrid}>
             {devices.map((device) => (
               <button key={device.id} style={styles.deviceButton} onClick={() => handleSelectDevice(device.id)}>
@@ -512,7 +512,7 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
         <div style={styles.emptyCard}>
           <BsKanban size={40} color="var(--brand-primary)" />
           <h2>No Device Configured</h2>
-          <p style={styles.helperText}>Tambahkan device WhatsApp di Settings sebelum mengelola pipeline per session.</p>
+          <p style={styles.helperText}>Add a WhatsApp device in Settings before managing session-based pipelines.</p>
         </div>
       </div>
     );
@@ -529,7 +529,7 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
           )}
           <div>
             <h1 className="page-title">Pipeline</h1>
-            <p className="page-subtitle">Kelola pipeline per kontak berdasarkan inbox device aktif.</p>
+            <p className="page-subtitle">Manage per-contact pipelines based on the active device inbox.</p>
           </div>
         </div>
       </div>
@@ -584,7 +584,7 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
             value={selectedDeviceId}
             onChange={(e) => handleSelectDevice(e.target.value)}
           >
-            <option value="">Pilih device</option>
+            <option value="">Select a device</option>
             {devices.map((device) => (
               <option key={device.id} value={device.id}>{device.name}{device.status === 'connected' ? '' : ' (Offline)'}</option>
             ))}
@@ -600,13 +600,13 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
             disabled={!selectedDeviceId || pipelines.length === 0}
           >
             {pipelines.length === 0 ? (
-              <option value="">Belum ada pipeline</option>
+                <option value="">No pipelines yet</option>
             ) : (
               <>
-                <option value="">Pilih pipeline</option>
+                <option value="">Select a pipeline</option>
                 {pipelines.map((pipeline) => (
                   <option key={pipeline.id} value={pipeline.id}>
-                    {pipeline.name} · {pipeline.totalContacts} kontak
+                    {pipeline.name} · {pipeline.totalContacts} contacts
                   </option>
                 ))}
               </>
@@ -631,35 +631,35 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
             onClick={() => setIsCreateOpen(true)}
             disabled={!selectedDeviceId}
           >
-            <BsPlus size={16} /> Pipeline Baru
+            <BsPlus size={16} /> New Pipeline
           </button>
         </div>
       </div>
 
       {activeDevice && activeDevice.status !== 'connected' ? (
         <div style={styles.inlineNotice}>
-          Device <strong>{activeDevice.name}</strong> sedang offline. Pipeline tetap bisa dikelola dari data tersimpan.
+          Device <strong>{activeDevice.name}</strong> is offline. Pipelines can still be managed from saved data.
         </div>
       ) : null}
 
       <div style={styles.boardWrapper}>
         {error ? <div style={styles.errorBanner}>{error}</div> : null}
-        {loading ? <div className="card" style={styles.emptyBoard}>Memuat pipeline...</div> : null}
+        {loading ? <div className="card" style={styles.emptyBoard}>Loading pipelines...</div> : null}
         {!loading && !selectedDeviceId ? (
-          <div className="card" style={styles.emptyBoard}>Pilih device di toolbar untuk melihat pipeline.</div>
+          <div className="card" style={styles.emptyBoard}>Select a device in the toolbar to view pipelines.</div>
         ) : null}
         {!loading && selectedDeviceId && !selectedPipelineId ? (
           <div className="card" style={styles.emptyBoard}>
             {pipelines.length === 0
-              ? 'Belum ada pipeline untuk device ini. Klik "Pipeline Baru" di toolbar untuk membuat.'
-              : 'Pilih pipeline di toolbar untuk melihat kanban.'}
+              ? 'No pipelines exist for this device yet. Click "New Pipeline" in the toolbar to create one.'
+              : 'Select a pipeline in the toolbar to view the kanban board.'}
           </div>
         ) : null}
         {!loading && filteredBoard ? (
             <>
               <div style={styles.boardSummary}>
                 <div style={styles.summaryItem}>
-                  <span style={styles.summaryLabel}>Total Kontak</span>
+                  <span style={styles.summaryLabel}>Total Contacts</span>
                   <span style={styles.summaryValue}>{boardSummary.total}</span>
                 </div>
                 <div style={styles.summaryDivider} />
@@ -671,7 +671,7 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
                 </div>
                 <div style={styles.summaryDivider} />
                 <div style={styles.summaryItem}>
-                  <span style={styles.summaryLabel}>Aktivitas Terakhir</span>
+                  <span style={styles.summaryLabel}>Last Activity</span>
                   <span style={styles.summaryValue}>{boardSummary.lastActivity ? formatRelative(boardSummary.lastActivity * 1000) : '—'}</span>
                 </div>
               </div>
@@ -681,13 +681,13 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
                   <BsSearch size={14} color="var(--text-muted)" />
                   <input
                     type="text"
-                    placeholder="Cari nama, nomor, atau isi pesan..."
+                    placeholder="Search by name, number, or message content..."
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     style={styles.searchInput}
                   />
                   {search ? (
-                    <button type="button" onClick={() => setSearch('')} style={styles.searchClear} aria-label="Bersihkan">
+                    <button type="button" onClick={() => setSearch('')} style={styles.searchClear} aria-label="Clear">
                       <BsX size={14} />
                     </button>
                   ) : null}
@@ -702,9 +702,9 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
                 <div style={styles.sortWrap}>
                   <BsSortDown size={13} color="var(--text-secondary)" />
                   <select value={sortBy} onChange={(e) => setSortBy(e.target.value)} style={styles.sortSelect}>
-                    <option value="newest">Terbaru</option>
-                    <option value="oldest">Terlama</option>
-                    <option value="name">Nama A-Z</option>
+                    <option value="newest">Newest</option>
+                    <option value="oldest">Oldest</option>
+                    <option value="name">Name A-Z</option>
                   </select>
                 </div>
               </div>
@@ -734,7 +734,7 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
                       </div>
                       <div style={styles.columnSubMeta}>
                         {colUnread > 0 ? `${colUnread} unread · ` : ''}
-                        {colLastTs ? `aktivitas ${formatRelative(colLastTs * 1000)}` : 'belum ada aktivitas'}
+                        {colLastTs ? `activity ${formatRelative(colLastTs * 1000)}` : 'no activity yet'}
                       </div>
 
                       <div
@@ -752,8 +752,8 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
                         {column.contacts.length === 0 ? (
                           <div style={styles.emptyStageBox}>
                             <BsInboxes size={22} color="var(--text-muted)" />
-                            <span style={styles.emptyStageText}>Belum ada kontak di tahap ini.</span>
-                            {isHover ? <span style={styles.emptyStageDrop}>Lepaskan untuk pindah ke sini</span> : null}
+                            <span style={styles.emptyStageText}>No contacts in this stage yet.</span>
+                            {isHover ? <span style={styles.emptyStageDrop}>Drop here to move</span> : null}
                           </div>
                         ) : (
                           column.contacts.map((contact) => {
@@ -761,7 +761,7 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
                             const showName = contact.name && !isRawWaId(contact.name);
                             const hasUnread = Number(contact.unreadCount) > 0;
                             const isDragging = draggingId === contact.id;
-                            const lastMessage = contact.lastMessage?.body || 'Belum ada pesan terakhir';
+                            const lastMessage = contact.lastMessage?.body || 'No recent message';
                             const lastMsgFromMe = contact.lastMessage?.fromMe;
                             const lastTs = contact.lastMessage?.timestamp || contact.timestamp;
                             return (
@@ -791,7 +791,7 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
                                   </div>
                                   <div style={{ minWidth: 0, flex: 1 }}>
                                     <div style={styles.contactName} title={showName ? contact.name : phoneLine}>
-                                      {showName ? contact.name : (phoneLine || 'Kontak tanpa nama')}
+                                      {showName ? contact.name : (phoneLine || 'Unnamed contact')}
                                     </div>
                                     {phoneLine && showName ? <div style={styles.contactPhone}>{phoneLine}</div> : null}
                                   </div>
@@ -814,8 +814,8 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
                                       type="button"
                                       style={styles.contactIconBtn}
                                       onClick={() => handleOpenInInbox(contact.id)}
-                                      title="Buka di Inbox"
-                                      aria-label="Buka di Inbox"
+                                      title="Open in Inbox"
+                                      aria-label="Open in Inbox"
                                     >
                                       <BsChatDots size={13} />
                                     </button>
@@ -851,16 +851,16 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
             <div className="card" style={styles.modalCard} onClick={(e) => e.stopPropagation()}>
               <div style={styles.modalHeader}>
                 <div>
-                  <h3 style={{ margin: 0 }}>Buat Pipeline Baru</h3>
-                  <div style={styles.modalSubtitle}>Tentukan stage + deskripsi agar AI bisa classify chat dengan akurat.</div>
+                  <h3 style={{ margin: 0 }}>Create New Pipeline</h3>
+                  <div style={styles.modalSubtitle}>Define the stages and descriptions so the AI can classify chats accurately.</div>
                 </div>
-                <button type="button" style={styles.modalCloseBtn} onClick={() => !submitting && setIsCreateOpen(false)} aria-label="Tutup">
+                <button type="button" style={styles.modalCloseBtn} onClick={() => !submitting && setIsCreateOpen(false)} aria-label="Close">
                   <BsX size={20} />
                 </button>
               </div>
               <form onSubmit={handleCreatePipeline} style={styles.modalBody}>
                 <div className="input-group">
-                  <label className="input-label">Nama Pipeline</label>
+                  <label className="input-label">Pipeline Name</label>
                   <input className="input-field" value={createName} onChange={(e) => setCreateName(e.target.value)} placeholder="Sales April" />
                 </div>
 
@@ -874,13 +874,13 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
                     value={createMaxChats}
                     onChange={(e) => setCreateMaxChats(e.target.value)}
                   />
-                  <span style={styles.inputHint}>Jumlah maksimum chat yang akan di-classify oleh AI tiap run.</span>
+                  <span style={styles.inputHint}>Maximum number of chats the AI will classify per run.</span>
                 </div>
 
                 <div className="input-group">
-                  <label className="input-label">Tahapan</label>
+                  <label className="input-label">Stages</label>
                   <span style={styles.inputHint}>
-                    Tulis nama stage + deskripsi biar LLM paham maksudnya. Contoh: "customer sudah transfer donasi".
+                    Write the stage name and description so the LLM understands the meaning. Example: "customer has completed the donation transfer".
                   </span>
                 </div>
 
@@ -891,7 +891,7 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
                       <input
                         className="input-field"
                         value={stage.name}
-                        placeholder="Nama stage (misal: Follow Up)"
+                        placeholder="Stage name (e.g. Follow Up)"
                         onChange={(e) => {
                           const next = [...createStages];
                           next[idx] = { ...next[idx], name: e.target.value };
@@ -904,7 +904,7 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
                         style={styles.stageRemoveBtn}
                         disabled={createStages.length <= 1}
                         onClick={() => setCreateStages(createStages.filter((_, i) => i !== idx))}
-                        title="Hapus stage"
+                        title="Remove stage"
                       >
                         <BsTrash size={14} />
                       </button>
@@ -931,15 +931,15 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
                   style={{ marginBottom: '1rem' }}
                   onClick={() => setCreateStages([...createStages, { name: '', description: '' }])}
                 >
-                  <BsPlus /> Tambah Stage
+                  <BsPlus /> Add Stage
                 </button>
 
                 <div style={styles.modalFooter}>
                   <button className="btn btn-outline" type="button" onClick={() => setIsCreateOpen(false)} disabled={submitting}>
-                    Batal
+                    Cancel
                   </button>
                   <button className="btn btn-primary" type="submit" disabled={submitting || !createName.trim()}>
-                    {submitting ? 'Menyimpan...' : 'Buat Pipeline'}
+                    {submitting ? 'Saving...' : 'Create Pipeline'}
                   </button>
                 </div>
               </form>
@@ -954,16 +954,16 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
                 <div>
                   <h3 style={{ margin: 0 }}>Edit Pipeline</h3>
                   <div style={styles.modalSubtitle}>
-                    {board.pipeline.name} · {board.columns.reduce((total, column) => total + column.contacts.length, 0)} kontak
+                    {board.pipeline.name} · {board.columns.reduce((total, column) => total + column.contacts.length, 0)} contacts
                   </div>
                 </div>
-                <button type="button" style={styles.modalCloseBtn} onClick={handleCancelEdit} disabled={isSavingEdit} aria-label="Tutup">
+                <button type="button" style={styles.modalCloseBtn} onClick={handleCancelEdit} disabled={isSavingEdit} aria-label="Close">
                   <BsX size={20} />
                 </button>
               </div>
               <form onSubmit={handleSaveEdit} style={styles.modalBody}>
                 <div className="input-group">
-                  <label className="input-label">Nama Pipeline</label>
+                  <label className="input-label">Pipeline Name</label>
                   <input className="input-field" value={editName} onChange={(e) => setEditName(e.target.value)} />
                 </div>
 
@@ -980,7 +980,7 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
                 </div>
 
                 <div className="input-group">
-                  <label className="input-label">Tahapan</label>
+                  <label className="input-label">Stages</label>
                 </div>
 
                 {editStages.map((stage, idx) => (
@@ -990,7 +990,7 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
                       <input
                         className="input-field"
                         value={stage.name}
-                        placeholder="Nama stage"
+                        placeholder="Stage name"
                         onChange={(e) => {
                           const next = [...editStages];
                           next[idx] = { ...next[idx], name: e.target.value };
@@ -1029,15 +1029,15 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
                   style={{ marginBottom: '1rem' }}
                   onClick={() => setEditStages([...editStages, { name: '', description: '' }])}
                 >
-                  <BsPlus /> Tambah Stage
+                  <BsPlus /> Add Stage
                 </button>
 
                 <div style={styles.modalFooter}>
                   <button className="btn btn-outline" type="button" onClick={handleCancelEdit} disabled={isSavingEdit}>
-                    Batal
+                    Cancel
                   </button>
                   <button className="btn btn-primary" type="submit" disabled={isSavingEdit || !editName.trim()}>
-                    <BsCheck2 size={14} /> {isSavingEdit ? 'Menyimpan...' : 'Simpan Perubahan'}
+                    <BsCheck2 size={14} /> {isSavingEdit ? 'Saving...' : 'Save Changes'}
                   </button>
                 </div>
               </form>
