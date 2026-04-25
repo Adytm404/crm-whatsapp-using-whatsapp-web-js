@@ -3,7 +3,7 @@ const multer = require('multer');
 const path = require('path');
 const { MessageMedia } = require('whatsapp-web.js');
 const { getClient, getMessagesStore, getChatsStore, persistDeviceStores } = require('../whatsapp');
-const { resolveWhatsAppContactNumber, formatPhoneNumber } = require('../phoneNumbers');
+const { resolveWhatsAppContactNumber, formatPhoneNumber, normalizeAnyPhoneCandidate } = require('../phoneNumbers');
 
 const router = express.Router();
 
@@ -30,16 +30,26 @@ async function buildChatSummary(client, chatId, contact, existingChat = null) {
   }
 
   let formattedPhoneNumber = null;
-  try {
-    formattedPhoneNumber = await client.getFormattedNumber(chatId);
-  } catch (e) {}
+  if (contact?.getFormattedNumber) {
+    try {
+      formattedPhoneNumber = await contact.getFormattedNumber();
+    } catch (e) {}
+  }
+  if (!formattedPhoneNumber) {
+    try {
+      formattedPhoneNumber = await client.getFormattedNumber(chatId);
+    } catch (e) {}
+  }
 
   const phoneNumber = resolveWhatsAppContactNumber({
     chatId,
     contactNumber: contact?.number,
     formattedNumber: formattedPhoneNumber,
     textValues: [contact?.pushname, contact?.name, contact?.shortName, contact?.verifiedName, existingChat?.name]
-  });
+  }) || normalizeAnyPhoneCandidate(contact?.number)
+    || normalizeAnyPhoneCandidate(formattedPhoneNumber)
+    || normalizeAnyPhoneCandidate(contact?.id?.user)
+    || normalizeAnyPhoneCandidate(chatId);
   const displayName = contact?.pushname || contact?.name || existingChat?.name || (phoneNumber ? `+${phoneNumber}` : chatId);
 
   return {

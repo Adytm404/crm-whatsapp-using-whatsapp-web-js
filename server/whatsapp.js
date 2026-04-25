@@ -311,9 +311,17 @@ async function resolveChatPhoneNumber(client, chatId, contact, isGroup) {
 
   let formattedNumber = null;
 
-  try {
-    formattedNumber = await client.getFormattedNumber(chatId);
-  } catch (e) {}
+  if (contact?.getFormattedNumber) {
+    try {
+      formattedNumber = await contact.getFormattedNumber();
+    } catch (e) {}
+  }
+
+  if (!formattedNumber) {
+    try {
+      formattedNumber = await client.getFormattedNumber(chatId);
+    } catch (e) {}
+  }
 
   let phoneNumber = resolveWhatsAppContactNumber({
     chatId,
@@ -321,6 +329,21 @@ async function resolveChatPhoneNumber(client, chatId, contact, isGroup) {
     formattedNumber,
     textValues: [contact?.pushname, contact?.name, contact?.shortName, contact?.verifiedName]
   });
+
+  if (!phoneNumber) {
+    phoneNumber = normalizeAnyPhoneCandidate(contact?.number)
+      || normalizeAnyPhoneCandidate(formattedNumber)
+      || normalizeAnyPhoneCandidate(contact?.id?.user)
+      || normalizeAnyPhoneCandidate(chatId);
+  }
+
+  if (!phoneNumber && /@lid(\.us)?$/i.test(String(chatId || '')) && client?.getContactLidAndPhone) {
+    try {
+      const pairs = await client.getContactLidAndPhone([chatId]);
+      const pair = Array.isArray(pairs) ? pairs.find((item) => item?.pn || item?.phone) : null;
+      phoneNumber = normalizeAnyPhoneCandidate(pair?.pn || pair?.phone);
+    } catch (e) {}
+  }
 
   if (!phoneNumber && /@lid(\.us)?$/i.test(String(chatId || ''))) {
     phoneNumber = await resolveLidPhone(client, chatId);
