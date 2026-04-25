@@ -41,6 +41,13 @@ const countCustomersStmt = db.prepare(`
   WHERE ${CUSTOMER_FILTER_SQL}
 `);
 
+const selectCustomersForExportStmt = db.prepare(`
+  SELECT *
+  FROM chats
+  WHERE ${CUSTOMER_FILTER_SQL}
+  ORDER BY timestamp DESC, name COLLATE NOCASE ASC
+`);
+
 const updateCustomerPhoneStmt = db.prepare(`
   UPDATE chats
   SET phone_number = ?, formatted_phone_number = ?
@@ -65,6 +72,13 @@ function normalizePage(value) {
   const parsed = Number(value);
   if (!Number.isFinite(parsed) || parsed <= 0) return 1;
   return Math.floor(parsed);
+}
+
+function buildFilterParams(deviceId, q) {
+  const like = `%${q}%`;
+  const qDigits = extractDigits(q);
+  const digitLike = `%${qDigits}%`;
+  return [deviceId, q, like, like, like, like, qDigits, digitLike, digitLike, digitLike];
 }
 
 function getPhoneFromStoredRow(row) {
@@ -146,6 +160,38 @@ async function hydrateCustomerPhone(deviceId, row, client) {
   return rowToCustomer(row);
 }
 
+router.get('/export', async (req, res) => {
+  try {
+    const deviceId = req.query.deviceId;
+    const q = normalizeQuery(req.query.q);
+
+    if (!deviceId) {
+      return res.status(400).json({ error: 'deviceId is required' });
+    }
+
+    const filterParams = buildFilterParams(deviceId, q);
+    const rows = selectCustomersForExportStmt.all(...filterParams);
+    const client = getClient(deviceId);
+    const customers = await Promise.all(rows.map((row) => hydrateCustomerPhone(deviceId, row, client)));
+    const numbers = Array.from(new Set(
+      customers.map((customer) => customer.phoneNumber).filter(Boolean)
+    ));
+
+    res.json({
+      numbers,
+      total: numbers.length,
+      stats: {
+        source: 'customers',
+        customersScanned: customers.length,
+        unresolvedCount: Math.max(0, customers.length - numbers.length)
+      }
+    });
+  } catch (error) {
+    console.error('Error exporting customers:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
 router.get('/', async (req, res) => {
   try {
     const deviceId = req.query.deviceId;
@@ -157,10 +203,7 @@ router.get('/', async (req, res) => {
       return res.status(400).json({ error: 'deviceId is required' });
     }
 
-    const like = `%${q}%`;
-    const qDigits = extractDigits(q);
-    const digitLike = `%${qDigits}%`;
-    const filterParams = [deviceId, q, like, like, like, like, qDigits, digitLike, digitLike, digitLike];
+    const filterParams = buildFilterParams(deviceId, q);
     const total = Number(countCustomersStmt.get(...filterParams)?.total) || 0;
     const totalPages = Math.max(1, Math.ceil(total / limit));
     const currentPage = Math.min(page, totalPages);

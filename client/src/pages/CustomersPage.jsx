@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { BsArrowLeft, BsArrowRight, BsArrowUpRight, BsChatDots, BsInbox, BsList, BsPeople, BsPhone, BsSearch, BsX } from 'react-icons/bs';
+import { BsArrowLeft, BsArrowRight, BsArrowUpRight, BsBroadcast, BsChatDots, BsInbox, BsList, BsPeople, BsPhone, BsSearch, BsX } from 'react-icons/bs';
 import api from '../services/api';
 import socket from '../services/socket';
 
 const CUSTOMER_LIMIT = 20;
+const BROADCAST_IMPORT_STORAGE_KEY = 'broadcast_import_payload';
 
 function buildCustomersUrl(deviceId, search, page) {
   return `/customers?deviceId=${encodeURIComponent(deviceId)}&q=${encodeURIComponent(search.trim())}&page=${page}&limit=${CUSTOMER_LIMIT}`;
@@ -61,6 +62,7 @@ const CustomersPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
   const [page, setPage] = useState(1);
   const [pagination, setPagination] = useState(DEFAULT_PAGINATION);
   const [loading, setLoading] = useState(false);
+  const [isImportingToBroadcast, setIsImportingToBroadcast] = useState(false);
   const [error, setError] = useState('');
   const navigate = useNavigate();
 
@@ -158,6 +160,39 @@ const CustomersPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
     navigate(`/inbox?chatId=${encodeURIComponent(chatId)}`);
   };
 
+  const handleImportToBroadcast = async () => {
+    if (!selectedDeviceId) {
+      setError('Select a device before importing to Broadcast');
+      return;
+    }
+
+    try {
+      setIsImportingToBroadcast(true);
+      setError('');
+      const res = await api.get(`/customers/export?deviceId=${encodeURIComponent(selectedDeviceId)}&q=${encodeURIComponent(search.trim())}`);
+      const importedNumbers = Array.isArray(res.data?.numbers) ? res.data.numbers : [];
+
+      if (importedNumbers.length === 0) {
+        setError('No customer phone numbers are available for this device');
+        return;
+      }
+
+      sessionStorage.setItem(BROADCAST_IMPORT_STORAGE_KEY, JSON.stringify({
+        deviceId: selectedDeviceId,
+        numbers: importedNumbers,
+        source: 'customers'
+      }));
+
+      if (setActiveDeviceId) setActiveDeviceId(selectedDeviceId);
+      navigate('/broadcast');
+    } catch (importError) {
+      console.error('Error importing customers to broadcast:', importError);
+      setError(importError.response?.data?.error || 'Failed to import customers to Broadcast');
+    } finally {
+      setIsImportingToBroadcast(false);
+    }
+  };
+
   if (!selectedDeviceId && devices.length > 1) {
     return (
       <div style={styles.emptyShell}>
@@ -253,6 +288,15 @@ const CustomersPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
               </button>
             ) : null}
           </div>
+          <button
+            type="button"
+            className="btn btn-outline"
+            style={styles.broadcastButton}
+            onClick={handleImportToBroadcast}
+            disabled={!selectedDeviceId || isImportingToBroadcast}
+          >
+            <BsBroadcast size={15} /> {isImportingToBroadcast ? 'Importing...' : 'Import to Broadcast'}
+          </button>
         </div>
 
         {activeDevice && activeDevice.status !== 'connected' ? (
@@ -421,6 +465,10 @@ const styles = {
     border: '1px solid var(--border-color)',
     borderRadius: '10px',
     backgroundColor: '#fff'
+  },
+  broadcastButton: {
+    height: '42px',
+    whiteSpace: 'nowrap'
   },
   searchInput: {
     border: 'none',

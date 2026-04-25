@@ -4,6 +4,19 @@ import api from '../services/api';
 import socket from '../services/socket';
 import Modal from '../components/Modal';
 
+const BROADCAST_IMPORT_STORAGE_KEY = 'broadcast_import_payload';
+
+function parseNumbers(value) {
+  return String(value || '')
+    .split('\n')
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+function mergeNumbers(existing, incoming) {
+  return Array.from(new Set([...parseNumbers(existing), ...incoming.map((item) => String(item || '').trim()).filter(Boolean)]));
+}
+
 const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggleSidebar }) => {
   const [numbers, setNumbers] = useState('');
   const [message, setMessage] = useState('');
@@ -42,6 +55,27 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
       socket.off('broadcast_complete');
     };
   }, []);
+
+  useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem(BROADCAST_IMPORT_STORAGE_KEY);
+      if (!raw) return;
+
+      const payload = JSON.parse(raw);
+      sessionStorage.removeItem(BROADCAST_IMPORT_STORAGE_KEY);
+
+      const importedNumbers = Array.isArray(payload?.numbers) ? payload.numbers : [];
+      if (payload?.deviceId && setActiveDeviceId) {
+        setActiveDeviceId(payload.deviceId);
+      }
+      if (importedNumbers.length > 0) {
+        setNumbers((prev) => mergeNumbers(prev, importedNumbers).join('\n'));
+      }
+    } catch (error) {
+      console.error('Error restoring imported broadcast numbers:', error);
+      sessionStorage.removeItem(BROADCAST_IMPORT_STORAGE_KEY);
+    }
+  }, [setActiveDeviceId]);
 
   const handleStartBroadcast = async (e) => {
     e.preventDefault();
@@ -130,38 +164,33 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
 
     try {
       setIsImportingSession(true);
-      const res = await api.get(`/broadcast/import-session?deviceId=${activeDeviceId}`);
+      const res = await api.get(`/customers/export?deviceId=${activeDeviceId}`);
       const importedNumbers = Array.isArray(res.data?.numbers) ? res.data.numbers : [];
       const stats = res.data?.stats || {};
-      const { chatsScanned = 0, groupsSkipped = 0, unresolvedCount = 0, source } = stats;
+      const { customersScanned = 0, unresolvedCount = 0 } = stats;
 
       if (importedNumbers.length === 0) {
-        const detail = chatsScanned > 0
-          ? `Scanned ${chatsScanned} chat${chatsScanned === 1 ? '' : 's'} but none had a resolvable phone number. This often happens with the newer @lid contact format — try opening a few chats in the app first so the session can cache them.`
-          : 'No direct chats were available in this WhatsApp session. Make sure the device is connected and has conversations in the Inbox.';
+        const detail = customersScanned > 0
+          ? `Scanned ${customersScanned} customer${customersScanned === 1 ? '' : 's'} but none had a resolvable phone number.`
+          : 'No customers were available for this device yet.';
         setModal({
           isOpen: true,
           type: 'alert',
           title: 'No Numbers Found',
-          message: `${detail} (groups skipped: ${groupsSkipped})`,
+          message: detail,
           onConfirm: closeModal
         });
         return;
       }
 
-      const mergedNumbers = Array.from(new Set([
-        ...numbers.split('\n').map(n => n.trim()).filter(Boolean),
-        ...importedNumbers
-      ]));
+      const mergedNumbers = mergeNumbers(numbers, importedNumbers);
 
       setNumbers(mergedNumbers.join('\n'));
 
-      const sourceLabel = source === 'store' ? 'cached chats' : 'live WhatsApp session';
       const detailParts = [
-        `${importedNumbers.length} number${importedNumbers.length === 1 ? '' : 's'} imported from ${sourceLabel}.`,
-        `Scanned ${chatsScanned} direct chat${chatsScanned === 1 ? '' : 's'}`
+        `${importedNumbers.length} number${importedNumbers.length === 1 ? '' : 's'} imported from device customers.`,
+        `Scanned ${customersScanned} customer${customersScanned === 1 ? '' : 's'}`
       ];
-      if (groupsSkipped > 0) detailParts.push(`${groupsSkipped} group${groupsSkipped === 1 ? '' : 's'} skipped`);
       if (unresolvedCount > 0) detailParts.push(`${unresolvedCount} unresolved`);
 
       setModal({
@@ -282,7 +311,7 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
                     onClick={handleImportSessionNumbers}
                     disabled={isSending || isImportingSession || !activeDeviceId}
                   >
-                    <BsDownload /> {isImportingSession ? 'Importing...' : 'Import Active Session'}
+                    <BsDownload /> {isImportingSession ? 'Importing...' : 'Import Device Customers'}
                   </button>
                 </div>
                 <textarea 
