@@ -259,6 +259,52 @@ function getAllDevicesState() {
   return result;
 }
 
+async function refreshDevicesFromDatabase() {
+  const configured = loadConfiguredDevices();
+  const configuredIds = new Set(configured.map((item) => item.id));
+
+  for (const [id, device] of Array.from(devices.entries())) {
+    if (configuredIds.has(id)) {
+      const next = configured.find((item) => item.id === id);
+      if (next) {
+        device.name = next.name;
+        const persisted = loadPersistedStores(id);
+        device.chatsStore = persisted.chatsStore;
+        device.messagesStore = persisted.messagesStore;
+        if (io) {
+          io.emit('chats_loaded', { deviceId: id, chats: Array.from(device.chatsStore.values()) });
+          emitDeviceStatus(id);
+        }
+      }
+      continue;
+    }
+
+    try {
+      if (device.client) {
+        await device.client.destroy();
+      }
+    } catch (error) {}
+
+    devices.delete(id);
+  }
+
+  for (const deviceConfig of configured) {
+    const device = createDeviceInstance(deviceConfig.id, deviceConfig.name);
+    device.name = deviceConfig.name;
+    const persisted = loadPersistedStores(deviceConfig.id);
+    device.chatsStore = persisted.chatsStore;
+    device.messagesStore = persisted.messagesStore;
+    if (io) {
+      io.emit('chats_loaded', { deviceId: deviceConfig.id, chats: Array.from(device.chatsStore.values()) });
+      emitDeviceStatus(deviceConfig.id);
+    }
+  }
+
+  if (io) {
+    io.emit('device_list_updated', getAllDevicesState());
+  }
+}
+
 function getClient(id) {
   return devices.get(id)?.client || null;
 }
@@ -815,6 +861,7 @@ module.exports = {
   getClient,
   getMessagesStore,
   getChatsStore,
+  refreshDevicesFromDatabase,
   persistDeviceStores,
   shutdownAll
 };
