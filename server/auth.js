@@ -22,6 +22,12 @@ async function verifyPassword(plain, hash) {
   return bcrypt.compare(plain, hash);
 }
 
+async function updateUserPassword(userId, newPasswordPlain) {
+  const hash = await bcrypt.hash(newPasswordPlain, SALT_ROUNDS);
+  db.prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?')
+    .run(hash, Date.now(), userId);
+}
+
 function issueToken(user) {
   return jwt.sign(
     { sub: user.id, email: user.email },
@@ -54,6 +60,7 @@ function publicUser(row) {
 module.exports = {
   hashPassword,
   verifyPassword,
+  updateUserPassword,
   issueToken,
   verifyToken,
   findUserById,

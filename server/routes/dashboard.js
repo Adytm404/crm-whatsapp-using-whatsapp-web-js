@@ -71,7 +71,16 @@ function resolveDateRange(query) {
 
 router.get('/stats', (req, res) => {
   try {
-    const devices = getAllDevicesState();
+    const requestedDeviceId = String(req.query.deviceId || '').trim();
+    const allDevices = getAllDevicesState();
+    const devices = requestedDeviceId
+      ? allDevices.filter((device) => device.id === requestedDeviceId)
+      : allDevices;
+
+    if (requestedDeviceId && devices.length === 0) {
+      return res.status(404).json({ error: 'Device not found' });
+    }
+
     const dateRange = resolveDateRange(req.query);
     
     let totalMessagesReceived = 0;
@@ -128,9 +137,11 @@ router.get('/stats', (req, res) => {
     });
 
     const activeBroadcasts = getActiveBroadcasts();
-    const broadcasts = Array.from(activeBroadcasts.values());
+    const broadcasts = Array.from(activeBroadcasts.values())
+      .filter((broadcast) => !requestedDeviceId || broadcast.deviceId === requestedDeviceId);
     
     const stats = {
+      selectedDeviceId: requestedDeviceId || null,
       totalDevices: devices.length,
       connectedDevices: devices.filter(d => d.status === 'connected').length,
       totalChats,

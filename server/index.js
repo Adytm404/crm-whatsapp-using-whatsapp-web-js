@@ -24,8 +24,11 @@ const aiChatbotsRouter = require('./routes/aiChatbots');
 const aiKnowledgeBasesRouter = require('./routes/aiKnowledgeBases');
 const pipelineSchedulerRouter = require('./routes/pipelineScheduler');
 const authRouter = require('./routes/auth');
+const customersRouter = require('./routes/customers');
+const backupsRouter = require('./routes/backups');
 const { requireAuth, socketAuth } = require('./middleware/auth');
 const { startScheduler } = require('./pipelineScheduler');
+const { startBackupScheduler } = require('./backupManager');
 
 const app = express();
 const server = http.createServer(app);
@@ -77,6 +80,7 @@ app.use('/api/chats', requireAuth, messagesRouter);
 app.use('/api/broadcast', requireAuth, broadcastRouter);
 app.use('/api/device', requireAuth, deviceRouter);
 app.use('/api/dashboard', requireAuth, dashboardRouter);
+app.use('/api/customers', requireAuth, customersRouter);
 app.use('/api/pipelines', requireAuth, pipelineRouter);
 app.use('/api/auto-responders', requireAuth, autoResponderRouter);
 app.use('/api/chat-templates', requireAuth, chatTemplatesRouter);
@@ -84,6 +88,7 @@ app.use('/api/ai-settings', requireAuth, aiSettingsRouter);
 app.use('/api/ai-chatbots', requireAuth, aiChatbotsRouter);
 app.use('/api/ai-knowledge-bases', requireAuth, aiKnowledgeBasesRouter);
 app.use('/api/pipeline-scheduler', requireAuth, pipelineSchedulerRouter);
+app.use('/api/backups', requireAuth, backupsRouter);
 
 // Serve the built React SPA when it exists (production / Docker). In dev the
 // client runs separately on Vite (:3000) and hits this server via its proxy,
@@ -118,6 +123,7 @@ initWhatsApp(io);
 
 // Start pipeline auto-assignment scheduler (1h interval)
 startScheduler(io);
+startBackupScheduler();
 
 const PORT = process.env.PORT || 3001;
 server.listen(PORT, () => {

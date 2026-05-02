@@ -11,6 +11,7 @@ server/data/app.db-shm
 server/data/app.db-wal
 server/data/*.json.migrated
 server/data/chat-cache/
+server/data/backups/
 server/data/devices.json
 server/data/auto-responders.json
 server/data/auto-responder-logs.json

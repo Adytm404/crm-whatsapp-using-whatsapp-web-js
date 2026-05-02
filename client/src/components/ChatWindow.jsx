@@ -57,13 +57,11 @@ const ChatWindow = ({ messages, chat, onReply, isMobile, onBack, pipelines = [],
     return <span style={{ fontSize: '10px' }}>🕒</span>; // Pending
   };
 
-  // Convert URLs to full backend URLs if needed
-  const getMediaUrl = (url) => {
-    if (url.startsWith('/media')) {
-      return `http://localhost:3001${url}`;
-    }
-    return url;
-  };
+  // Returns the URL as-is. Server emits relative paths like `/media/foo.jpg`
+  // which the browser resolves against the current origin — works in dev (via
+  // Vite proxy) and in production (Express serves `/media` from the same
+  // origin as the SPA, even when fronted by Nginx Proxy Manager).
+  const getMediaUrl = (url) => url;
 
   const formatWhatsAppText = (text) => {
     if (!text) return { __html: '' };

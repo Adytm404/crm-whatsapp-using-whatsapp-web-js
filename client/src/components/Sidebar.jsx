@@ -109,10 +109,18 @@ const Sidebar = ({ devices, activeDeviceId, isMobile, isOpen, onClose, isCollaps
       <div style={styles.navSection}>
         {!isCollapsed && <h3 style={styles.sectionTitle}>CRM</h3>}
         <nav style={styles.nav}>
-          <div style={{...styles.navLinkDisabled, justifyContent: isCollapsed ? 'center' : 'flex-start'}} title="Customers">
+          <NavLink
+            to="/customers"
+            style={({ isActive }) => ({
+              ...styles.navLink,
+              ...(isActive ? styles.navLinkActive : {}),
+              justifyContent: isCollapsed ? 'center' : 'flex-start'
+            })}
+            title="Customers"
+          >
             <BsPeople size={18} />
             {!isCollapsed && "Customers"}
-          </div>
+          </NavLink>
           <NavLink
             to="/pipelines"
             style={({ isActive }) => ({

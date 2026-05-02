@@ -29,6 +29,15 @@ CREATE TABLE IF NOT EXISTS ai_settings (
   timezone TEXT
 );
 
+CREATE TABLE IF NOT EXISTS backup_settings (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  local_enabled INTEGER,
+  schedule_time TEXT,
+  retention_count INTEGER,
+  last_local_backup_at INTEGER,
+  last_run_day_stamp TEXT
+);
+
 CREATE TABLE IF NOT EXISTS auto_responders (
   id TEXT PRIMARY KEY,
   device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,

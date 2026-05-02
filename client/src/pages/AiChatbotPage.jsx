@@ -65,6 +65,7 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
       const res = await api.get('/ai-chatbots');
       setChatbots(Array.isArray(res.data) ? res.data : []);
     } catch (error) {
+      console.error('Error loading AI chatbots:', error);
       setModal({ isOpen: true, type: 'danger', title: 'Load Failed', message: 'Failed to load AI chatbot rules.', onConfirm: closeModal });
     } finally {
       setLoadingChatbots(false);
@@ -77,6 +78,7 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
       const res = await api.get('/ai-knowledge-bases');
       setKnowledgeBases(Array.isArray(res.data) ? res.data : []);
     } catch (error) {
+      console.error('Error loading AI knowledge bases:', error);
       setModal({ isOpen: true, type: 'danger', title: 'Load Failed', message: 'Failed to load AI knowledge bases.', onConfirm: closeModal });
     } finally {
       setLoadingKnowledge(false);
@@ -342,7 +344,7 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
           )}
           <div>
             <h1 className="page-title">AI Chatbot</h1>
-            <p className="page-subtitle">Kelola chatbot AI dan knowledge base terpisah, lalu hubungkan chatbot ke knowledge yang dipilih</p>
+            <p className="page-subtitle">Manage AI chatbots and knowledge bases separately, then connect each chatbot to the selected knowledge base</p>
             <p className="text-muted" style={{ margin: '0.35rem 0 0', fontSize: '0.8125rem' }}>Schedule timezone: {timezone}</p>
           </div>
         </div>
@@ -365,7 +367,7 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
                 <div>
                   <h3 style={styles.cardTitle}><BsRobot color="var(--brand-primary)" /> Chatbots</h3>
                   <p className="text-muted" style={{ margin: '0.5rem 0 0 0', fontSize: '0.875rem' }}>
-                    Tiap chatbot memilih satu knowledge base, device, trigger, schedule, dan typing behavior.
+                    Each chatbot selects one knowledge base, device, trigger, schedule, and typing behavior.
                   </p>
                 </div>
                 <button className="btn btn-primary" onClick={openCreateChatbotForm} disabled={!hasConfiguredDevices || knowledgeBases.length === 0}>
@@ -383,13 +385,13 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
 
               {hasConfiguredDevices && knowledgeBases.length === 0 && !loadingKnowledge && (
                 <div style={styles.infoBanner}>
-                  Buat knowledge base dulu di tab `Knowledge Base`, baru chatbot bisa memilih knowledge yang dipakai.
+                  Create a knowledge base first in the `Knowledge Base` tab so chatbots can select which knowledge to use.
                 </div>
               )}
 
               {hasConfiguredDevices && connectedDevices.length === 0 && (
                 <div style={styles.infoBanner}>
-                  AI chatbot bisa disetting sekarang, tapi hanya berjalan saat device yang dipilih sedang connected.
+                  AI chatbots can be configured now, but they only run while the selected device is connected.
                 </div>
               )}
 
@@ -458,7 +460,7 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
               {!showChatbotForm ? (
                 <div style={styles.builderEmpty}>
                   <p className="text-muted" style={{ textAlign: 'center' }}>
-                    Buat chatbot lalu pilih knowledge base yang sudah dibuat dari tab `Knowledge Base`.
+                    Create a chatbot, then choose a knowledge base that has already been created in the `Knowledge Base` tab.
                   </p>
                 </div>
               ) : (
@@ -509,7 +511,7 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
                   {chatbotForm.triggerType === 'keyword' && (
                     <div className="input-group">
                       <label className="input-label">Keywords</label>
-                      <input className="input-field" placeholder="pricing, harga, katalog" value={chatbotForm.keywordsText} onChange={(e) => setChatbotForm((prev) => ({ ...prev, keywordsText: e.target.value }))} />
+                       <input className="input-field" placeholder="pricing, catalog, membership" value={chatbotForm.keywordsText} onChange={(e) => setChatbotForm((prev) => ({ ...prev, keywordsText: e.target.value }))} />
                       <small style={styles.helpText}>Separate multiple keywords with commas.</small>
                     </div>
                   )}
@@ -588,7 +590,7 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
                 <div>
                   <h3 style={styles.cardTitle}><BsBook color="var(--brand-primary)" /> Knowledge Base</h3>
                   <p className="text-muted" style={{ margin: '0.5rem 0 0 0', fontSize: '0.875rem' }}>
-                    Set judul knowledge base, lalu isi beberapa knowledge item. Tambah item baru dengan tombol plus.
+                    Set a knowledge base title, then fill it with several knowledge items. Add new items with the plus button.
                   </p>
                 </div>
                 <button className="btn btn-primary" onClick={openCreateKnowledgeForm}>
@@ -607,7 +609,7 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
                 <div style={styles.emptyState}>
                   <BsBook size={40} color="var(--brand-primary)" />
                   <h3 style={{ marginBottom: '0.5rem' }}>No Knowledge Base Yet</h3>
-                  <p className="text-muted" style={{ textAlign: 'center' }}>Create a knowledge base, beri judul, lalu tambahkan item knowledge dengan tombol plus.</p>
+                   <p className="text-muted" style={{ textAlign: 'center' }}>Create a knowledge base, give it a title, then add knowledge items with the plus button.</p>
                 </div>
               )}
 
@@ -648,14 +650,14 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
               {!showKnowledgeForm ? (
                 <div style={styles.builderEmpty}>
                   <p className="text-muted" style={{ textAlign: 'center' }}>
-                    Buat knowledge base baru, isi judul knowledge base, lalu tambah item knowledge satu per satu dengan tombol plus.
+                    Create a new knowledge base, fill in the title, then add knowledge items one by one with the plus button.
                   </p>
                 </div>
               ) : (
                 <form onSubmit={submitKnowledgeForm}>
                   <div className="input-group">
                     <label className="input-label">Knowledge Base Title</label>
-                    <input className="input-field" placeholder="Misal: Produk A, FAQ Membership, Kebijakan Pengiriman" value={knowledgeForm.name} onChange={(e) => setKnowledgeForm((prev) => ({ ...prev, name: e.target.value }))} />
+                     <input className="input-field" placeholder="e.g. Product A, Membership FAQ, Shipping Policy" value={knowledgeForm.name} onChange={(e) => setKnowledgeForm((prev) => ({ ...prev, name: e.target.value }))} />
                   </div>
 
                   <div className="input-group">
@@ -675,8 +677,8 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
                               <BsTrash size={14} />
                             </button>
                           </div>
-                          <input className="input-field" placeholder="Judul knowledge" value={item.title} onChange={(e) => updateKnowledgeItem(item.id, 'title', e.target.value)} />
-                          <textarea className="input-field" rows={4} placeholder="Isi knowledge yang bisa dibaca AI" value={item.content} onChange={(e) => updateKnowledgeItem(item.id, 'content', e.target.value)} style={{ resize: 'vertical', marginTop: '0.75rem' }} />
+                           <input className="input-field" placeholder="Knowledge title" value={item.title} onChange={(e) => updateKnowledgeItem(item.id, 'title', e.target.value)} />
+                           <textarea className="input-field" rows={4} placeholder="Knowledge content the AI can read" value={item.content} onChange={(e) => updateKnowledgeItem(item.id, 'content', e.target.value)} style={{ resize: 'vertical', marginTop: '0.75rem' }} />
                         </div>
                       ))}
                     </div>
