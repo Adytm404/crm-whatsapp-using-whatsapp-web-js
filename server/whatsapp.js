@@ -14,7 +14,7 @@ const {
 let io = null;
 
 // Multi-device state structure
-// deviceId -> { id, name, client, status, info, qr, messagesStore, chatsStore }
+// deviceId -> { id, name, client, status, info, qr, pairCode, messagesStore, chatsStore }
 const devices = new Map();
 
 const DATA_DIR = path.join(__dirname, 'data');
@@ -226,9 +226,11 @@ function createDeviceInstance(id, name) {
     id,
     name,
     client: null,
-    status: 'disconnected', // disconnected, qr_pending, connected, connecting, auth_failure
+    status: 'disconnected', // disconnected, qr_pending, pair_pending, connected, connecting, authenticated, auth_failure
     info: null,
     qr: null,
+    pairCode: null,
+    pairingPhone: null,
     messagesStore: persistedStores.messagesStore, // chatId -> messages[]
     chatsStore: persistedStores.chatsStore // chatId -> chat info
   };
@@ -248,13 +250,13 @@ function createDeviceInstance(id, name) {
 function getWhatsAppState(id) {
   if (!devices.has(id)) return null;
   const d = devices.get(id);
-  return { id: d.id, name: d.name, status: d.status, info: d.info, qr: d.qr };
+  return { id: d.id, name: d.name, status: d.status, info: d.info, qr: d.qr, pairCode: d.pairCode, pairingPhone: d.pairingPhone };
 }
 
 function getAllDevicesState() {
   const result = [];
   for (const [id, d] of devices.entries()) {
-    result.push({ id: d.id, name: d.name, status: d.status, info: d.info, qr: d.qr });
+    result.push({ id: d.id, name: d.name, status: d.status, info: d.info, qr: d.qr, pairCode: d.pairCode, pairingPhone: d.pairingPhone });
   }
   return result;
 }
@@ -458,9 +460,16 @@ function cleanupStaleSingletonLocks(sessionPath) {
   }
 }
 
-async function connectClient(id) {
+async function connectClient(id, options = {}) {
   const device = devices.get(id);
   if (!device) throw new Error('Device not found');
+
+  const authMethod = options.authMethod === 'pair' ? 'pair' : 'qr';
+  const phoneNumber = String(options.phoneNumber || '').replace(/[^0-9]/g, '');
+
+  if (authMethod === 'pair' && !/^\d{8,15}$/.test(phoneNumber)) {
+    throw new Error('Valid phone number is required for pair code login');
+  }
 
   if (device.client) {
     try { await device.client.destroy(); } catch (e) {}
@@ -471,6 +480,8 @@ async function connectClient(id) {
   device.status = 'connecting';
   device.info = null;
   device.qr = null;
+  device.pairCode = null;
+  device.pairingPhone = authMethod === 'pair' ? phoneNumber : null;
   emitDeviceStatus(id);
 
   const client = new Client({
@@ -489,7 +500,10 @@ async function connectClient(id) {
         '--no-zygote',
         '--disable-gpu'
       ]
-    }
+    },
+    pairWithPhoneNumber: authMethod === 'pair'
+      ? { phoneNumber, showNotification: true, intervalMs: 180000 }
+      : undefined
   });
 
   device.client = client;
@@ -499,11 +513,21 @@ async function connectClient(id) {
       const qrDataUrl = await qrcode.toDataURL(qr, { width: 300, margin: 2 });
       device.status = 'qr_pending';
       device.qr = qrDataUrl;
+      device.pairCode = null;
+      device.pairingPhone = null;
       if (io) io.emit('qr_code', { deviceId: id, qr: qrDataUrl });
       emitDeviceStatus(id);
     } catch (err) {
       console.error('QR generation error:', err);
     }
+  });
+
+  client.on('code', (code) => {
+    device.status = 'pair_pending';
+    device.qr = null;
+    device.pairCode = code;
+    if (io) io.emit('pair_code', { deviceId: id, code, phoneNumber });
+    emitDeviceStatus(id);
   });
 
   client.on('ready', async () => {
@@ -515,6 +539,8 @@ async function connectClient(id) {
       platform: info.platform
     };
     device.qr = null;
+    device.pairCode = null;
+    device.pairingPhone = null;
     emitDeviceStatus(id);
     await loadChats(id);
   });
@@ -526,6 +552,7 @@ async function connectClient(id) {
 
   client.on('auth_failure', (msg) => {
     device.status = 'auth_failure';
+    device.pairCode = null;
     emitDeviceStatus(id);
   });
 
@@ -533,6 +560,8 @@ async function connectClient(id) {
     device.status = 'disconnected';
     device.info = null;
     device.qr = null;
+    device.pairCode = null;
+    device.pairingPhone = null;
     emitDeviceStatus(id);
   });
 
@@ -585,6 +614,7 @@ async function connectClient(id) {
       console.error(`[whatsapp] device ${id}: failed to init client — ${msg}`);
     }
     device.status = 'disconnected';
+    device.pairCode = null;
     emitDeviceStatus(id);
   });
 }
@@ -614,6 +644,8 @@ async function disconnectClient(id) {
   device.status = 'disconnected';
   device.info = null;
   device.qr = null;
+  device.pairCode = null;
+  device.pairingPhone = null;
   device.messagesStore.clear();
   device.chatsStore.clear();
 

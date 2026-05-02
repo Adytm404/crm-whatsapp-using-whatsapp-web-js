@@ -45,6 +45,8 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
   const [downloadingBackupName, setDownloadingBackupName] = useState('');
   const [newDeviceName, setNewDeviceName] = useState('');
   const [showAddForm, setShowAddForm] = useState(false);
+  const [loginMethods, setLoginMethods] = useState({});
+  const [pairPhones, setPairPhones] = useState({});
   const [activeTab, setActiveTab] = useState('devices');
   const [aiSettings, setAiSettings] = useState({
     baseURL: '',
@@ -129,16 +131,30 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
   };
 
   const handleConnect = async (id) => {
+    const authMethod = loginMethods[id] === 'pair' ? 'pair' : 'qr';
+    const phoneNumber = pairPhones[id]?.trim() || '';
+
+    if (authMethod === 'pair' && !phoneNumber) {
+      setModal({
+        isOpen: true,
+        type: 'alert',
+        title: 'Phone Number Required',
+        message: 'Enter the WhatsApp phone number before generating a pair code.',
+        onConfirm: closeModal
+      });
+      return;
+    }
+
     try {
       setLoading(true);
-      await api.post(`/device/${id}/connect`);
+      await api.post(`/device/${id}/connect`, { authMethod, phoneNumber });
     } catch (error) {
       console.error('Error connecting:', error);
       setModal({
         isOpen: true,
         type: 'danger',
         title: 'Connection Failed',
-        message: 'Failed to initialize connection.',
+        message: error.response?.data?.error || 'Failed to initialize connection.',
         onConfirm: closeModal
       });
     } finally {
@@ -151,7 +167,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
       isOpen: true,
       type: 'confirm',
       title: 'Disconnect Device',
-      message: 'Are you sure you want to disconnect this device? You will need to scan the QR code again to reconnect.',
+      message: 'Are you sure you want to disconnect this device? You will need to login again to reconnect.',
       onConfirm: async () => {
         closeModal();
         try {
@@ -530,13 +546,69 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
                       Cancel Connection
                     </button>
                   </div>
+                ) : device.status === 'pair_pending' ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+                    <div className="alert alert-warning" style={{ width: '100%', padding: '0.5rem 1rem', marginBottom: '1rem' }}>
+                      <BsExclamationTriangle size={18} />
+                      <span style={{ marginLeft: '0.5rem' }}>Enter this pair code on WhatsApp</span>
+                    </div>
+                    {device.pairCode ? (
+                      <div style={styles.pairCodeBox}>{device.pairCode}</div>
+                    ) : (
+                      <div style={styles.emptyStateContainer}>
+                        <div className="spinner" style={styles.spinner}></div>
+                        <p className="text-muted" style={{ fontSize: '0.875rem' }}>Generating pair code...</p>
+                      </div>
+                    )}
+                    <p className="text-muted" style={{ marginTop: '0.75rem', marginBottom: 0, fontSize: '0.875rem', textAlign: 'center' }}>
+                      WhatsApp mobile: Linked devices &gt; Link a device &gt; Link with phone number instead.
+                    </p>
+                    <button className="btn btn-outline" onClick={() => handleDisconnect(device.id)} disabled={loading} style={{ marginTop: '1rem', width: '100%' }}>
+                      Cancel Connection
+                    </button>
+                  </div>
                 ) : (
                   <div style={{ textAlign: 'center', padding: '1rem 0' }}>
                     <p className="text-muted" style={{ marginBottom: '1rem', fontSize: '0.875rem' }}>
-                      Device is disconnected. Click below to generate a QR code and connect.
+                      Device is disconnected. Choose QR code or pair code to connect.
                     </p>
+                    <div style={styles.loginMethodRow}>
+                      <label style={styles.loginMethodOption}>
+                        <input
+                          type="radio"
+                          name={`login-method-${device.id}`}
+                          value="qr"
+                          checked={(loginMethods[device.id] || 'qr') === 'qr'}
+                          onChange={() => setLoginMethods((prev) => ({ ...prev, [device.id]: 'qr' }))}
+                        />
+                        QR Code
+                      </label>
+                      <label style={styles.loginMethodOption}>
+                        <input
+                          type="radio"
+                          name={`login-method-${device.id}`}
+                          value="pair"
+                          checked={loginMethods[device.id] === 'pair'}
+                          onChange={() => setLoginMethods((prev) => ({ ...prev, [device.id]: 'pair' }))}
+                        />
+                        Pair Code
+                      </label>
+                    </div>
+                    {loginMethods[device.id] === 'pair' && (
+                      <div className="input-group" style={{ textAlign: 'left', marginBottom: '1rem' }}>
+                        <label className="input-label">WhatsApp Phone Number</label>
+                        <input
+                          type="tel"
+                          className="input-field"
+                          placeholder="e.g. 6281234567890"
+                          value={pairPhones[device.id] || ''}
+                          onChange={(e) => setPairPhones((prev) => ({ ...prev, [device.id]: e.target.value }))}
+                        />
+                        <small style={styles.helpText}>Use international format without +. Indonesian 08 numbers are accepted.</small>
+                      </div>
+                    )}
                     <button className="btn btn-primary" onClick={() => handleConnect(device.id)} disabled={loading} style={{ width: '100%' }}>
-                      Connect Device
+                      {(loginMethods[device.id] || 'qr') === 'pair' ? 'Generate Pair Code' : 'Generate QR Code'}
                     </button>
                   </div>
                 )}
@@ -904,6 +976,35 @@ const styles = {
   },
   spinner: {
     marginBottom: '1rem'
+  },
+  pairCodeBox: {
+    padding: '1rem 1.25rem',
+    borderRadius: '12px',
+    border: '1px solid var(--border-color)',
+    backgroundColor: '#f8fafc',
+    color: 'var(--text-primary)',
+    fontSize: '2rem',
+    fontWeight: 800,
+    letterSpacing: '0.2em',
+    textAlign: 'center'
+  },
+  loginMethodRow: {
+    display: 'grid',
+    gridTemplateColumns: '1fr 1fr',
+    gap: '0.75rem',
+    marginBottom: '1rem'
+  },
+  loginMethodOption: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: '0.5rem',
+    padding: '0.75rem',
+    border: '1px solid var(--border-color)',
+    borderRadius: '10px',
+    cursor: 'pointer',
+    backgroundColor: '#fff',
+    fontWeight: 600
   },
   helpText: {
     display: 'block',

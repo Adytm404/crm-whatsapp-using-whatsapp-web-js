@@ -11,6 +11,7 @@ const {
 const { deleteAutoRespondersByDevice } = require('../autoResponder');
 const { removeDeviceFromChatTemplates } = require('../chatTemplates');
 const { deleteAiChatbotsByDevice } = require('../aiChatbots');
+const { normalizePhoneNumberCandidate, normalizeAnyPhoneCandidate } = require('../phoneNumbers');
 
 const router = express.Router();
 
@@ -51,8 +52,20 @@ router.post('/:id/connect', async (req, res) => {
     if (state.status === 'connected') {
       return res.json({ message: 'Already connected', status: state.status });
     }
-    await connectClient(id);
-    res.json({ message: 'Connecting... Please scan QR code', status: 'connecting' });
+    const authMethod = req.body?.authMethod === 'pair' ? 'pair' : 'qr';
+    const phoneNumber = authMethod === 'pair'
+      ? (normalizePhoneNumberCandidate(req.body?.phoneNumber) || normalizeAnyPhoneCandidate(req.body?.phoneNumber))
+      : null;
+
+    if (authMethod === 'pair' && !phoneNumber) {
+      return res.status(400).json({ error: 'Valid phone number is required for pair code login' });
+    }
+
+    await connectClient(id, { authMethod, phoneNumber });
+    res.json({
+      message: authMethod === 'pair' ? 'Connecting... Please enter pair code on WhatsApp' : 'Connecting... Please scan QR code',
+      status: 'connecting'
+    });
   } catch (error) {
     console.error('Error connecting:', error);
     res.status(500).json({ error: error.message });
