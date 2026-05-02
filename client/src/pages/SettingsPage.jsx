@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { BsPhone, BsExclamationTriangle, BsCheckCircle, BsList, BsPlus, BsTrash, BsRobot, BsDatabase, BsDownload, BsUpload, BsClockHistory, BsArrowRepeat } from 'react-icons/bs';
+import { BsPhone, BsExclamationTriangle, BsCheckCircle, BsList, BsPlus, BsTrash, BsRobot, BsDatabase, BsDownload, BsUpload, BsClockHistory, BsArrowRepeat, BsPersonCircle, BsShieldLock } from 'react-icons/bs';
 import api from '../services/api';
 import QRCode from '../components/QRCode';
 import Modal from '../components/Modal';
@@ -54,6 +54,9 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
     model: '',
     timezone: DEFAULT_TIMEZONE
   });
+  const [pwForm, setPwForm] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
+  const [savingPassword, setSavingPassword] = useState(false);
+  const [pwError, setPwError] = useState('');
   const [modal, setModal] = useState({ isOpen: false, type: 'alert', title: '', message: '', onConfirm: null });
 
   const closeModal = () => setModal((prev) => ({ ...prev, isOpen: false }));
@@ -552,6 +555,148 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
     </div>
   );
 
+  const handleChangePassword = async (e) => {
+    e.preventDefault();
+    setPwError('');
+    const { currentPassword, newPassword, confirmPassword } = pwForm;
+    if (!currentPassword || !newPassword || !confirmPassword) {
+      setPwError('Semua field wajib diisi');
+      return;
+    }
+    if (newPassword.length < 6) {
+      setPwError('Password baru minimal 6 karakter');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPwError('Konfirmasi password tidak cocok dengan password baru');
+      return;
+    }
+    if (newPassword === currentPassword) {
+      setPwError('Password baru tidak boleh sama dengan password lama');
+      return;
+    }
+    try {
+      setSavingPassword(true);
+      await api.post('/auth/change-password', { currentPassword, newPassword });
+      setPwForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
+      setModal({
+        isOpen: true,
+        type: 'success',
+        title: 'Password Berhasil Diubah',
+        message: 'Password baru sudah aktif. Logout dan login ulang dianjurkan untuk perangkat lain.',
+        onConfirm: closeModal
+      });
+    } catch (error) {
+      setPwError(error.response?.data?.error || 'Gagal mengubah password.');
+    } finally {
+      setSavingPassword(false);
+    }
+  };
+
+  const renderAccountTab = () => {
+    let authUser = null;
+    try {
+      const raw = localStorage.getItem('auth_user');
+      if (raw) authUser = JSON.parse(raw);
+    } catch {
+      authUser = null;
+    }
+
+    return (
+      <div style={{ ...styles.grid, gridTemplateColumns: isMobile ? '1fr' : 'minmax(0, 2fr) minmax(280px, 1fr)' }}>
+        <div className="card">
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '1.5rem' }}>
+            <BsShieldLock color="var(--brand-primary)" size={20} />
+            <div>
+              <h3 style={{ margin: 0 }}>Change Password</h3>
+              <p className="text-muted" style={{ margin: '0.35rem 0 0 0', fontSize: '0.875rem' }}>
+                Ubah password akun {authUser?.email ? <strong>{authUser.email}</strong> : 'admin'} yang dipakai untuk login.
+              </p>
+            </div>
+          </div>
+
+          <form onSubmit={handleChangePassword}>
+            <div className="input-group">
+              <label className="input-label" htmlFor="pw-current">Password Lama</label>
+              <input
+                id="pw-current"
+                type="password"
+                className="input-field"
+                autoComplete="current-password"
+                value={pwForm.currentPassword}
+                onChange={(e) => setPwForm((prev) => ({ ...prev, currentPassword: e.target.value }))}
+                placeholder="Masukkan password sekarang"
+              />
+            </div>
+
+            <div className="input-group">
+              <label className="input-label" htmlFor="pw-new">Password Baru</label>
+              <input
+                id="pw-new"
+                type="password"
+                className="input-field"
+                autoComplete="new-password"
+                value={pwForm.newPassword}
+                onChange={(e) => setPwForm((prev) => ({ ...prev, newPassword: e.target.value }))}
+                placeholder="Minimal 6 karakter"
+              />
+            </div>
+
+            <div className="input-group">
+              <label className="input-label" htmlFor="pw-confirm">Konfirmasi Password Baru</label>
+              <input
+                id="pw-confirm"
+                type="password"
+                className="input-field"
+                autoComplete="new-password"
+                value={pwForm.confirmPassword}
+                onChange={(e) => setPwForm((prev) => ({ ...prev, confirmPassword: e.target.value }))}
+                placeholder="Ulangi password baru"
+              />
+            </div>
+
+            {pwError ? (
+              <div className="alert" style={{ backgroundColor: '#fef2f2', color: '#b91c1c', border: '1px solid #fecaca', padding: '0.625rem 0.875rem', marginBottom: '1rem', fontSize: '0.85rem' }}>
+                <BsExclamationTriangle size={16} style={{ flexShrink: 0 }} />
+                <span>{pwError}</span>
+              </div>
+            ) : null}
+
+            <div style={{ display: 'flex', gap: '0.75rem' }}>
+              <button type="submit" className="btn btn-primary" disabled={savingPassword}>
+                {savingPassword ? 'Menyimpan...' : 'Ubah Password'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-outline"
+                disabled={savingPassword}
+                onClick={() => { setPwForm({ currentPassword: '', newPassword: '', confirmPassword: '' }); setPwError(''); }}
+              >
+                Reset Form
+              </button>
+            </div>
+          </form>
+        </div>
+
+        <div className="card">
+          <h3 style={{ marginBottom: '1rem' }}>Tips Keamanan</h3>
+          <div style={styles.tipBox}>
+            <strong>Minimal 6 karakter</strong>
+            <span>Lebih panjang lebih baik. Kombinasikan huruf, angka, dan simbol untuk password yang lebih kuat.</span>
+          </div>
+          <div style={styles.tipBox}>
+            <strong>Jangan share password</strong>
+            <span>Akun admin punya akses penuh ke semua device, chat, dan pengaturan AI. Bagikan secara hati-hati.</span>
+          </div>
+          <div style={styles.tipBox}>
+            <strong>Token tetap valid</strong>
+            <span>Token login lama tetap aktif sampai expired (7 hari). Logout manual di tiap device kalau ingin invalidate semuanya.</span>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div style={styles.container}>
       <div className="page-header">
@@ -576,9 +721,14 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
           <button className={`btn ${activeTab === 'ai' ? 'btn-primary' : 'btn-outline'}`} onClick={() => setActiveTab('ai')}>
             <BsRobot /> AI Credentials
           </button>
+          <button className={`btn ${activeTab === 'account' ? 'btn-primary' : 'btn-outline'}`} onClick={() => setActiveTab('account')}>
+            <BsPersonCircle /> Account
+          </button>
         </div>
 
-        {activeTab === 'devices' ? renderDeviceTab() : renderAiSettingsTab()}
+        {activeTab === 'devices' && renderDeviceTab()}
+        {activeTab === 'ai' && renderAiSettingsTab()}
+        {activeTab === 'account' && renderAccountTab()}
       </div>
 
       <Modal
