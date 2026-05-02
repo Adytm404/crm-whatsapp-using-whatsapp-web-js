@@ -54,15 +54,6 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
     model: '',
     timezone: DEFAULT_TIMEZONE
   });
-  const [backupSettings, setBackupSettings] = useState({
-    localEnabled: false,
-    scheduleTime: '02:00',
-    retentionCount: 7,
-    lastLocalBackupAt: null,
-    timezone: DEFAULT_TIMEZONE
-  });
-  const [localBackups, setLocalBackups] = useState([]);
-  const [restoreFile, setRestoreFile] = useState(null);
   const [modal, setModal] = useState({ isOpen: false, type: 'alert', title: '', message: '', onConfirm: null });
 
   const closeModal = () => setModal((prev) => ({ ...prev, isOpen: false }));
@@ -269,173 +260,6 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
     } finally {
       setSavingAiSettings(false);
     }
-  };
-
-  const handleSaveBackupSettings = async (event) => {
-    event.preventDefault();
-    try {
-      setSavingBackupSettings(true);
-      const res = await api.put('/backups/settings', {
-        localEnabled: backupSettings.localEnabled,
-        scheduleTime: backupSettings.scheduleTime,
-        retentionCount: Number(backupSettings.retentionCount)
-      });
-      setBackupSettings((prev) => ({ ...prev, ...res.data }));
-      setModal({
-        isOpen: true,
-        type: 'success',
-        title: 'Saved',
-        message: 'Backup settings have been updated.',
-        onConfirm: closeModal
-      });
-      await refreshBackups();
-    } catch (error) {
-      setModal({
-        isOpen: true,
-        type: 'danger',
-        title: 'Save Failed',
-        message: error.response?.data?.error || 'Failed to save backup settings.',
-        onConfirm: closeModal
-      });
-    } finally {
-      setSavingBackupSettings(false);
-    }
-  };
-
-  const downloadBlobResponse = (blob, filename) => {
-    const url = window.URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    window.URL.revokeObjectURL(url);
-  };
-
-  const handleExportBackup = async () => {
-    try {
-      setExportingBackup(true);
-      const res = await api.get('/backups/export', { responseType: 'blob' });
-      const disposition = String(res.headers['content-disposition'] || '');
-      const match = disposition.match(/filename="?([^";]+)"?/i);
-      const filename = match?.[1] || `crm-wa-backup-${Date.now()}.sql`;
-      downloadBlobResponse(res.data, filename);
-    } catch (error) {
-      console.error('Error exporting backup:', error);
-      setModal({
-        isOpen: true,
-        type: 'danger',
-        title: 'Export Failed',
-        message: 'Failed to export SQL backup.',
-        onConfirm: closeModal
-      });
-    } finally {
-      setExportingBackup(false);
-    }
-  };
-
-  const handleRunLocalBackup = async () => {
-    try {
-      setRunningLocalBackup(true);
-      await api.post('/backups/local-run');
-      await refreshBackups();
-      setModal({
-        isOpen: true,
-        type: 'success',
-        title: 'Local Backup Created',
-        message: 'A new local SQL backup has been created successfully.',
-        onConfirm: closeModal
-      });
-    } catch (error) {
-      setModal({
-        isOpen: true,
-        type: 'danger',
-        title: 'Backup Failed',
-        message: error.response?.data?.error || 'Failed to create a local backup.',
-        onConfirm: closeModal
-      });
-    } finally {
-      setRunningLocalBackup(false);
-    }
-  };
-
-  const handleDownloadLocalBackup = async (filename) => {
-    try {
-      setDownloadingBackupName(filename);
-      const res = await api.get(`/backups/files/${encodeURIComponent(filename)}`, { responseType: 'blob' });
-      downloadBlobResponse(res.data, filename);
-    } catch (error) {
-      console.error('Error downloading backup file:', error);
-      setModal({
-        isOpen: true,
-        type: 'danger',
-        title: 'Download Failed',
-        message: 'Failed to download local backup file.',
-        onConfirm: closeModal
-      });
-    } finally {
-      setDownloadingBackupName('');
-    }
-  };
-
-  const executeRestoreBackup = async () => {
-    if (!restoreFile) {
-      setModal({
-        isOpen: true,
-        type: 'alert',
-        title: 'No File Selected',
-        message: 'Choose a SQL backup file before restoring.',
-        onConfirm: closeModal
-      });
-      return;
-    }
-
-    try {
-      setRestoringBackup(true);
-      const formData = new FormData();
-      formData.append('file', restoreFile);
-      await api.post('/backups/restore', formData, {
-        headers: { 'Content-Type': 'multipart/form-data' }
-      });
-      setRestoreFile(null);
-      await refreshBackups();
-      setModal({
-        isOpen: true,
-        type: 'success',
-        title: 'Restore Complete',
-        message: 'Backup data has been restored successfully.',
-        onConfirm: closeModal
-      });
-    } catch (error) {
-      setModal({
-        isOpen: true,
-        type: 'danger',
-        title: 'Restore Failed',
-        message: error.response?.data?.error || 'Failed to restore backup file.',
-        onConfirm: closeModal
-      });
-    } finally {
-      setRestoringBackup(false);
-    }
-  };
-
-  const handleRestoreBackup = () => {
-    if (!restoreFile) {
-      executeRestoreBackup();
-      return;
-    }
-
-    setModal({
-      isOpen: true,
-      type: 'confirm',
-      title: 'Restore SQL Backup',
-      message: 'This will replace Inbox, Chat Templates, Customers, Pipelines, and Auto Responder data from the selected SQL backup. Continue?',
-      onConfirm: async () => {
-        closeModal();
-        await executeRestoreBackup();
-      }
-    });
   };
 
   const renderDeviceTab = () => (
@@ -728,139 +552,6 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
     </div>
   );
 
-  const renderBackupTab = () => (
-    <div style={{ ...styles.grid, gridTemplateColumns: isMobile ? '1fr' : 'minmax(0, 1.2fr) minmax(0, 1fr)' }}>
-      <div className="card">
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '1.5rem' }}>
-          <BsDatabase color="var(--brand-primary)" size={20} />
-          <div>
-            <h3 style={{ margin: 0 }}>Backup & Restore</h3>
-            <p className="text-muted" style={{ margin: '0.35rem 0 0 0', fontSize: '0.875rem' }}>
-              Export or restore SQL data for Inbox, Chat Templates, Customers, Pipelines, and Auto Responders.
-            </p>
-          </div>
-        </div>
-
-        <div style={styles.backupActionGrid}>
-          <div style={styles.backupActionCard}>
-            <strong>Export SQL Backup</strong>
-            <span style={styles.backupHelp}>Download a portable SQL snapshot of the selected CRM data.</span>
-            <button type="button" className="btn btn-primary" onClick={handleExportBackup} disabled={exportingBackup}>
-              <BsDownload /> {exportingBackup ? 'Exporting...' : 'Download SQL Backup'}
-            </button>
-          </div>
-
-          <div style={styles.backupActionCard}>
-            <strong>Restore from SQL</strong>
-            <span style={styles.backupHelp}>Upload a previously exported SQL backup file and restore the data.</span>
-            <input
-              type="file"
-              accept=".sql"
-              className="input-field"
-              onChange={(e) => setRestoreFile(e.target.files?.[0] || null)}
-            />
-            <span style={styles.selectedFileText}>{restoreFile ? restoreFile.name : 'No file selected'}</span>
-            <button type="button" className="btn btn-outline" onClick={handleRestoreBackup} disabled={restoringBackup || !restoreFile}>
-              <BsUpload /> {restoringBackup ? 'Restoring...' : 'Restore Backup'}
-            </button>
-          </div>
-
-          <div style={styles.backupActionCard}>
-            <strong>Manual Local Backup</strong>
-            <span style={styles.backupHelp}>Create a local backup file inside `server/data/backups` right now.</span>
-            <button type="button" className="btn btn-outline" onClick={handleRunLocalBackup} disabled={runningLocalBackup}>
-              <BsArrowRepeat /> {runningLocalBackup ? 'Creating...' : 'Run Local Backup Now'}
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <div className="card">
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '1.5rem' }}>
-          <BsClockHistory color="var(--brand-primary)" size={20} />
-          <div>
-            <h3 style={{ margin: 0 }}>Local Backup Scheduler</h3>
-            <p className="text-muted" style={{ margin: '0.35rem 0 0 0', fontSize: '0.875rem' }}>
-              Schedule daily local SQL backups using the active timezone from AI Settings.
-            </p>
-          </div>
-        </div>
-
-        <form onSubmit={handleSaveBackupSettings}>
-          <label style={styles.toggleRowForm}>
-            <input
-              type="checkbox"
-              checked={backupSettings.localEnabled}
-              onChange={(e) => setBackupSettings((prev) => ({ ...prev, localEnabled: e.target.checked }))}
-            />
-            <span>Enable local backup scheduler</span>
-          </label>
-
-          <div className="input-group">
-            <label className="input-label">Schedule Time</label>
-            <input
-              type="time"
-              className="input-field"
-              value={backupSettings.scheduleTime}
-              onChange={(e) => setBackupSettings((prev) => ({ ...prev, scheduleTime: e.target.value }))}
-            />
-            <small style={styles.helpText}>Timezone: {backupSettings.timezone}</small>
-          </div>
-
-          <div className="input-group">
-            <label className="input-label">Retention Count</label>
-            <input
-              type="number"
-              min="1"
-              max="90"
-              className="input-field"
-              value={backupSettings.retentionCount}
-              onChange={(e) => setBackupSettings((prev) => ({ ...prev, retentionCount: e.target.value }))}
-            />
-            <small style={styles.helpText}>Older local backups beyond this limit will be deleted automatically.</small>
-          </div>
-
-          <div style={styles.tipBox}>
-            <strong>Last local backup</strong>
-            <span>{formatDateTime(backupSettings.lastLocalBackupAt)}</span>
-          </div>
-
-          <button type="submit" className="btn btn-primary" disabled={savingBackupSettings}>
-            {savingBackupSettings ? 'Saving...' : 'Save Backup Settings'}
-          </button>
-        </form>
-      </div>
-
-      <div className="card" style={{ gridColumn: '1 / -1' }}>
-        <h3 style={{ marginTop: 0, marginBottom: '1rem' }}>Local Backup Files</h3>
-        {loadingBackups ? (
-          <p className="text-muted">Loading backup files...</p>
-        ) : localBackups.length === 0 ? (
-          <p className="text-muted">No local backup files yet.</p>
-        ) : (
-          <div style={styles.backupFileList}>
-            {localBackups.map((file) => (
-              <div key={file.filename} style={styles.backupFileRow}>
-                <div style={{ minWidth: 0 }}>
-                  <div style={styles.backupFileName}>{file.filename}</div>
-                  <div style={styles.backupFileMeta}>{formatDateTime(file.updatedAt)} · {formatBytes(file.size)}</div>
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-outline"
-                  onClick={() => handleDownloadLocalBackup(file.filename)}
-                  disabled={downloadingBackupName === file.filename}
-                >
-                  <BsDownload /> {downloadingBackupName === file.filename ? 'Downloading...' : 'Download'}
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-    </div>
-  );
-
   return (
     <div style={styles.container}>
       <div className="page-header">
@@ -872,7 +563,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
           )}
           <div>
             <h1 className="page-title">Settings</h1>
-            <p className="page-subtitle">Manage WhatsApp devices and AI provider credentials</p>
+            <p className="page-subtitle">Manage WhatsApp devices, AI provider credentials, and account.</p>
           </div>
         </div>
       </div>
@@ -885,12 +576,9 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
           <button className={`btn ${activeTab === 'ai' ? 'btn-primary' : 'btn-outline'}`} onClick={() => setActiveTab('ai')}>
             <BsRobot /> AI Credentials
           </button>
-          <button className={`btn ${activeTab === 'backup' ? 'btn-primary' : 'btn-outline'}`} onClick={() => setActiveTab('backup')}>
-            <BsDatabase /> Backup & Restore
-          </button>
         </div>
 
-        {activeTab === 'devices' ? renderDeviceTab() : activeTab === 'ai' ? renderAiSettingsTab() : renderBackupTab()}
+        {activeTab === 'devices' ? renderDeviceTab() : renderAiSettingsTab()}
       </div>
 
       <Modal
