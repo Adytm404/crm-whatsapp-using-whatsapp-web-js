@@ -799,7 +799,7 @@ async function connectClient(id, options = {}) {
     emitDeviceStatus(id);
   });
 
-  client.on('ready', async () => {
+  client.on('ready', () => {
     const info = client.info;
     device.status = 'connected';
     device.info = {
@@ -811,7 +811,11 @@ async function connectClient(id, options = {}) {
     device.pairCode = null;
     device.pairingPhone = null;
     emitDeviceStatus(id);
-    await loadChats(id);
+    // Do not bulk-load old WhatsApp history on connect. The DB is the source
+    // for existing CRM data; new chats/messages are captured from live events.
+    if (io) {
+      io.emit('chats_loaded', { deviceId: id, chats: Array.from(device.chatsStore.values()) });
+    }
   });
 
   client.on('authenticated', () => {
@@ -1089,53 +1093,6 @@ async function handleIncomingMessage(deviceId, msg) {
     } catch (error) {
       console.error('Error processing automated reply:', error.message);
     }
-  }
-}
-
-async function loadChats(deviceId) {
-  const device = devices.get(deviceId);
-  if (!device || !device.client) return;
-
-  try {
-    let chats = await device.client.getChats();
-    chats = chats.filter(c => c.id._serialized !== 'status@broadcast');
-    
-    let chatIndex = 0;
-    for (const chat of chats) {
-      const existingChat = device.chatsStore.get(chat.id._serialized) || null;
-      const contact = await chat.getContact().catch(()=>null);
-      const profilePicUrl = (contact && chatIndex < 100) ? await device.client.getProfilePicUrl(contact.id._serialized).catch(() => null) : null;
-      const { phoneNumber, formattedPhoneNumber } = await resolveChatPhoneNumber(device.client, chat.id._serialized, contact, chat.isGroup);
-      chatIndex++;
-      const lastMsg = chat.lastMessage;
-
-      device.chatsStore.set(chat.id._serialized, {
-        id: chat.id._serialized,
-        name: chat.name || (contact ? (contact.pushname || contact.name) : null) || chat.id.user,
-        isGroup: chat.isGroup,
-        phoneNumber,
-        formattedPhoneNumber,
-        pipeline: existingChat?.pipeline || null,
-        unreadCount: chat.unreadCount,
-        lastMessage: lastMsg ? {
-          body: lastMsg.body,
-          timestamp: lastMsg.timestamp,
-          fromMe: lastMsg.fromMe,
-          type: lastMsg.type,
-          hasMedia: lastMsg.hasMedia
-        } : null,
-        timestamp: lastMsg ? lastMsg.timestamp : 0,
-        profilePic: profilePicUrl
-      });
-    }
-
-    if (io) {
-      io.emit('chats_loaded', { deviceId, chats: Array.from(device.chatsStore.values()) });
-    }
-
-    schedulePersistDeviceStores(deviceId);
-  } catch (e) {
-    console.error('Error loading chats:', e.message);
   }
 }
 

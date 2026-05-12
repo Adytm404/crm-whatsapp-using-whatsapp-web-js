@@ -176,7 +176,6 @@ router.get('/:chatId/messages', async (req, res) => {
     const deviceId = req.query.deviceId;
     if (!deviceId) return res.status(400).json({ error: 'deviceId is required' });
 
-    const client = getClient(deviceId);
     const messagesStore = getMessagesStore(deviceId);
     const { chatId } = req.params;
 
@@ -184,76 +183,10 @@ router.get('/:chatId/messages', async (req, res) => {
       return res.json([]);
     }
 
-    let result = listMessagesFromDatabase(deviceId, chatId, {
+    const result = listMessagesFromDatabase(deviceId, chatId, {
       limit: req.query.limit,
       page: req.query.page
     });
-    let messages = Array.isArray(result) ? result : result.data;
-
-    // If no stored messages and WhatsApp is connected, fetch from WhatsApp once.
-    if (messages.length === 0 && client) {
-      try {
-        const chat = await client.getChatById(chatId);
-
-        let fetchedMessages = [];
-        try {
-          // Do not pass limit to avoid whatsapp-web.js unhandled rejection crashes triggered by WA Web update
-          fetchedMessages = await chat.fetchMessages({});
-        } catch (fetchErr) {
-          console.error('Error fetching history:', fetchErr.message);
-        }
-
-        for (const msg of fetchedMessages) {
-          const contact = await msg.getContact();
-
-          let mediaData = null;
-          if (msg.hasMedia) {
-            try {
-              const media = await msg.downloadMedia();
-              if (media) {
-                const ext = media.mimetype?.split('/')[1]?.split(';')[0] || 'bin';
-                const filename = `${Date.now()}_${Math.random().toString(36).substr(2, 9)}.${ext}`;
-                const fs = require('fs');
-                const filepath = path.join(__dirname, '..', 'media', filename);
-                fs.writeFileSync(filepath, Buffer.from(media.data, 'base64'));
-                mediaData = {
-                  mimetype: media.mimetype || 'application/octet-stream',
-                  filename: media.filename || filename,
-                  url: `/media/${filename}`,
-                  filesize: media.filesize
-                };
-              }
-            } catch (e) {
-              console.error('Error downloading media:', e.message);
-            }
-          }
-
-          messages.push({
-            id: msg.id._serialized,
-            chatId,
-            from: msg.from,
-            to: msg.to,
-            fromMe: msg.fromMe,
-            body: msg.body,
-            timestamp: msg.timestamp,
-            type: msg.type,
-            hasMedia: msg.hasMedia,
-            media: mediaData,
-            ack: msg.ack,
-            contactName: contact.pushname || contact.name || contact.number
-          });
-        }
-
-        messagesStore.set(chatId, messages);
-        persistDeviceStores(deviceId);
-        result = listMessagesFromDatabase(deviceId, chatId, {
-          limit: req.query.limit,
-          page: req.query.page
-        });
-      } catch (e) {
-        console.error('Error fetching messages:', e.message);
-      }
-    }
 
     // Intentionally do NOT call chat.sendSeen() — opening a chat in the CRM
     // must never send a read receipt to the contact. Staff can read without
