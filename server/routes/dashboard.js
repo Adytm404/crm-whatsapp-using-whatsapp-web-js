@@ -1,5 +1,5 @@
 const express = require('express');
-const { getAllDevicesState, getChatsStore, getMessagesStore } = require('../whatsapp');
+const { getAllDevicesState, getDashboardStatsFromDatabase } = require('../whatsapp');
 const { getActiveBroadcasts } = require('./broadcast');
 
 const router = express.Router();
@@ -82,59 +82,11 @@ router.get('/stats', (req, res) => {
     }
 
     const dateRange = resolveDateRange(req.query);
-    
-    let totalMessagesReceived = 0;
-    let totalMessagesSent = 0;
-    let totalChats = 0;
-    let periodMessagesReceived = 0;
-    let periodMessagesSent = 0;
-    let newChatsInRange = 0;
-    let activeChatsInRange = 0;
-    let unreadChats = 0;
-    let inactiveDevices = 0;
-
-    devices.forEach(device => {
-      const chats = getChatsStore(device.id);
-      if (chats) {
-        totalChats += chats.size;
-        unreadChats += Array.from(chats.values()).filter((chat) => Number(chat.unreadCount) > 0).length;
-      }
-      if (device.status !== 'connected') inactiveDevices += 1;
-      
-      const msgs = getMessagesStore(device.id);
-      if (msgs) {
-        for (const chatMsgs of msgs.values()) {
-          let chatHasMessageInRange = false;
-          let firstInboundAt = null;
-
-          chatMsgs.forEach(m => {
-            if (m.fromMe) totalMessagesSent++;
-            else totalMessagesReceived++;
-
-            const timestampMs = Number(m.timestamp) * 1000;
-            if (!m.fromMe && firstInboundAt === null && timestampMs) {
-              firstInboundAt = timestampMs;
-            }
-
-            if (!timestampMs || timestampMs < dateRange.startMs || timestampMs > dateRange.endMs) {
-              return;
-            }
-
-            chatHasMessageInRange = true;
-            if (m.fromMe) periodMessagesSent += 1;
-            else periodMessagesReceived += 1;
-          });
-
-          if (chatHasMessageInRange) {
-            activeChatsInRange += 1;
-          }
-
-          if (firstInboundAt !== null && firstInboundAt >= dateRange.startMs && firstInboundAt <= dateRange.endMs) {
-            newChatsInRange += 1;
-          }
-        }
-      }
+    const dbStats = getDashboardStatsFromDatabase(devices.map((device) => device.id), {
+      startSec: Math.floor(dateRange.startMs / 1000),
+      endSec: Math.floor(dateRange.endMs / 1000)
     });
+    const inactiveDevices = devices.filter((device) => device.status !== 'connected').length;
 
     const activeBroadcasts = getActiveBroadcasts();
     const broadcasts = Array.from(activeBroadcasts.values())
@@ -144,15 +96,15 @@ router.get('/stats', (req, res) => {
       selectedDeviceId: requestedDeviceId || null,
       totalDevices: devices.length,
       connectedDevices: devices.filter(d => d.status === 'connected').length,
-      totalChats,
-      totalMessagesReceived,
-      totalMessagesSent,
-      periodMessagesReceived,
-      periodMessagesSent,
-      periodMessagesProcessed: periodMessagesReceived + periodMessagesSent,
-      newChatsInRange,
-      activeChatsInRange,
-      unreadChats,
+      totalChats: dbStats.totalChats,
+      totalMessagesReceived: dbStats.totalMessagesReceived,
+      totalMessagesSent: dbStats.totalMessagesSent,
+      periodMessagesReceived: dbStats.periodMessagesReceived,
+      periodMessagesSent: dbStats.periodMessagesSent,
+      periodMessagesProcessed: dbStats.periodMessagesReceived + dbStats.periodMessagesSent,
+      newChatsInRange: dbStats.newChatsInRange,
+      activeChatsInRange: dbStats.activeChatsInRange,
+      unreadChats: dbStats.unreadChats,
       inactiveDevices,
       totalBroadcasts: broadcasts.length,
       broadcastsRunning: broadcasts.filter(b => b.status === 'running').length,

@@ -2,7 +2,15 @@ const express = require('express');
 const multer = require('multer');
 const path = require('path');
 const { MessageMedia } = require('whatsapp-web.js');
-const { getClient, getMessagesStore, getChatsStore, persistDeviceStores } = require('../whatsapp');
+const {
+  getClient,
+  getMessagesStore,
+  getChatsStore,
+  persistDeviceStores,
+  listChatsFromDatabase,
+  listMessagesFromDatabase,
+  searchChatsFromDatabase
+} = require('../whatsapp');
 const { resolveWhatsAppContactNumber, formatPhoneNumber, normalizeAnyPhoneCandidate } = require('../phoneNumbers');
 
 const router = express.Router();
@@ -70,45 +78,17 @@ function normalizeSearchValue(value) {
   return String(value || '').toLowerCase();
 }
 
-function buildSearchSnippet(text, query) {
-  const source = String(text || '');
-  const normalizedSource = normalizeSearchValue(source);
-  const normalizedQuery = normalizeSearchValue(query).trim();
-
-  if (!source || !normalizedQuery) {
-    return null;
-  }
-
-  const matchIndex = normalizedSource.indexOf(normalizedQuery);
-  if (matchIndex === -1) {
-    return null;
-  }
-
-  const snippetStart = Math.max(0, matchIndex - 24);
-  const snippetEnd = Math.min(source.length, matchIndex + normalizedQuery.length + 36);
-  const prefix = snippetStart > 0 ? '...' : '';
-  const suffix = snippetEnd < source.length ? '...' : '';
-
-  return `${prefix}${source.slice(snippetStart, snippetEnd).trim()}${suffix}`;
-}
-
 // GET /api/chats - List all chats
 router.get('/', async (req, res) => {
   try {
     const deviceId = req.query.deviceId;
     if (!deviceId) return res.status(400).json({ error: 'deviceId is required' });
 
-    const client = getClient(deviceId);
-    const chatsStore = getChatsStore(deviceId);
-
-    if (!client || !chatsStore) {
-      return res.json([]);
-    }
-
-    const chats = Array.from(chatsStore.values())
-      .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-
-    res.json(chats);
+    const result = listChatsFromDatabase(deviceId, {
+      limit: req.query.limit,
+      page: req.query.page
+    });
+    res.json(result);
   } catch (error) {
     console.error('Error getting chats:', error);
     res.status(500).json({ error: error.message });
@@ -123,56 +103,7 @@ router.get('/search', async (req, res) => {
 
     if (!deviceId) return res.status(400).json({ error: 'deviceId is required' });
 
-    const chatsStore = getChatsStore(deviceId);
-    const messagesStore = getMessagesStore(deviceId);
-
-    if (!chatsStore || !messagesStore) {
-      return res.json([]);
-    }
-
-    const chats = Array.from(chatsStore.values())
-      .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-
-    if (!query) {
-      return res.json(chats);
-    }
-
-    const matchedChats = chats.flatMap((chat) => {
-      const name = normalizeSearchValue(chat.name);
-      const phoneNumber = normalizeSearchValue(chat.phoneNumber);
-      const formattedPhoneNumber = normalizeSearchValue(chat.formattedPhoneNumber);
-      const lastBody = normalizeSearchValue(chat.lastMessage?.body);
-
-      if (
-        name.includes(query) ||
-        phoneNumber.includes(query) ||
-        formattedPhoneNumber.includes(query) ||
-        lastBody.includes(query)
-      ) {
-        return [{
-          ...chat,
-          searchMatch: {
-            snippet: buildSearchSnippet(chat.lastMessage?.body || chat.name || chat.formattedPhoneNumber || chat.phoneNumber, query)
-          }
-        }];
-      }
-
-      const history = messagesStore.get(chat.id) || [];
-      const matchedMessage = history.find((message) => normalizeSearchValue(message.body).includes(query));
-
-      if (!matchedMessage) {
-        return [];
-      }
-
-      return [{
-        ...chat,
-        searchMatch: {
-          snippet: buildSearchSnippet(matchedMessage.body, query)
-        }
-      }];
-    });
-
-    res.json(matchedChats);
+    res.json(searchChatsFromDatabase(deviceId, query, req.query.limit));
   } catch (error) {
     console.error('Error searching chats:', error);
     res.status(500).json({ error: error.message });
@@ -249,15 +180,18 @@ router.get('/:chatId/messages', async (req, res) => {
     const messagesStore = getMessagesStore(deviceId);
     const { chatId } = req.params;
 
-    if (!client || !messagesStore) {
+    if (!messagesStore) {
       return res.json([]);
     }
 
-    // Return stored messages
-    let messages = messagesStore.get(chatId) || [];
+    let result = listMessagesFromDatabase(deviceId, chatId, {
+      limit: req.query.limit,
+      page: req.query.page
+    });
+    let messages = Array.isArray(result) ? result : result.data;
 
-    // If no stored messages, fetch from WhatsApp
-    if (messages.length === 0) {
+    // If no stored messages and WhatsApp is connected, fetch from WhatsApp once.
+    if (messages.length === 0 && client) {
       try {
         const chat = await client.getChatById(chatId);
 
@@ -312,6 +246,10 @@ router.get('/:chatId/messages', async (req, res) => {
 
         messagesStore.set(chatId, messages);
         persistDeviceStores(deviceId);
+        result = listMessagesFromDatabase(deviceId, chatId, {
+          limit: req.query.limit,
+          page: req.query.page
+        });
       } catch (e) {
         console.error('Error fetching messages:', e.message);
       }
@@ -321,7 +259,7 @@ router.get('/:chatId/messages', async (req, res) => {
     // must never send a read receipt to the contact. Staff can read without
     // revealing presence; the UI still clears the unread badge locally.
 
-    res.json(messages);
+    res.json(result);
   } catch (error) {
     console.error('Error getting messages:', error);
     res.status(500).json({ error: error.message });

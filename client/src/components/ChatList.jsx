@@ -60,7 +60,7 @@ const ChatList = ({ chats, activeChat, activeDeviceId, onSelectChat, isMobile, t
     let cancelled = false;
     const timeoutId = window.setTimeout(async () => {
       try {
-        const res = await api.get(`/chats/search?deviceId=${encodeURIComponent(activeDeviceId)}&q=${encodeURIComponent(query)}`);
+        const res = await api.get(`/chats/search?deviceId=${encodeURIComponent(activeDeviceId)}&q=${encodeURIComponent(query)}&limit=100`);
         if (!cancelled) {
           setHistorySearchChats(Array.isArray(res.data) ? res.data : []);
         }

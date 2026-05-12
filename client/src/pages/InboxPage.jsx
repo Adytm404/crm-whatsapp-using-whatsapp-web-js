@@ -137,8 +137,8 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
   const fetchChats = async (deviceId) => {
     try {
       setLoadingChats(true);
-      const res = await api.get(`/chats?deviceId=${deviceId}`);
-      setChats(res.data);
+      const res = await api.get(`/chats?deviceId=${deviceId}&limit=200&page=1`);
+      setChats(Array.isArray(res.data) ? res.data : res.data.data || []);
       setLoadingChats(false);
     } catch (error) {
       console.error('Error fetching chats:', error);
@@ -158,8 +158,8 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
 
   const fetchMessages = async (deviceId, chatId) => {
     try {
-      const res = await api.get(`/chats/${encodeURIComponent(chatId)}/messages?deviceId=${deviceId}`);
-      setMessages(res.data);
+      const res = await api.get(`/chats/${encodeURIComponent(chatId)}/messages?deviceId=${deviceId}&limit=100&page=1`);
+      setMessages(Array.isArray(res.data) ? res.data : res.data.data || []);
     } catch (error) {
       console.error('Error fetching messages:', error);
     }

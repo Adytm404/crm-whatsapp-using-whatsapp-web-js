@@ -30,7 +30,20 @@ const insertDeviceStmt = db.prepare('INSERT OR IGNORE INTO devices (id, name, cr
 const deleteDeviceStmt = db.prepare('DELETE FROM devices WHERE id = ?');
 
 const selectChatsStmt = db.prepare('SELECT * FROM chats WHERE device_id = ?');
-const selectMessagesStmt = db.prepare('SELECT * FROM messages WHERE device_id = ? ORDER BY chat_id, timestamp ASC');
+const selectRecentMessagesForDeviceStmt = db.prepare(`
+  SELECT *
+  FROM messages
+  WHERE device_id = ?
+    AND id IN (
+      SELECT id
+      FROM messages AS m2
+      WHERE m2.device_id = messages.device_id
+        AND m2.chat_id = messages.chat_id
+      ORDER BY timestamp DESC
+      LIMIT 50
+    )
+  ORDER BY chat_id, timestamp ASC
+`);
 const upsertChatStmt = db.prepare(`
   INSERT INTO chats (
     device_id, chat_id, name, is_group, phone_number, formatted_phone_number,
@@ -59,6 +72,59 @@ const upsertMessageStmt = db.prepare(`
 `);
 const deleteChatsForDeviceStmt = db.prepare('DELETE FROM chats WHERE device_id = ?');
 const deleteMessagesForDeviceStmt = db.prepare('DELETE FROM messages WHERE device_id = ?');
+const deleteMessageSearchForDeviceStmt = db.prepare('DELETE FROM message_search WHERE device_id = ?');
+const updateMessageAckStmt = db.prepare('UPDATE messages SET ack = ? WHERE device_id = ? AND id = ?');
+const selectChatMessagesStmt = db.prepare('SELECT * FROM messages WHERE device_id = ? AND chat_id = ? ORDER BY timestamp ASC');
+const selectChatMessagesPagedStmt = db.prepare('SELECT * FROM messages WHERE device_id = ? AND chat_id = ? ORDER BY timestamp DESC LIMIT ? OFFSET ?');
+const countChatMessagesStmt = db.prepare('SELECT COUNT(*) AS total FROM messages WHERE device_id = ? AND chat_id = ?');
+const selectRecentChatMessagesStmt = db.prepare('SELECT * FROM messages WHERE device_id = ? AND chat_id = ? ORDER BY timestamp DESC LIMIT ?');
+const selectChatsOrderedStmt = db.prepare('SELECT * FROM chats WHERE device_id = ? ORDER BY timestamp DESC');
+const selectChatsPagedStmt = db.prepare('SELECT * FROM chats WHERE device_id = ? ORDER BY timestamp DESC LIMIT ? OFFSET ?');
+const countChatsStmt = db.prepare('SELECT COUNT(*) AS total FROM chats WHERE device_id = ?');
+const deleteMessageSearchStmt = db.prepare('DELETE FROM message_search WHERE device_id = ? AND id = ?');
+const insertMessageSearchStmt = db.prepare('INSERT INTO message_search (id, device_id, chat_id, body) VALUES (?, ?, ?, ?)');
+const countMessageSearchStmt = db.prepare('SELECT COUNT(*) AS total FROM message_search');
+const backfillMessageSearchStmt = db.prepare(`
+  INSERT INTO message_search (id, device_id, chat_id, body)
+  SELECT id, device_id, chat_id, body
+  FROM messages
+  WHERE COALESCE(body, '') != ''
+`);
+const searchChatsStmt = db.prepare(`
+  SELECT c.*, NULL AS matched_body
+  FROM chats c
+  WHERE c.device_id = ?
+    AND (
+      LOWER(COALESCE(c.name, '')) LIKE ?
+      OR LOWER(COALESCE(c.phone_number, '')) LIKE ?
+      OR LOWER(COALESCE(c.formatted_phone_number, '')) LIKE ?
+      OR LOWER(COALESCE(c.last_message_json, '')) LIKE ?
+    )
+  ORDER BY c.timestamp DESC
+  LIMIT ?
+`);
+const searchChatsByFtsStmt = db.prepare(`
+  WITH matched AS (
+    SELECT device_id, chat_id, snippet(message_search, 3, '', '', '...', 12) AS matched_body
+    FROM message_search
+    WHERE device_id = ?
+      AND body MATCH ?
+    GROUP BY device_id, chat_id
+  )
+  SELECT c.*, matched.matched_body
+  FROM chats c
+  JOIN matched ON matched.device_id = c.device_id AND matched.chat_id = c.chat_id
+  ORDER BY c.timestamp DESC
+  LIMIT ?
+`);
+
+try {
+  if ((Number(countMessageSearchStmt.get()?.total) || 0) === 0) {
+    backfillMessageSearchStmt.run();
+  }
+} catch (error) {
+  console.warn('[whatsapp] message search index is not available:', error.message);
+}
 
 function rowToChat(row) {
   return {
@@ -118,7 +184,9 @@ function loadPersistedStores(id) {
     chatsStore.set(chat.id, chat);
   }
 
-  for (const row of selectMessagesStmt.all(id)) {
+  // Keep only a small recent in-memory window. SQLite is the source of truth
+  // for full history so startup cost does not grow with total message count.
+  for (const row of selectRecentMessagesForDeviceStmt.all(id)) {
     const message = rowToMessage(row);
     if (!messagesStore.has(message.chatId)) {
       messagesStore.set(message.chatId, []);
@@ -139,36 +207,13 @@ function persistDeviceStores(id) {
 
     const tx = db.transaction(() => {
       for (const chat of chats) {
-        upsertChatStmt.run(
-          id, chat.id, chat.name || '',
-          toInt(chat.isGroup),
-          chat.phoneNumber || null,
-          chat.formattedPhoneNumber || null,
-          jsonStringify(chat.pipeline || null),
-          Number(chat.unreadCount) || 0,
-          jsonStringify(chat.lastMessage || null),
-          Number(chat.timestamp) || 0,
-          chat.profilePic || null
-        );
+        persistChat(id, chat);
       }
 
       for (const [chatId, items] of messageEntries) {
         if (!Array.isArray(items)) continue;
         for (const m of items) {
-          if (!m?.id) continue;
-          upsertMessageStmt.run(
-            m.id, id, chatId,
-            m.from || null, m.to || null,
-            toInt(m.fromMe),
-            m.body || '',
-            Number(m.timestamp) || 0,
-            m.type || null,
-            toInt(m.hasMedia),
-            jsonStringify(m.media || null),
-            Number(m.ack) || 0,
-            m.contactName || '',
-            jsonStringify(m.quotedMessage || null)
-          );
+          persistMessage(id, chatId, m);
         }
       }
     });
@@ -200,6 +245,7 @@ function clearPersistedStores(id) {
   }
 
   const tx = db.transaction(() => {
+    deleteMessageSearchForDeviceStmt.run(id);
     deleteMessagesForDeviceStmt.run(id);
     deleteChatsForDeviceStmt.run(id);
   });
@@ -251,6 +297,50 @@ function getWhatsAppState(id) {
   if (!devices.has(id)) return null;
   const d = devices.get(id);
   return { id: d.id, name: d.name, status: d.status, info: d.info, qr: d.qr, pairCode: d.pairCode, pairingPhone: d.pairingPhone };
+}
+
+function persistChat(id, chat) {
+  if (!chat?.id) return;
+  upsertChatStmt.run(
+    id, chat.id, chat.name || '',
+    toInt(chat.isGroup),
+    chat.phoneNumber || null,
+    chat.formattedPhoneNumber || null,
+    jsonStringify(chat.pipeline || null),
+    Number(chat.unreadCount) || 0,
+    jsonStringify(chat.lastMessage || null),
+    Number(chat.timestamp) || 0,
+    chat.profilePic || null
+  );
+}
+
+function persistMessage(id, chatId, m) {
+  if (!chatId || !m?.id) return;
+  upsertMessageStmt.run(
+    m.id, id, chatId,
+    m.from || null, m.to || null,
+    toInt(m.fromMe),
+    m.body || '',
+    Number(m.timestamp) || 0,
+    m.type || null,
+    toInt(m.hasMedia),
+    jsonStringify(m.media || null),
+    Number(m.ack) || 0,
+    m.contactName || '',
+    jsonStringify(m.quotedMessage || null)
+  );
+  deleteMessageSearchStmt.run(id, m.id);
+  if (String(m.body || '').trim()) {
+    insertMessageSearchStmt.run(m.id, id, chatId, m.body);
+  }
+}
+
+function persistChatAndMessage(id, chat, message) {
+  const tx = db.transaction(() => {
+    if (chat) persistChat(id, chat);
+    if (message) persistMessage(id, message.chatId, message);
+  });
+  tx();
 }
 
 function getAllDevicesState() {
@@ -317,6 +407,185 @@ function getMessagesStore(id) {
 
 function getChatsStore(id) {
   return devices.get(id)?.chatsStore || null;
+}
+
+function normalizePositiveInt(value, fallback, max = 500) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed <= 0) return fallback;
+  return Math.min(Math.floor(parsed), max);
+}
+
+function listChatsFromDatabase(deviceId, options = {}) {
+  const limit = normalizePositiveInt(options.limit, null, 500);
+  if (!limit) {
+    return selectChatsOrderedStmt.all(deviceId).map(rowToChat);
+  }
+
+  const page = normalizePositiveInt(options.page, 1, Number.MAX_SAFE_INTEGER);
+  const offset = (page - 1) * limit;
+  const rows = selectChatsPagedStmt.all(deviceId, limit, offset).map(rowToChat);
+  const total = Number(countChatsStmt.get(deviceId)?.total) || 0;
+  return {
+    data: rows,
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
+      hasPrev: page > 1,
+      hasNext: offset + rows.length < total
+    }
+  };
+}
+
+function listMessagesFromDatabase(deviceId, chatId, options = {}) {
+  const limit = normalizePositiveInt(options.limit, null, 500);
+  if (!limit) {
+    return selectChatMessagesStmt.all(deviceId, chatId).map(rowToMessage);
+  }
+
+  const page = normalizePositiveInt(options.page, 1, Number.MAX_SAFE_INTEGER);
+  const offset = (page - 1) * limit;
+  const rows = selectChatMessagesPagedStmt.all(deviceId, chatId, limit, offset)
+    .map(rowToMessage)
+    .reverse();
+  const total = Number(countChatMessagesStmt.get(deviceId, chatId)?.total) || 0;
+  return {
+    data: rows,
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
+      hasPrev: page > 1,
+      hasNext: offset + rows.length < total
+    }
+  };
+}
+
+function getRecentMessagesFromDatabase(deviceId, chatId, limit = 20) {
+  return selectRecentChatMessagesStmt
+    .all(deviceId, chatId, normalizePositiveInt(limit, 20, 100))
+    .map(rowToMessage)
+    .reverse();
+}
+
+function buildSearchSnippet(text, query) {
+  const source = String(text || '');
+  const normalizedSource = source.toLowerCase();
+  const normalizedQuery = String(query || '').trim().toLowerCase();
+  if (!source || !normalizedQuery) return null;
+  const matchIndex = normalizedSource.indexOf(normalizedQuery);
+  if (matchIndex === -1) return null;
+  const snippetStart = Math.max(0, matchIndex - 24);
+  const snippetEnd = Math.min(source.length, matchIndex + normalizedQuery.length + 36);
+  return `${snippetStart > 0 ? '...' : ''}${source.slice(snippetStart, snippetEnd).trim()}${snippetEnd < source.length ? '...' : ''}`;
+}
+
+function buildFtsQuery(query) {
+  const terms = String(query || '')
+    .toLowerCase()
+    .match(/[\p{L}\p{N}_]+/gu);
+  if (!terms?.length) return null;
+  return terms.map((term) => `${term.replace(/"/g, '""')}*`).join(' ');
+}
+
+function searchChatsFromDatabase(deviceId, query, limit = 100) {
+  const normalizedQuery = String(query || '').trim().toLowerCase();
+  if (!normalizedQuery) return listChatsFromDatabase(deviceId);
+  const like = `%${normalizedQuery}%`;
+  const resolvedLimit = normalizePositiveInt(limit, 100, 500);
+  const rowsByChatId = new Map();
+
+  for (const row of searchChatsStmt.all(deviceId, like, like, like, like, resolvedLimit)) {
+    rowsByChatId.set(row.chat_id, row);
+  }
+
+  const ftsQuery = buildFtsQuery(normalizedQuery);
+  if (ftsQuery) {
+    try {
+      for (const row of searchChatsByFtsStmt.all(deviceId, ftsQuery, resolvedLimit)) {
+        if (!rowsByChatId.has(row.chat_id)) rowsByChatId.set(row.chat_id, row);
+      }
+    } catch (error) {}
+  }
+
+  return Array.from(rowsByChatId.values())
+    .sort((a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0))
+    .slice(0, resolvedLimit)
+    .map((row) => {
+      const chat = rowToChat(row);
+      const snippetSource = row.matched_body || chat.lastMessage?.body || chat.name || chat.formattedPhoneNumber || chat.phoneNumber;
+      return {
+        ...chat,
+        searchMatch: { snippet: buildSearchSnippet(snippetSource, normalizedQuery) }
+      };
+    });
+}
+
+function getDashboardStatsFromDatabase(deviceIds, dateRange) {
+  const ids = Array.isArray(deviceIds) ? deviceIds : [];
+  if (ids.length === 0) {
+    return {
+      totalChats: 0,
+      unreadChats: 0,
+      totalMessagesReceived: 0,
+      totalMessagesSent: 0,
+      periodMessagesReceived: 0,
+      periodMessagesSent: 0,
+      newChatsInRange: 0,
+      activeChatsInRange: 0
+    };
+  }
+
+  const placeholders = ids.map(() => '?').join(',');
+  const chatStats = db.prepare(`
+    SELECT COUNT(*) AS total_chats,
+      SUM(CASE WHEN unread_count > 0 THEN 1 ELSE 0 END) AS unread_chats
+    FROM chats
+    WHERE device_id IN (${placeholders})
+  `).get(...ids);
+  const messageStats = db.prepare(`
+    SELECT
+      SUM(CASE WHEN from_me = 0 THEN 1 ELSE 0 END) AS total_received,
+      SUM(CASE WHEN from_me = 1 THEN 1 ELSE 0 END) AS total_sent,
+      SUM(CASE WHEN from_me = 0 AND timestamp BETWEEN ? AND ? THEN 1 ELSE 0 END) AS period_received,
+      SUM(CASE WHEN from_me = 1 AND timestamp BETWEEN ? AND ? THEN 1 ELSE 0 END) AS period_sent
+    FROM messages
+    WHERE device_id IN (${placeholders})
+  `).get(dateRange.startSec, dateRange.endSec, dateRange.startSec, dateRange.endSec, ...ids);
+  const activeChats = db.prepare(`
+    SELECT COUNT(*) AS total
+    FROM (
+      SELECT device_id, chat_id
+      FROM messages
+      WHERE device_id IN (${placeholders})
+        AND timestamp BETWEEN ? AND ?
+      GROUP BY device_id, chat_id
+    )
+  `).get(...ids, dateRange.startSec, dateRange.endSec);
+  const newChats = db.prepare(`
+    SELECT COUNT(*) AS total
+    FROM (
+      SELECT device_id, chat_id, MIN(timestamp) AS first_inbound
+      FROM messages
+      WHERE device_id IN (${placeholders})
+        AND from_me = 0
+      GROUP BY device_id, chat_id
+      HAVING first_inbound BETWEEN ? AND ?
+    )
+  `).get(...ids, dateRange.startSec, dateRange.endSec);
+
+  return {
+    totalChats: Number(chatStats?.total_chats) || 0,
+    unreadChats: Number(chatStats?.unread_chats) || 0,
+    totalMessagesReceived: Number(messageStats?.total_received) || 0,
+    totalMessagesSent: Number(messageStats?.total_sent) || 0,
+    periodMessagesReceived: Number(messageStats?.period_received) || 0,
+    periodMessagesSent: Number(messageStats?.period_sent) || 0,
+    newChatsInRange: Number(newChats?.total) || 0,
+    activeChatsInRange: Number(activeChats?.total) || 0
+  };
 }
 
 // Best-effort fallback for @lid contacts: the WA Web internal Store often
@@ -577,6 +846,7 @@ async function connectClient(id, options = {}) {
 
   client.on('message_ack', (msg, ack) => {
     const chatId = msg.fromMe ? msg.to : msg.from;
+    updateMessageAckStmt.run(ack, id, msg.id._serialized);
     const existingMsg = device.messagesStore.get(chatId)?.find(m => m.id === msg.id._serialized);
     if (existingMsg) {
       existingMsg.ack = ack;
@@ -600,7 +870,7 @@ async function connectClient(id, options = {}) {
     const next = Number(chat.unreadCount) || 0;
     if (existingChat.unreadCount === next) return;
     existingChat.unreadCount = next;
-    schedulePersistDeviceStores(id);
+    persistChat(id, existingChat);
     if (io) {
       io.emit('chat_updated', { deviceId: id, chat: existingChat });
     }
@@ -740,17 +1010,18 @@ async function handleIncomingMessage(deviceId, msg) {
   
   if (!messages.find(m => m.id === messageData.id)) {
     messages.push(messageData);
-    if (messages.length > 50000) messages.shift();
+    if (messages.length > 500) messages.shift();
   }
 
   const chat = await msg.getChat().catch(()=>null);
   const profilePicUrl = contact ? await device.client.getProfilePicUrl(contact.id._serialized).catch(() => null) : null;
   
+  let chatSummary = null;
   if (chat) {
     const existingChat = device.chatsStore.get(chatId) || null;
     const { phoneNumber, formattedPhoneNumber } = await resolveChatPhoneNumber(device.client, chatId, contact, chat.isGroup);
 
-    device.chatsStore.set(chatId, {
+    chatSummary = {
       id: chatId,
       name: chat.name || contactName,
       isGroup: chat.isGroup,
@@ -761,10 +1032,11 @@ async function handleIncomingMessage(deviceId, msg) {
       lastMessage: messageData,
       timestamp: msg.timestamp,
       profilePic: profilePicUrl
-    });
+    };
+    device.chatsStore.set(chatId, chatSummary);
   }
 
-  schedulePersistDeviceStores(deviceId);
+  persistChatAndMessage(deviceId, chatSummary || device.chatsStore.get(chatId), messageData);
 
   if (io) {
     io.emit('new_message', { deviceId, message: messageData });
@@ -806,7 +1078,8 @@ async function handleIncomingMessage(deviceId, msg) {
         if (autoResponder) {
           recordAutoResponse(autoResponder.id, deviceId, msg.from);
         } else if (aiChatbot) {
-          const chatHistory = (device.messagesStore.get(chatId) || []).filter((message) => message.id !== messageData.id);
+          const chatHistory = getRecentMessagesFromDatabase(deviceId, chatId, aiChatbot.historyCount || 20)
+            .filter((message) => message.id !== messageData.id);
           const aiReply = await generateAiReply(aiChatbot, msg.body, chatHistory);
           if (aiReply) {
             await msg.reply(aiReply);
@@ -895,5 +1168,10 @@ module.exports = {
   getChatsStore,
   refreshDevicesFromDatabase,
   persistDeviceStores,
+  listChatsFromDatabase,
+  listMessagesFromDatabase,
+  searchChatsFromDatabase,
+  getRecentMessagesFromDatabase,
+  getDashboardStatsFromDatabase,
   shutdownAll
 };

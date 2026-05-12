@@ -166,6 +166,13 @@ CREATE TABLE IF NOT EXISTS messages (
   FOREIGN KEY (device_id) REFERENCES devices(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_messages_chat ON messages(device_id, chat_id, timestamp);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS message_search USING fts5(
+  id UNINDEXED,
+  device_id UNINDEXED,
+  chat_id UNINDEXED,
+  body
+);
 `;
 
 function initSchema() {
