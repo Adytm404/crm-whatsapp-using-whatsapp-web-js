@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { BsEnvelope, BsList, BsPlus } from 'react-icons/bs';
+import { BsArrowRepeat, BsEnvelope, BsList, BsPlus } from 'react-icons/bs';
 import api from '../services/api';
 
 const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -28,14 +28,32 @@ const renderHighlightedText = (text, query) => {
   });
 };
 
-const ChatList = ({ chats, activeChat, activeDeviceId, onSelectChat, isMobile, toggleSidebar, onStartChat }) => {
+const ChatList = ({ chats, activeChat, activeDeviceId, onSelectChat, isMobile, toggleSidebar, onStartChat, onSwitchDevice }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [historySearchChats, setHistorySearchChats] = useState(null);
 
   const formatTime = (timestamp) => {
     if (!timestamp) return '';
     const date = new Date(timestamp * 1000);
-    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const now = new Date();
+
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const startOfDate = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+    const dayDiff = Math.round((startOfToday - startOfDate) / (1000 * 60 * 60 * 24));
+
+    if (dayDiff <= 0) {
+      return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    }
+    if (dayDiff === 1) {
+      return 'Kemarin';
+    }
+    if (dayDiff < 7) {
+      return date.toLocaleDateString('id-ID', { weekday: 'short' });
+    }
+    if (date.getFullYear() === now.getFullYear()) {
+      return date.toLocaleDateString('id-ID', { day: '2-digit', month: 'short' });
+    }
+    return date.toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit', year: '2-digit' });
   };
 
   const filteredChats = useMemo(() => {
@@ -108,6 +126,11 @@ const ChatList = ({ chats, activeChat, activeDeviceId, onSelectChat, isMobile, t
 
       <div style={styles.searchContainer}>
         <div style={styles.actionsRow}>
+          {isMobile && onSwitchDevice ? (
+            <button style={styles.switchBtn} onClick={onSwitchDevice} title="Switch device">
+              <BsArrowRepeat size={16} />
+            </button>
+          ) : null}
           <button style={styles.newChatBtn} onClick={onStartChat} title="New chat">
             <BsPlus size={18} />
           </button>
@@ -228,6 +251,18 @@ const styles = {
     border: '1px solid var(--border-color)',
     backgroundColor: '#fff',
     color: 'var(--brand-primary)',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    cursor: 'pointer'
+  },
+  switchBtn: {
+    width: '32px',
+    height: '32px',
+    borderRadius: '999px',
+    border: '1px solid var(--border-color)',
+    backgroundColor: '#fff',
+    color: 'var(--text-secondary)',
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',

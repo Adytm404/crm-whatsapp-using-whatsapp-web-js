@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import ChatList from '../components/ChatList';
 import ChatWindow from '../components/ChatWindow';
 import MessageInput from '../components/MessageInput';
-import { BsChatSquareDots, BsSearch, BsBell, BsGlobe, BsEnvelope, BsList, BsPhone, BsX } from 'react-icons/bs';
+import { BsChatSquareDots, BsSearch, BsBell, BsGlobe, BsEnvelope, BsList, BsPhone, BsArrowRepeat, BsX } from 'react-icons/bs';
 import api from '../services/api';
 import socket from '../services/socket';
 
@@ -11,7 +11,7 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
   const [chats, setChats] = useState([]);
   const [activeChatId, setActiveChatId] = useState(null);
   const [messages, setMessages] = useState([]);
-  const [loadingChats, setLoadingChats] = useState(false);
+  const [, setLoadingChats] = useState(false);
   const [replyTo, setReplyTo] = useState(null);
   const [chatTemplates, setChatTemplates] = useState([]);
   const [pipelines, setPipelines] = useState([]);
@@ -243,6 +243,7 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
   };
 
   const activeChat = chats.find(c => c.id === activeChatId);
+  const canSwitchDevice = devices.length > 1;
 
   // If no active device selected and there are multiple options, show selector
   if (!activeDeviceId && devices.length > 1) {
@@ -318,6 +319,7 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
           onSelectChat={setActiveChatId}
           isMobile={isMobile}
           toggleSidebar={toggleSidebar}
+          onSwitchDevice={canSwitchDevice ? () => setActiveDeviceId(null) : null}
           onStartChat={() => {
             setStartChatError('');
             setIsStartChatOpen(true);
@@ -344,8 +346,14 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
           </div>
 
           <div style={styles.topbarIcons}>
-            {devices.length > 1 && (
-              <button className="btn btn-outline hide-on-mobile" style={{ padding: '0.25rem 0.5rem', fontSize: '0.75rem' }} onClick={() => setActiveDeviceId(null)}>
+            {canSwitchDevice && !isMobile && (
+              <button
+                className="btn btn-outline hide-on-mobile"
+                style={styles.switchDeviceBtn}
+                onClick={() => setActiveDeviceId(null)}
+                title="Switch device"
+              >
+                <BsArrowRepeat size={13} />
                 {activeDevice.name} (Switch)
               </button>
             )}
@@ -371,6 +379,8 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
               onReply={setReplyTo}
               isMobile={isMobile}
               onBack={() => setActiveChatId(null)}
+              onOpenMenu={toggleSidebar}
+              onSwitchDevice={canSwitchDevice ? () => setActiveDeviceId(null) : null}
               pipelines={pipelines}
               onAssignPipeline={handleAssignPipeline}
               isAssigningPipeline={isAssigningPipeline}
@@ -522,6 +532,10 @@ const styles = {
     display: 'flex',
     alignItems: 'center',
     gap: '1.25rem'
+  },
+  switchDeviceBtn: {
+    padding: '0.25rem 0.5rem',
+    fontSize: '0.75rem'
   },
   iconBadgeBtn: {
     position: 'relative',

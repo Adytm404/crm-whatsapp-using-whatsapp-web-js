@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { BsCheckAll, BsCheck, BsReplyFill, BsArrowLeft, BsInfoCircle, BsX, BsFiles, BsCheckCircle } from 'react-icons/bs';
+import { BsCheckAll, BsCheck, BsReplyFill, BsArrowLeft, BsInfoCircle, BsX, BsFiles, BsCheckCircle, BsList, BsArrowRepeat } from 'react-icons/bs';
 
-const ChatWindow = ({ messages, chat, onReply, isMobile, onBack, pipelines = [], onAssignPipeline, isAssigningPipeline = false }) => {
+const ChatWindow = ({ messages, chat, onReply, isMobile, onBack, onOpenMenu, onSwitchDevice, pipelines = [], onAssignPipeline, isAssigningPipeline = false }) => {
   const scrollRef = useRef(null);
   const [hoveredMsgId, setHoveredMsgId] = useState(null);
   const [showInfoPanel, setShowInfoPanel] = useState(false);
@@ -95,9 +95,19 @@ const ChatWindow = ({ messages, chat, onReply, isMobile, onBack, pipelines = [],
       <div style={{ ...styles.header, justifyContent: 'space-between' }}>
         <div style={styles.headerInfo}>
           {isMobile && (
-            <button onClick={onBack} style={styles.backButton}>
-              <BsArrowLeft size={20} />
-            </button>
+            <div style={styles.mobileHeaderActions}>
+              <button onClick={onBack} style={styles.backButton} title="Back to chat list">
+                <BsArrowLeft size={20} />
+              </button>
+              <button onClick={onOpenMenu} style={styles.backButton} title="Open navigation">
+                <BsList size={20} />
+              </button>
+              {onSwitchDevice ? (
+                <button onClick={onSwitchDevice} style={styles.backButton} title="Switch device">
+                  <BsArrowRepeat size={18} />
+                </button>
+              ) : null}
+            </div>
           )}
           {chat.profilePic ? (
             <img src={chat.profilePic} alt={chat.name} style={styles.avatarImg} />
@@ -353,6 +363,11 @@ const styles = {
     display: 'flex',
     alignItems: 'center',
     gap: '1rem'
+  },
+  mobileHeaderActions: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '0.25rem'
   },
   backButton: {
     background: 'none',
