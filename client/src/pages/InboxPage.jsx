@@ -7,6 +7,8 @@ import { BsChatSquareDots, BsSearch, BsBell, BsGlobe, BsEnvelope, BsList, BsPhon
 import api from '../services/api';
 import socket from '../services/socket';
 
+const CHAT_PAGE_SIZE = 200;
+
 const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggleSidebar }) => {
   const [chats, setChats] = useState([]);
   const [activeChatId, setActiveChatId] = useState(null);
@@ -20,6 +22,8 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
   const [startChatError, setStartChatError] = useState('');
   const [isStartingChat, setIsStartingChat] = useState(false);
   const [isAssigningPipeline, setIsAssigningPipeline] = useState(false);
+  const [chatPagination, setChatPagination] = useState({ page: 1, hasNext: false });
+  const [isLoadingMoreChats, setIsLoadingMoreChats] = useState(false);
 
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -32,21 +36,42 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
 
   // Deep-link: /inbox?chatId=<id> selects that chat once it appears in the list.
   useEffect(() => {
+    let cancelled = false;
     const targetChatId = searchParams.get('chatId');
     if (!targetChatId) return;
     if (!activeDeviceId) return;
-    if (activeChatId === targetChatId) {
+
+    const clearDeepLink = () => {
       const next = new URLSearchParams(searchParams);
       next.delete('chatId');
       setSearchParams(next, { replace: true });
+    };
+
+    if (activeChatId === targetChatId) {
+      clearDeepLink();
       return;
     }
     if (chats.some((c) => c.id === targetChatId)) {
       setActiveChatId(targetChatId);
-      const next = new URLSearchParams(searchParams);
-      next.delete('chatId');
-      setSearchParams(next, { replace: true });
+      clearDeepLink();
+      return;
     }
+
+    api.get(`/chats/${encodeURIComponent(targetChatId)}?deviceId=${activeDeviceId}`)
+      .then((res) => {
+        if (cancelled) return;
+        const chat = res.data;
+        setChats((prev) => [chat, ...prev.filter((item) => item.id !== chat.id)]);
+        setActiveChatId(chat.id);
+        clearDeepLink();
+      })
+      .catch((error) => {
+        if (!cancelled) console.error('Error fetching deep-linked chat:', error);
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [searchParams, setSearchParams, activeDeviceId, activeChatId, chats]);
 
   useEffect(() => {
@@ -68,8 +93,7 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
 
     const handleChatsLoaded = (data) => {
       if (data.deviceId !== activeDeviceId) return;
-      setChats(data.chats.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0)));
-      setLoadingChats(false);
+      fetchChats(activeDeviceId);
     };
 
     const handleChatUpdated = (data) => {
@@ -137,12 +161,40 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
   const fetchChats = async (deviceId) => {
     try {
       setLoadingChats(true);
-      const res = await api.get(`/chats?deviceId=${deviceId}&limit=200&page=1`);
-      setChats(Array.isArray(res.data) ? res.data : res.data.data || []);
+      const res = await api.get(`/chats?deviceId=${deviceId}&limit=${CHAT_PAGE_SIZE}&page=1`);
+      const nextChats = Array.isArray(res.data) ? res.data : res.data.data || [];
+      setChats(nextChats);
+      setChatPagination(Array.isArray(res.data) ? { page: 1, hasNext: false } : {
+        page: res.data.pagination?.page || 1,
+        hasNext: Boolean(res.data.pagination?.hasNext)
+      });
       setLoadingChats(false);
     } catch (error) {
       console.error('Error fetching chats:', error);
       setLoadingChats(false);
+    }
+  };
+
+  const fetchMoreChats = async () => {
+    if (!activeDeviceId || isLoadingMoreChats || !chatPagination.hasNext) return;
+
+    try {
+      setIsLoadingMoreChats(true);
+      const nextPage = chatPagination.page + 1;
+      const res = await api.get(`/chats?deviceId=${activeDeviceId}&limit=${CHAT_PAGE_SIZE}&page=${nextPage}`);
+      const nextChats = Array.isArray(res.data) ? res.data : res.data.data || [];
+      setChats((prev) => {
+        const seen = new Set(prev.map((chat) => chat.id));
+        return [...prev, ...nextChats.filter((chat) => !seen.has(chat.id))];
+      });
+      setChatPagination(Array.isArray(res.data) ? { page: nextPage, hasNext: false } : {
+        page: res.data.pagination?.page || nextPage,
+        hasNext: Boolean(res.data.pagination?.hasNext)
+      });
+    } catch (error) {
+      console.error('Error fetching more chats:', error);
+    } finally {
+      setIsLoadingMoreChats(false);
     }
   };
 
@@ -324,6 +376,9 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
             setStartChatError('');
             setIsStartChatOpen(true);
           }}
+          hasMoreChats={chatPagination.hasNext}
+          isLoadingMoreChats={isLoadingMoreChats}
+          onLoadMoreChats={fetchMoreChats}
         />
       </div>
 

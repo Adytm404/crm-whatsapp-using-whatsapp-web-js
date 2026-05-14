@@ -1,6 +1,13 @@
 const path = require('path');
 const { Worker } = require('worker_threads');
-const { getAllDevicesState, getChatsStore, getMessagesStore, persistDeviceStores } = require('./whatsapp');
+const {
+  getAllDevicesState,
+  getChatsStore,
+  getChatFromDatabase,
+  getRecentMessagesFromDatabase,
+  listPipelineCandidatesFromDatabase,
+  updateChatPipelineInDatabase
+} = require('./whatsapp');
 const { getPipelines, findPipeline } = require('./pipelines');
 const { getAiSettings } = require('./aiSettings');
 
@@ -44,12 +51,6 @@ function getStatus() {
 }
 
 function collectDeviceTask(deviceId, targetPipelineId = null) {
-  const chatsStore = getChatsStore(deviceId);
-  const messagesStore = getMessagesStore(deviceId);
-  if (!chatsStore || !messagesStore) {
-    return { task: null, reason: 'device not connected or store not ready' };
-  }
-
   let pipeline = null;
   if (targetPipelineId) {
     pipeline = findPipeline(deviceId, targetPipelineId);
@@ -65,18 +66,13 @@ function collectDeviceTask(deviceId, targetPipelineId = null) {
   }
 
   const limit = Number(pipeline?.maxChats) > 0 ? Number(pipeline.maxChats) : MAX_CHATS_PER_DEVICE;
-  const candidates = Array.from(chatsStore.values())
-    .filter((chat) => !chat.isGroup)
-    .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
-    .slice(0, limit);
+  const candidates = listPipelineCandidatesFromDatabase(deviceId, limit);
 
   let skippedEmpty = 0;
   const chats = [];
 
   for (const chat of candidates) {
-    const stored = messagesStore.get(chat.id) || [];
-    let recentMessages = stored
-      .slice(-10)
+    let recentMessages = getRecentMessagesFromDatabase(deviceId, chat.id, 10)
       .map((m) => ({
         fromMe: Boolean(m.fromMe),
         body: String(m.body || '').slice(0, 500)
@@ -110,12 +106,11 @@ function collectDeviceTask(deviceId, targetPipelineId = null) {
 
 function applyResults(deviceId, pipeline, results) {
   const chatsStore = getChatsStore(deviceId);
-  if (!chatsStore) return 0;
 
   let updatedCount = 0;
   for (const result of results) {
     if (!result.stageId) continue;
-    const chat = chatsStore.get(result.chatId);
+    const chat = getChatFromDatabase(deviceId, result.chatId);
     if (!chat) continue;
 
     const stage = pipeline.stages.find((s) => s.id === result.stageId);
@@ -124,28 +119,23 @@ function applyResults(deviceId, pipeline, results) {
     const alreadySame = chat.pipeline?.pipelineId === pipeline.id && chat.pipeline?.stageId === stage.id;
     if (alreadySame) continue;
 
-    chatsStore.set(result.chatId, {
-      ...chat,
-      pipeline: {
-        pipelineId: pipeline.id,
-        pipelineName: pipeline.name,
-        stageId: stage.id,
-        stageName: stage.name,
-        stageColor: stage.color,
-        assignedAt: Date.now(),
-        assignedBy: 'auto'
-      }
+    const updatedChat = updateChatPipelineInDatabase(deviceId, result.chatId, {
+      pipelineId: pipeline.id,
+      pipelineName: pipeline.name,
+      stageId: stage.id,
+      stageName: stage.name,
+      stageColor: stage.color,
+      assignedAt: Date.now(),
+      assignedBy: 'auto'
     });
+    if (!updatedChat) continue;
+    if (chatsStore) chatsStore.set(result.chatId, updatedChat);
     updatedCount += 1;
 
     if (io) {
-      io.emit('chat_updated', { deviceId, chat: chatsStore.get(result.chatId) });
-      io.emit('pipeline_updated', { deviceId, chat: chatsStore.get(result.chatId), pipelineId: pipeline.id });
+      io.emit('chat_updated', { deviceId, chat: updatedChat });
+      io.emit('pipeline_updated', { deviceId, chat: updatedChat, pipelineId: pipeline.id });
     }
-  }
-
-  if (updatedCount > 0) {
-    persistDeviceStores(deviceId);
   }
   return updatedCount;
 }

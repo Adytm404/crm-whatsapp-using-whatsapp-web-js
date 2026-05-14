@@ -18,6 +18,7 @@ let io = null;
 const devices = new Map();
 
 const DATA_DIR = path.join(__dirname, 'data');
+const IN_MEMORY_CHAT_LIMIT = 500;
 
 const persistTimers = new Map();
 
@@ -29,21 +30,6 @@ const selectDevicesStmt = db.prepare('SELECT id, name, created_at FROM devices O
 const insertDeviceStmt = db.prepare('INSERT OR IGNORE INTO devices (id, name, created_at) VALUES (?, ?, ?)');
 const deleteDeviceStmt = db.prepare('DELETE FROM devices WHERE id = ?');
 
-const selectChatsStmt = db.prepare('SELECT * FROM chats WHERE device_id = ?');
-const selectRecentMessagesForDeviceStmt = db.prepare(`
-  SELECT *
-  FROM messages
-  WHERE device_id = ?
-    AND id IN (
-      SELECT id
-      FROM messages AS m2
-      WHERE m2.device_id = messages.device_id
-        AND m2.chat_id = messages.chat_id
-      ORDER BY timestamp DESC
-      LIMIT 50
-    )
-  ORDER BY chat_id, timestamp ASC
-`);
 const upsertChatStmt = db.prepare(`
   INSERT INTO chats (
     device_id, chat_id, name, is_group, phone_number, formatted_phone_number,
@@ -81,6 +67,9 @@ const selectRecentChatMessagesStmt = db.prepare('SELECT * FROM messages WHERE de
 const selectChatsOrderedStmt = db.prepare('SELECT * FROM chats WHERE device_id = ? ORDER BY timestamp DESC');
 const selectChatsPagedStmt = db.prepare('SELECT * FROM chats WHERE device_id = ? ORDER BY timestamp DESC LIMIT ? OFFSET ?');
 const countChatsStmt = db.prepare('SELECT COUNT(*) AS total FROM chats WHERE device_id = ?');
+const selectChatByIdStmt = db.prepare('SELECT * FROM chats WHERE device_id = ? AND chat_id = ?');
+const selectPipelineChatsStmt = db.prepare('SELECT * FROM chats WHERE device_id = ? AND pipeline_json IS NOT NULL');
+const updateChatPipelineStmt = db.prepare('UPDATE chats SET pipeline_json = ? WHERE device_id = ? AND chat_id = ?');
 const deleteMessageSearchStmt = db.prepare('DELETE FROM message_search WHERE device_id = ? AND id = ?');
 const insertMessageSearchStmt = db.prepare('INSERT INTO message_search (id, device_id, chat_id, body) VALUES (?, ?, ?, ?)');
 const countMessageSearchStmt = db.prepare('SELECT COUNT(*) AS total FROM message_search');
@@ -179,19 +168,9 @@ function loadPersistedStores(id) {
   const chatsStore = new Map();
   const messagesStore = new Map();
 
-  for (const row of selectChatsStmt.all(id)) {
+  for (const row of selectChatsPagedStmt.all(id, IN_MEMORY_CHAT_LIMIT, 0)) {
     const chat = rowToChat(row);
     chatsStore.set(chat.id, chat);
-  }
-
-  // Keep only a small recent in-memory window. SQLite is the source of truth
-  // for full history so startup cost does not grow with total message count.
-  for (const row of selectRecentMessagesForDeviceStmt.all(id)) {
-    const message = rowToMessage(row);
-    if (!messagesStore.has(message.chatId)) {
-      messagesStore.set(message.chatId, []);
-    }
-    messagesStore.get(message.chatId).push(message);
   }
 
   return { chatsStore, messagesStore };
@@ -364,7 +343,7 @@ async function refreshDevicesFromDatabase() {
         device.chatsStore = persisted.chatsStore;
         device.messagesStore = persisted.messagesStore;
         if (io) {
-          io.emit('chats_loaded', { deviceId: id, chats: Array.from(device.chatsStore.values()) });
+          io.emit('chats_loaded', { deviceId: id });
           emitDeviceStatus(id);
         }
       }
@@ -387,7 +366,7 @@ async function refreshDevicesFromDatabase() {
     device.chatsStore = persisted.chatsStore;
     device.messagesStore = persisted.messagesStore;
     if (io) {
-      io.emit('chats_loaded', { deviceId: deviceConfig.id, chats: Array.from(device.chatsStore.values()) });
+      io.emit('chats_loaded', { deviceId: deviceConfig.id });
       emitDeviceStatus(deviceConfig.id);
     }
   }
@@ -461,6 +440,74 @@ function listMessagesFromDatabase(deviceId, chatId, options = {}) {
       hasNext: offset + rows.length < total
     }
   };
+}
+
+function getChatFromDatabase(deviceId, chatId) {
+  const row = selectChatByIdStmt.get(deviceId, chatId);
+  return row ? rowToChat(row) : null;
+}
+
+function listPipelineChatsFromDatabase(deviceId, pipelineId = null) {
+  return selectPipelineChatsStmt
+    .all(deviceId)
+    .map(rowToChat)
+    .filter((chat) => !pipelineId || chat.pipeline?.pipelineId === pipelineId);
+}
+
+function buildPipelineSummariesFromDatabase(deviceId, pipelines) {
+  const counts = new Map();
+
+  for (const chat of listPipelineChatsFromDatabase(deviceId)) {
+    const pipelineId = chat.pipeline?.pipelineId;
+    const stageId = chat.pipeline?.stageId;
+    if (!pipelineId) continue;
+
+    const pipelineCounts = counts.get(pipelineId) || { total: 0, stages: new Map() };
+    pipelineCounts.total += 1;
+    if (stageId) {
+      pipelineCounts.stages.set(stageId, (pipelineCounts.stages.get(stageId) || 0) + 1);
+    }
+    counts.set(pipelineId, pipelineCounts);
+  }
+
+  return pipelines.map((pipeline) => {
+    const pipelineCounts = counts.get(pipeline.id) || { total: 0, stages: new Map() };
+    return {
+      ...pipeline,
+      totalContacts: pipelineCounts.total,
+      stages: pipeline.stages.map((stage) => ({
+        ...stage,
+        totalContacts: pipelineCounts.stages.get(stage.id) || 0
+      }))
+    };
+  });
+}
+
+function getPipelineBoardFromDatabase(deviceId, pipeline) {
+  const assignedChats = listPipelineChatsFromDatabase(deviceId, pipeline.id);
+  return {
+    pipeline,
+    columns: pipeline.stages.map((stage) => ({
+      ...stage,
+      contacts: assignedChats
+        .filter((chat) => chat.pipeline?.stageId === stage.id)
+        .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
+    }))
+  };
+}
+
+function listPipelineCandidatesFromDatabase(deviceId, limit = 200) {
+  const result = listChatsFromDatabase(deviceId, { limit, page: 1 });
+  const chats = Array.isArray(result) ? result : result.data || [];
+  return chats.filter((chat) => !chat.isGroup);
+}
+
+function updateChatPipelineInDatabase(deviceId, chatId, pipeline) {
+  const existingChat = getChatFromDatabase(deviceId, chatId);
+  if (!existingChat) return null;
+
+  updateChatPipelineStmt.run(jsonStringify(pipeline), deviceId, chatId);
+  return { ...existingChat, pipeline };
 }
 
 function getRecentMessagesFromDatabase(deviceId, chatId, limit = 20) {
@@ -813,9 +860,7 @@ async function connectClient(id, options = {}) {
     emitDeviceStatus(id);
     // Do not bulk-load old WhatsApp history on connect. The DB is the source
     // for existing CRM data; new chats/messages are captured from live events.
-    if (io) {
-      io.emit('chats_loaded', { deviceId: id, chats: Array.from(device.chatsStore.values()) });
-    }
+    if (io) io.emit('chats_loaded', { deviceId: id });
   });
 
   client.on('authenticated', () => {
@@ -1128,6 +1173,11 @@ module.exports = {
   listChatsFromDatabase,
   listMessagesFromDatabase,
   searchChatsFromDatabase,
+  getChatFromDatabase,
+  buildPipelineSummariesFromDatabase,
+  getPipelineBoardFromDatabase,
+  listPipelineCandidatesFromDatabase,
+  updateChatPipelineInDatabase,
   getRecentMessagesFromDatabase,
   getDashboardStatsFromDatabase,
   shutdownAll

@@ -28,7 +28,19 @@ const renderHighlightedText = (text, query) => {
   });
 };
 
-const ChatList = ({ chats, activeChat, activeDeviceId, onSelectChat, isMobile, toggleSidebar, onStartChat, onSwitchDevice }) => {
+const ChatList = ({
+  chats,
+  activeChat,
+  activeDeviceId,
+  onSelectChat,
+  isMobile,
+  toggleSidebar,
+  onStartChat,
+  onSwitchDevice,
+  hasMoreChats,
+  isLoadingMoreChats,
+  onLoadMoreChats
+}) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [historySearchChats, setHistorySearchChats] = useState(null);
 
@@ -160,55 +172,69 @@ const ChatList = ({ chats, activeChat, activeDeviceId, onSelectChat, isMobile, t
             <p style={styles.emptyText}>No chats match "{searchQuery}"</p>
           </div>
         ) : (
-          displayedChats.map(chat => (
-            <div
-              key={chat.id}
-              style={{
-                ...styles.chatItem,
-                ...(activeChat === chat.id ? styles.activeChatItem : {})
-              }}
-              onClick={() => onSelectChat(chat.id)}
-            >
-              <div style={styles.avatar}>
-                {chat.profilePic ? (
-                  <img src={chat.profilePic} alt={chat.name} style={styles.avatarImg} />
-                ) : (
-                  <div style={styles.avatarPlaceholder}>
-                    {chat.name.charAt(0).toUpperCase()}
-                  </div>
-                )}
-              </div>
-
-              <div style={styles.chatInfo}>
-                <div style={styles.chatHeader}>
-                  <h4 style={{ ...styles.chatName, ...(chat.unreadCount > 0 ? { fontWeight: 600 } : {}) }}>{chat.name}</h4>
-                  <span style={styles.chatTime}>
-                    {formatTime(chat.timestamp)}
-                  </span>
-                </div>
-
-                <div style={styles.lastMessageContainer}>
-                  <div style={styles.lastMessageBlock}>
-                    <p style={{
-                      ...styles.lastMessage,
-                      ...(chat.unreadCount > 0 ? { color: 'var(--text-primary)', fontWeight: 500 } : {})
-                    }}>
-                      {chat.lastMessage?.hasMedia && !chat.searchMatch?.snippet ? '📷 ' : ''}
-                      {renderHighlightedText(getPreviewText(chat), searchQuery)}
-                    </p>
-                    {chat.pipeline?.pipelineName ? (
-                      <span style={{ ...styles.pipelineBadge, backgroundColor: chat.pipeline.stageColor || '#e2e8f0' }}>
-                        {chat.pipeline.pipelineName} • {chat.pipeline.stageName}
-                      </span>
-                    ) : null}
-                  </div>
-                  {chat.unreadCount > 0 && (
-                    <div style={styles.unreadBadge}>{chat.unreadCount}</div>
+          <>
+            {displayedChats.map(chat => (
+              <div
+                key={chat.id}
+                style={{
+                  ...styles.chatItem,
+                  ...(activeChat === chat.id ? styles.activeChatItem : {})
+                }}
+                onClick={() => onSelectChat(chat.id)}
+              >
+                <div style={styles.avatar}>
+                  {chat.profilePic ? (
+                    <img src={chat.profilePic} alt={chat.name} style={styles.avatarImg} />
+                  ) : (
+                    <div style={styles.avatarPlaceholder}>
+                      {chat.name.charAt(0).toUpperCase()}
+                    </div>
                   )}
                 </div>
+
+                <div style={styles.chatInfo}>
+                  <div style={styles.chatHeader}>
+                    <h4 style={{ ...styles.chatName, ...(chat.unreadCount > 0 ? { fontWeight: 600 } : {}) }}>{chat.name}</h4>
+                    <span style={styles.chatTime}>
+                      {formatTime(chat.timestamp)}
+                    </span>
+                  </div>
+
+                  <div style={styles.lastMessageContainer}>
+                    <div style={styles.lastMessageBlock}>
+                      <p style={{
+                        ...styles.lastMessage,
+                        ...(chat.unreadCount > 0 ? { color: 'var(--text-primary)', fontWeight: 500 } : {})
+                      }}>
+                        {chat.lastMessage?.hasMedia && !chat.searchMatch?.snippet ? '📷 ' : ''}
+                        {renderHighlightedText(getPreviewText(chat), searchQuery)}
+                      </p>
+                      {chat.pipeline?.pipelineName ? (
+                        <span style={{ ...styles.pipelineBadge, backgroundColor: chat.pipeline.stageColor || '#e2e8f0' }}>
+                          {chat.pipeline.pipelineName} • {chat.pipeline.stageName}
+                        </span>
+                      ) : null}
+                    </div>
+                    {chat.unreadCount > 0 && (
+                      <div style={styles.unreadBadge}>{chat.unreadCount}</div>
+                    )}
+                  </div>
+                </div>
               </div>
-            </div>
-          ))
+            ))}
+            {!searchQuery.trim() && hasMoreChats ? (
+              <div style={styles.loadMoreContainer}>
+                <button
+                  type="button"
+                  style={styles.loadMoreButton}
+                  disabled={isLoadingMoreChats}
+                  onClick={onLoadMoreChats}
+                >
+                  {isLoadingMoreChats ? 'Loading...' : 'Load more chats'}
+                </button>
+              </div>
+            ) : null}
+          </>
         )}
       </div>
     </div>
@@ -298,6 +324,20 @@ const styles = {
     cursor: 'pointer',
     borderBottom: '1px solid var(--border-color)',
     transition: 'background-color 0.2s',
+  },
+  loadMoreContainer: {
+    padding: '0.875rem 1.25rem',
+    borderBottom: '1px solid var(--border-color)'
+  },
+  loadMoreButton: {
+    width: '100%',
+    padding: '0.625rem 0.75rem',
+    borderRadius: '6px',
+    border: '1px solid var(--border-color)',
+    backgroundColor: '#fff',
+    color: 'var(--text-secondary)',
+    fontSize: '0.8125rem',
+    cursor: 'pointer'
   },
   activeChatItem: {
     backgroundColor: 'var(--bg-secondary)',

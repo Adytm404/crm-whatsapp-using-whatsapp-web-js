@@ -7,6 +7,7 @@ const {
   getMessagesStore,
   getChatsStore,
   persistDeviceStores,
+  getChatFromDatabase,
   listChatsFromDatabase,
   listMessagesFromDatabase,
   searchChatsFromDatabase
@@ -166,6 +167,22 @@ router.post('/start', async (req, res) => {
     res.json(chatSummary);
   } catch (error) {
     console.error('Error starting chat:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// GET /api/chats/:chatId - Get one stored chat by id
+router.get('/:chatId', (req, res) => {
+  try {
+    const deviceId = req.query.deviceId;
+    if (!deviceId) return res.status(400).json({ error: 'deviceId is required' });
+
+    const chat = getChatFromDatabase(deviceId, req.params.chatId);
+    if (!chat) return res.status(404).json({ error: 'Chat not found' });
+
+    res.json(chat);
+  } catch (error) {
+    console.error('Error getting chat:', error);
     res.status(500).json({ error: error.message });
   }
 });

@@ -1,5 +1,11 @@
 const express = require('express');
-const { getChatsStore, persistDeviceStores } = require('../whatsapp');
+const {
+  getChatsStore,
+  getChatFromDatabase,
+  buildPipelineSummariesFromDatabase,
+  getPipelineBoardFromDatabase,
+  updateChatPipelineInDatabase
+} = require('../whatsapp');
 const { DEFAULT_STAGES, getPipelines, createPipeline, updatePipeline, findPipeline } = require('../pipelines');
 
 const router = express.Router();
@@ -8,27 +14,12 @@ function getDeviceId(req) {
   return req.query.deviceId || req.body.deviceId;
 }
 
-function buildPipelineSummary(pipeline, chats) {
-  const assignedChats = chats.filter((chat) => chat.pipeline?.pipelineId === pipeline.id);
-
-  return {
-    ...pipeline,
-    totalContacts: assignedChats.length,
-    stages: pipeline.stages.map((stage) => ({
-      ...stage,
-      totalContacts: assignedChats.filter((chat) => chat.pipeline?.stageId === stage.id).length
-    }))
-  };
-}
-
 router.get('/', (req, res) => {
   try {
     const deviceId = req.query.deviceId;
     if (!deviceId) return res.status(400).json({ error: 'deviceId is required' });
 
-    const chatsStore = getChatsStore(deviceId);
-    const chats = chatsStore ? Array.from(chatsStore.values()) : [];
-    const pipelines = getPipelines(deviceId).map((pipeline) => buildPipelineSummary(pipeline, chats));
+    const pipelines = buildPipelineSummariesFromDatabase(deviceId, getPipelines(deviceId));
     res.json(pipelines);
   } catch (error) {
     console.error('Error fetching pipelines:', error);
@@ -87,19 +78,7 @@ router.get('/board', (req, res) => {
       return res.status(404).json({ error: 'Pipeline not found' });
     }
 
-    const chatsStore = getChatsStore(deviceId);
-    const chats = chatsStore ? Array.from(chatsStore.values()) : [];
-    const assignedChats = chats.filter((chat) => chat.pipeline?.pipelineId === pipeline.id);
-
-    res.json({
-      pipeline,
-      columns: pipeline.stages.map((stage) => ({
-        ...stage,
-        contacts: assignedChats
-          .filter((chat) => chat.pipeline?.stageId === stage.id)
-          .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
-      }))
-    });
+    res.json(getPipelineBoardFromDatabase(deviceId, pipeline));
   } catch (error) {
     console.error('Error fetching pipeline board:', error);
     res.status(500).json({ error: error.message });
@@ -114,12 +93,7 @@ router.patch('/assign', (req, res) => {
     if (!deviceId) return res.status(400).json({ error: 'deviceId is required' });
     if (!chatId) return res.status(400).json({ error: 'chatId is required' });
 
-    const chatsStore = getChatsStore(deviceId);
-    if (!chatsStore) {
-      return res.status(400).json({ error: 'Chat store not found for device' });
-    }
-
-    const existingChat = chatsStore.get(chatId);
+    const existingChat = getChatFromDatabase(deviceId, chatId);
     if (!existingChat) {
       return res.status(404).json({ error: 'Chat not found' });
     }
@@ -146,13 +120,9 @@ router.patch('/assign', (req, res) => {
       };
     }
 
-    const updatedChat = {
-      ...existingChat,
-      pipeline: nextPipeline
-    };
-
-    chatsStore.set(chatId, updatedChat);
-    persistDeviceStores(deviceId);
+    const updatedChat = updateChatPipelineInDatabase(deviceId, chatId, nextPipeline);
+    const chatsStore = getChatsStore(deviceId);
+    if (chatsStore) chatsStore.set(chatId, updatedChat);
 
     const io = req.app.get('io');
     if (io) {
