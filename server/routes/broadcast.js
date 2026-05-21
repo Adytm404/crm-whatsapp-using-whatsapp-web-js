@@ -1,8 +1,8 @@
 const express = require('express');
 const multer = require('multer');
 const path = require('path');
-const { MessageMedia } = require('whatsapp-web.js');
 const { getClient, getChatsStore } = require('../whatsapp');
+const { getProviderName, sendText, sendTemplate, sendMedia } = require('../providers');
 const {
   extractDigits,
   extractPhoneNumbersFromText,
@@ -241,13 +241,25 @@ router.post('/send', upload.single('file'), async (req, res) => {
     const deviceId = req.query.deviceId || req.body.deviceId;
     if (!deviceId) return res.status(400).json({ error: 'deviceId is required' });
 
-    const client = getClient(deviceId);
-    if (!client) {
+    const provider = getProviderName(deviceId);
+    if (provider === 'instagram') {
+      return res.status(400).json({ error: 'Broadcast is not available for Instagram devices' });
+    }
+    const client = provider === 'web' ? getClient(deviceId) : null;
+    if (provider === 'web' && !client) {
       return res.status(400).json({ error: 'WhatsApp not connected' });
     }
 
     const { numbers, message, delayMin, delayMax, enableTyping } = req.body;
     const file = req.file;
+    let template = null;
+    if (req.body.template) {
+      try {
+        template = typeof req.body.template === 'string' ? JSON.parse(req.body.template) : req.body.template;
+      } catch (_error) {
+        return res.status(400).json({ error: 'Invalid template payload' });
+      }
+    }
 
     const numberList = JSON.parse(numbers);
     if (!numberList || numberList.length === 0) {
@@ -278,6 +290,7 @@ router.post('/send', upload.single('file'), async (req, res) => {
       broadcastId,
       numberList,
       message,
+      template,
       file,
       delayMin: parseInt(delayMin) || 3,
       delayMax: parseInt(delayMax) || 7,
@@ -312,6 +325,9 @@ router.get('/import-session', async (req, res) => {
     if (!deviceId) return res.status(400).json({ error: 'deviceId is required' });
 
     const client = getClient(deviceId);
+    if (getProviderName(deviceId) !== 'web') {
+      return res.status(400).json({ error: 'Session import is only available for unofficial WhatsApp Web devices' });
+    }
     if (!client) {
       return res.status(400).json({ error: 'WhatsApp not connected' });
     }
@@ -330,6 +346,9 @@ router.get('/import-session-debug', async (req, res) => {
     if (!deviceId) return res.status(400).json({ error: 'deviceId is required' });
 
     const client = getClient(deviceId);
+    if (getProviderName(deviceId) !== 'web') {
+      return res.status(400).json({ error: 'Session import debug is only available for unofficial WhatsApp Web devices' });
+    }
     if (!client) {
       return res.status(400).json({ error: 'WhatsApp not connected' });
     }
@@ -367,6 +386,18 @@ function normalizeChatId(input) {
   };
 }
 
+function serializeBroadcastError(error) {
+  return {
+    message: error?.message || String(error),
+    name: error?.name || 'Error',
+    status: error?.status || null,
+    code: error?.code || null,
+    subcode: error?.subcode || null,
+    type: error?.type || null,
+    fbtraceId: error?.fbtraceId || null
+  };
+}
+
 // GET /api/broadcast/status/:id
 router.get('/status/:id', (req, res) => {
   const broadcast = activeBroadcasts.get(req.params.id);
@@ -383,19 +414,17 @@ router.get('/history', (req, res) => {
   res.json(history);
 });
 
-async function processBroadcast({ broadcastId, numberList, message, file, delayMin, delayMax, enableTyping, client, io, deviceId, broadcastState }) {
-  let media = null;
-  if (file) {
-    media = MessageMedia.fromFilePath(file.path);
-  }
+async function processBroadcast({ broadcastId, numberList, message, template, file, delayMin, delayMax, enableTyping, client, io, deviceId, broadcastState }) {
+  const provider = getProviderName(deviceId);
 
   for (let i = 0; i < numberList.length; i++) {
+    let currentResult = null;
     try {
       const { digits, chatId: fallbackChatId } = normalizeChatId(numberList[i]);
-      let chatId = fallbackChatId;
+      let chatId = provider === 'cloud' ? digits : fallbackChatId;
 
-    try {
-        if (!isDirectChatId(numberList[i])) {
+      try {
+        if (provider === 'web' && !isDirectChatId(numberList[i])) {
           // Use canonical WA ID when available, but don't block sending on lookup failures.
           const registered = await client.getNumberId(digits);
           if (registered && registered._serialized) {
@@ -406,7 +435,7 @@ async function processBroadcast({ broadcastId, numberList, message, file, delayM
         console.warn(`Broadcast lookup fallback for ${digits}:`, checkErr.message);
       }
 
-      if (enableTyping) {
+      if (provider === 'web' && enableTyping) {
         try {
           const chat = await client.getChatById(chatId);
           await chat.sendStateTyping();
@@ -419,29 +448,49 @@ async function processBroadcast({ broadcastId, numberList, message, file, delayM
         }
       }
 
-      if (media) {
-        await client.sendMessage(chatId, media, { caption: message || '' });
+      if (template && provider === 'cloud') {
+        console.log(`[broadcast:${broadcastId}] sending template`, {
+          deviceId,
+          number: numberList[i],
+          to: chatId,
+          template: template.name || template.templateName || template.template?.name || null,
+          language: template.language || template.languageCode || template.template?.language?.code || null
+        });
+        await sendTemplate(deviceId, chatId, template);
+      } else if (file) {
+        await sendMedia(deviceId, chatId, file.path, { caption: message || '', mimetype: file.mimetype });
       } else {
-        await client.sendMessage(chatId, message);
+        await sendText(deviceId, chatId, message, { enableTyping });
       }
 
       broadcastState.sent++;
       broadcastState.pending--;
-      broadcastState.results.push({
+      currentResult = {
         number: numberList[i],
         status: 'sent',
         timestamp: Date.now()
-      });
+      };
+      broadcastState.results.push(currentResult);
 
     } catch (error) {
+      const errorDetails = serializeBroadcastError(error);
+      console.error(`[broadcast:${broadcastId}] failed`, {
+        deviceId,
+        provider,
+        number: numberList[i],
+        template: template?.name || template?.templateName || template?.template?.name || null,
+        error: errorDetails
+      });
       broadcastState.failed++;
       broadcastState.pending--;
-      broadcastState.results.push({
+      currentResult = {
         number: numberList[i],
         status: 'failed',
         error: error.message,
+        errorDetails,
         timestamp: Date.now()
-      });
+      };
+      broadcastState.results.push(currentResult);
     }
 
     // Emit progress
@@ -452,7 +501,8 @@ async function processBroadcast({ broadcastId, numberList, message, file, delayM
       failed: broadcastState.failed,
       pending: broadcastState.pending,
       total: broadcastState.total,
-      currentNumber: numberList[i]
+      currentNumber: numberList[i],
+      lastResult: currentResult
     });
 
     // Delay between messages

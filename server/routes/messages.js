@@ -1,18 +1,14 @@
 const express = require('express');
 const multer = require('multer');
 const path = require('path');
-const { MessageMedia } = require('whatsapp-web.js');
 const {
-  getClient,
   getMessagesStore,
-  getChatsStore,
-  persistDeviceStores,
   getChatFromDatabase,
   listChatsFromDatabase,
   listMessagesFromDatabase,
   searchChatsFromDatabase
 } = require('../whatsapp');
-const { resolveWhatsAppContactNumber, formatPhoneNumber, normalizeAnyPhoneCandidate } = require('../phoneNumbers');
+const { startChat, sendText, sendTemplate, sendMedia } = require('../providers');
 
 const router = express.Router();
 
@@ -31,49 +27,6 @@ const upload = multer({
   storage,
   limits: { fileSize: 64 * 1024 * 1024 } // 64MB limit
 });
-
-async function buildChatSummary(client, chatId, contact, existingChat = null) {
-  let profilePic = existingChat?.profilePic || null;
-  if (!profilePic && contact?.id?._serialized) {
-    profilePic = await client.getProfilePicUrl(contact.id._serialized).catch(() => null);
-  }
-
-  let formattedPhoneNumber = null;
-  if (contact?.getFormattedNumber) {
-    try {
-      formattedPhoneNumber = await contact.getFormattedNumber();
-    } catch (e) {}
-  }
-  if (!formattedPhoneNumber) {
-    try {
-      formattedPhoneNumber = await client.getFormattedNumber(chatId);
-    } catch (e) {}
-  }
-
-  const phoneNumber = resolveWhatsAppContactNumber({
-    chatId,
-    contactNumber: contact?.number,
-    formattedNumber: formattedPhoneNumber,
-    textValues: [contact?.pushname, contact?.name, contact?.shortName, contact?.verifiedName, existingChat?.name]
-  }) || normalizeAnyPhoneCandidate(contact?.number)
-    || normalizeAnyPhoneCandidate(formattedPhoneNumber)
-    || normalizeAnyPhoneCandidate(contact?.id?.user)
-    || normalizeAnyPhoneCandidate(chatId);
-  const displayName = contact?.pushname || contact?.name || existingChat?.name || (phoneNumber ? `+${phoneNumber}` : chatId);
-
-  return {
-    id: chatId,
-    name: displayName,
-    isGroup: false,
-    phoneNumber,
-    formattedPhoneNumber: formatPhoneNumber(phoneNumber),
-    pipeline: existingChat?.pipeline || null,
-    unreadCount: existingChat?.unreadCount || 0,
-    lastMessage: existingChat?.lastMessage || null,
-    timestamp: existingChat?.timestamp || 0,
-    profilePic
-  };
-}
 
 function normalizeSearchValue(value) {
   return String(value || '').toLowerCase();
@@ -117,53 +70,7 @@ router.post('/start', async (req, res) => {
     const deviceId = req.query.deviceId || req.body.deviceId;
     if (!deviceId) return res.status(400).json({ error: 'deviceId is required' });
 
-    const client = getClient(deviceId);
-    const chatsStore = getChatsStore(deviceId);
-    const messagesStore = getMessagesStore(deviceId);
-    if (!client || !chatsStore || !messagesStore) {
-      return res.status(400).json({ error: 'WhatsApp not connected' });
-    }
-
-    const digits = extractDigits(req.body.number);
-    if (!digits) {
-      return res.status(400).json({ error: 'Invalid WhatsApp number' });
-    }
-
-    let chatId = `${digits}@c.us`;
-    try {
-      const registered = await client.getNumberId(digits);
-      if (registered?._serialized) {
-        chatId = registered._serialized;
-      }
-    } catch (e) {}
-
-    let contact = null;
-    let existingChat = chatsStore.get(chatId) || null;
-
-    try {
-      const chat = await client.getChatById(chatId);
-      contact = await chat.getContact().catch(() => null);
-      existingChat = {
-        ...existingChat,
-        unreadCount: chat.unreadCount || 0,
-        lastMessage: existingChat?.lastMessage || (chat.lastMessage ? {
-          body: chat.lastMessage.body,
-          timestamp: chat.lastMessage.timestamp,
-          fromMe: chat.lastMessage.fromMe,
-          type: chat.lastMessage.type,
-          hasMedia: chat.lastMessage.hasMedia
-        } : null),
-        timestamp: existingChat?.timestamp || chat.lastMessage?.timestamp || 0
-      };
-    } catch (e) {}
-
-    const chatSummary = await buildChatSummary(client, chatId, contact, existingChat);
-    chatsStore.set(chatId, chatSummary);
-    if (!messagesStore.has(chatId)) {
-      messagesStore.set(chatId, []);
-    }
-    persistDeviceStores(deviceId);
-
+    const chatSummary = await startChat(deviceId, req.body.number);
     res.json(chatSummary);
   } catch (error) {
     console.error('Error starting chat:', error);
@@ -222,44 +129,35 @@ router.post('/:chatId/send', async (req, res) => {
     const deviceId = req.query.deviceId || req.body.deviceId;
     if (!deviceId) return res.status(400).json({ error: 'deviceId is required' });
 
-    const client = getClient(deviceId);
-    if (!client) {
-      return res.status(400).json({ error: 'WhatsApp not connected' });
-    }
-
     const { chatId } = req.params;
     const { message, quotedMessageId } = req.body;
-
-    // Simulate typing
-    const chat = await client.getChatById(chatId);
-    await chat.sendStateTyping();
-
-    // Small delay for typing effect
-    await new Promise(resolve => setTimeout(resolve, 1000));
-    await chat.clearState();
-
-    let sentMsg;
-    if (quotedMessageId) {
-      try {
-        const quotedMsg = await client.getMessageById(quotedMessageId);
-        if (quotedMsg) {
-          sentMsg = await quotedMsg.reply(message);
-        }
-      } catch (e) {
-        console.error('Error finding quoted message:', e.message);
-      }
-    }
-
-    if (!sentMsg) {
-      sentMsg = await client.sendMessage(chatId, message);
-    }
+    const sentMsg = await sendText(deviceId, chatId, message, { quotedMessageId });
 
     res.json({
       success: true,
-      messageId: sentMsg.id._serialized
+      messageId: sentMsg?.id?._serialized || sentMsg?.messages?.[0]?.id || sentMsg?.id || null
     });
   } catch (error) {
     console.error('Error sending message:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// POST /api/chats/:chatId/send-template - Send official WhatsApp template message
+router.post('/:chatId/send-template', async (req, res) => {
+  try {
+    const deviceId = req.query.deviceId || req.body.deviceId;
+    if (!deviceId) return res.status(400).json({ error: 'deviceId is required' });
+
+    const { chatId } = req.params;
+    const sentMsg = await sendTemplate(deviceId, chatId, req.body.template || req.body);
+
+    res.json({
+      success: true,
+      messageId: sentMsg?.messages?.[0]?.id || sentMsg?.id || null
+    });
+  } catch (error) {
+    console.error('Error sending template message:', error);
     res.status(500).json({ error: error.message });
   }
 });
@@ -270,11 +168,6 @@ router.post('/:chatId/send-media', upload.single('file'), async (req, res) => {
     const deviceId = req.query.deviceId || req.body.deviceId;
     if (!deviceId) return res.status(400).json({ error: 'deviceId is required' });
 
-    const client = getClient(deviceId);
-    if (!client) {
-      return res.status(400).json({ error: 'WhatsApp not connected' });
-    }
-
     const { chatId } = req.params;
     const { caption, quotedMessageId } = req.body;
     const file = req.file;
@@ -283,35 +176,11 @@ router.post('/:chatId/send-media', upload.single('file'), async (req, res) => {
       return res.status(400).json({ error: 'No file provided' });
     }
 
-    const media = MessageMedia.fromFilePath(file.path);
-
-    // Simulate typing
-    const chat = await client.getChatById(chatId);
-    await chat.sendStateTyping();
-    await new Promise(resolve => setTimeout(resolve, 500));
-    await chat.clearState();
-
-    const options = { caption: caption || '' };
-
-    let sentMsg;
-    if (quotedMessageId) {
-      try {
-        const quotedMsg = await client.getMessageById(quotedMessageId);
-        if (quotedMsg) {
-          sentMsg = await quotedMsg.reply(media, chatId, options);
-        }
-      } catch (e) {
-        console.error('Error finding quoted message:', e.message);
-      }
-    }
-
-    if (!sentMsg) {
-      sentMsg = await client.sendMessage(chatId, media, options);
-    }
+    const sentMsg = await sendMedia(deviceId, chatId, file.path, { caption, quotedMessageId, mimetype: file.mimetype });
 
     res.json({
       success: true,
-      messageId: sentMsg.id._serialized
+      messageId: sentMsg?.id?._serialized || sentMsg?.messages?.[0]?.id || sentMsg?.id || null
     });
   } catch (error) {
     console.error('Error sending media:', error);

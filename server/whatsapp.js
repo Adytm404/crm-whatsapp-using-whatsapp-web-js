@@ -5,6 +5,7 @@ const fs = require('fs');
 const { db, jsonStringify, jsonParse, toInt, fromInt } = require('./db');
 const { findMatchingAutoResponder, recordAutoResponse } = require('./autoResponder');
 const { findMatchingAiChatbot, generateAiReply } = require('./aiChatbots');
+const { getDeviceCredential, deleteDeviceCredential } = require('./deviceCredentials');
 const {
   resolveWhatsAppContactNumber,
   formatPhoneNumber,
@@ -26,9 +27,10 @@ if (!fs.existsSync(DATA_DIR)) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
 }
 
-const selectDevicesStmt = db.prepare('SELECT id, name, created_at FROM devices ORDER BY created_at ASC');
-const insertDeviceStmt = db.prepare('INSERT OR IGNORE INTO devices (id, name, created_at) VALUES (?, ?, ?)');
+const selectDevicesStmt = db.prepare('SELECT id, name, created_at, provider FROM devices ORDER BY created_at ASC');
+const insertDeviceStmt = db.prepare('INSERT OR IGNORE INTO devices (id, name, created_at, provider) VALUES (?, ?, ?, ?)');
 const deleteDeviceStmt = db.prepare('DELETE FROM devices WHERE id = ?');
+const selectDeviceProviderStmt = db.prepare('SELECT provider FROM devices WHERE id = ?');
 
 const upsertChatStmt = db.prepare(`
   INSERT INTO chats (
@@ -152,12 +154,17 @@ function loadConfiguredDevices() {
   return selectDevicesStmt.all().map((row) => ({
     id: row.id,
     name: row.name,
-    createdAt: row.created_at
+    createdAt: row.created_at,
+    provider: normalizeProvider(row.provider)
   }));
 }
 
-function upsertDevice(id, name) {
-  insertDeviceStmt.run(id, name, Date.now());
+function normalizeProvider(value) {
+  return ['cloud', 'instagram'].includes(value) ? value : 'web';
+}
+
+function upsertDevice(id, name, provider = 'web') {
+  insertDeviceStmt.run(id, name, Date.now(), normalizeProvider(provider));
 }
 
 function removeDeviceRow(id) {
@@ -236,11 +243,11 @@ async function initWhatsApp(socketIO) {
   
   const configured = loadConfiguredDevices();
   for (const config of configured) {
-    createDeviceInstance(config.id, config.name);
+    createDeviceInstance(config.id, config.name, config.provider);
   }
 }
 
-function createDeviceInstance(id, name) {
+function createDeviceInstance(id, name, provider = 'web') {
   if (devices.has(id)) {
     return devices.get(id);
   }
@@ -250,6 +257,7 @@ function createDeviceInstance(id, name) {
   const newDevice = {
     id,
     name,
+    provider: normalizeProvider(provider),
     client: null,
     status: 'disconnected', // disconnected, qr_pending, pair_pending, connected, connecting, authenticated, auth_failure
     info: null,
@@ -261,11 +269,23 @@ function createDeviceInstance(id, name) {
   };
 
   devices.set(id, newDevice);
+
+  if (newDevice.provider === 'cloud' || newDevice.provider === 'instagram') {
+    const credential = getDeviceCredential(id, { includeSecrets: true });
+    if (credential?.accessToken && (credential?.phoneNumberId || credential?.instagramAccountId)) {
+      newDevice.status = 'connected';
+      newDevice.info = {
+        pushname: name,
+        phone: credential.businessPhone || credential.phoneNumberId || credential.instagramAccountId,
+        platform: newDevice.provider === 'instagram' ? 'Instagram Messaging API' : 'Meta Cloud API'
+      };
+    }
+  }
   
   // Initialize client if we want it to automatically start (or we could wait for user to click connect)
   // Let's connect automatically if it was previously authenticated
   const authPath = path.join(__dirname, `.wwebjs_auth/session-${id}`);
-  if (fs.existsSync(authPath)) {
+  if (newDevice.provider === 'web' && fs.existsSync(authPath)) {
     connectClient(id);
   }
   
@@ -275,7 +295,7 @@ function createDeviceInstance(id, name) {
 function getWhatsAppState(id) {
   if (!devices.has(id)) return null;
   const d = devices.get(id);
-  return { id: d.id, name: d.name, status: d.status, info: d.info, qr: d.qr, pairCode: d.pairCode, pairingPhone: d.pairingPhone };
+  return { id: d.id, name: d.name, provider: d.provider, status: d.status, info: d.info, qr: d.qr, pairCode: d.pairCode, pairingPhone: d.pairingPhone };
 }
 
 function persistChat(id, chat) {
@@ -325,7 +345,7 @@ function persistChatAndMessage(id, chat, message) {
 function getAllDevicesState() {
   const result = [];
   for (const [id, d] of devices.entries()) {
-    result.push({ id: d.id, name: d.name, status: d.status, info: d.info, qr: d.qr, pairCode: d.pairCode, pairingPhone: d.pairingPhone });
+    result.push({ id: d.id, name: d.name, provider: d.provider, status: d.status, info: d.info, qr: d.qr, pairCode: d.pairCode, pairingPhone: d.pairingPhone });
   }
   return result;
 }
@@ -339,6 +359,7 @@ async function refreshDevicesFromDatabase() {
       const next = configured.find((item) => item.id === id);
       if (next) {
         device.name = next.name;
+        device.provider = next.provider;
         const persisted = loadPersistedStores(id);
         device.chatsStore = persisted.chatsStore;
         device.messagesStore = persisted.messagesStore;
@@ -360,8 +381,9 @@ async function refreshDevicesFromDatabase() {
   }
 
   for (const deviceConfig of configured) {
-    const device = createDeviceInstance(deviceConfig.id, deviceConfig.name);
+    const device = createDeviceInstance(deviceConfig.id, deviceConfig.name, deviceConfig.provider);
     device.name = deviceConfig.name;
+    device.provider = deviceConfig.provider;
     const persisted = loadPersistedStores(deviceConfig.id);
     device.chatsStore = persisted.chatsStore;
     device.messagesStore = persisted.messagesStore;
@@ -378,6 +400,26 @@ async function refreshDevicesFromDatabase() {
 
 function getClient(id) {
   return devices.get(id)?.client || null;
+}
+
+function persistChatOnly(deviceId, chat) {
+  if (!chat) return;
+  persistChat(deviceId, chat);
+  const chatsStore = devices.get(deviceId)?.chatsStore;
+  if (chatsStore) chatsStore.set(chat.id, chat);
+}
+
+function getDeviceProvider(id) {
+  const cached = devices.get(id)?.provider;
+  if (cached) return normalizeProvider(cached);
+  const row = selectDeviceProviderStmt.get(id);
+  return normalizeProvider(row?.provider);
+}
+
+function getDeviceInfo(id) {
+  const device = devices.get(id);
+  if (!device) return null;
+  return { id: device.id, name: device.name, provider: device.provider, status: device.status, info: device.info };
 }
 
 function getMessagesStore(id) {
@@ -726,9 +768,18 @@ async function resolveChatPhoneNumber(client, chatId, contact, isGroup) {
   };
 }
 
-function createDevice(id, name) {
-  upsertDevice(id, name);
-  const newDevice = createDeviceInstance(id, name);
+function createDevice(id, name, options = {}) {
+  const provider = normalizeProvider(options.provider);
+  upsertDevice(id, name, provider);
+  const newDevice = createDeviceInstance(id, name, provider);
+  if (provider === 'cloud' || provider === 'instagram') {
+    newDevice.status = 'connected';
+    newDevice.info = {
+      pushname: name,
+      phone: options.businessPhone || options.instagramAccountId || '',
+      platform: provider === 'instagram' ? 'Instagram Messaging API' : 'Meta Cloud API'
+    };
+  }
 
   if (io) {
     io.emit('device_list_updated', getAllDevicesState());
@@ -749,6 +800,7 @@ async function deleteDevice(id) {
   devices.delete(id);
 
   clearPersistedStores(id);
+  deleteDeviceCredential(id);
   removeDeviceRow(id);
 
   if (io) {
@@ -779,6 +831,25 @@ function cleanupStaleSingletonLocks(sessionPath) {
 async function connectClient(id, options = {}) {
   const device = devices.get(id);
   if (!device) throw new Error('Device not found');
+
+  if (device.provider === 'cloud' || device.provider === 'instagram') {
+    const credential = getDeviceCredential(id, { includeSecrets: true });
+    if (!credential?.accessToken || (!credential?.phoneNumberId && !credential?.instagramAccountId)) {
+      throw new Error('Official API credentials are incomplete');
+    }
+    device.status = 'connected';
+    device.info = {
+      pushname: device.name,
+      phone: credential.businessPhone || credential.phoneNumberId || credential.instagramAccountId,
+      platform: device.provider === 'instagram' ? 'Instagram Messaging API' : 'Meta Cloud API'
+    };
+    device.qr = null;
+    device.pairCode = null;
+    device.pairingPhone = null;
+    emitDeviceStatus(id);
+    if (io) io.emit('chats_loaded', { deviceId: id });
+    return;
+  }
 
   const authMethod = options.authMethod === 'pair' ? 'pair' : 'qr';
   const phoneNumber = String(options.phoneNumber || '').replace(/[^0-9]/g, '');
@@ -950,6 +1021,16 @@ async function disconnectClient(id) {
   const device = devices.get(id);
   if (!device) return;
 
+  if (device.provider === 'cloud' || device.provider === 'instagram') {
+    device.status = 'disconnected';
+    device.info = null;
+    device.qr = null;
+    device.pairCode = null;
+    device.pairingPhone = null;
+    emitDeviceStatus(id);
+    return;
+  }
+
   clearPersistedStores(id);
 
   if (device.client) {
@@ -989,6 +1070,81 @@ async function disconnectClient(id) {
   }
 
   emitDeviceStatus(id);
+}
+
+function updateMessageAckFromProvider(deviceId, messageId, chatId, ack) {
+  updateMessageAckStmt.run(ack, deviceId, messageId);
+  const existingMsg = devices.get(deviceId)?.messagesStore.get(chatId)?.find((m) => m.id === messageId);
+  if (existingMsg) existingMsg.ack = ack;
+  if (io) io.emit('message_ack', { deviceId, chatId, messageId, ack });
+}
+
+async function handleNormalizedIncomingMessage(deviceId, messageData, chatSummary, options = {}) {
+  const device = devices.get(deviceId);
+  if (!device) return null;
+  const chatId = messageData?.chatId;
+  if (!chatId || chatId === 'status@broadcast' || !messageData?.id) return null;
+
+  const existingChat = device.chatsStore.get(chatId) || getChatFromDatabase(deviceId, chatId) || null;
+  const nextChat = {
+    id: chatId,
+    name: chatSummary?.name || existingChat?.name || messageData.contactName || chatId,
+    isGroup: Boolean(chatSummary?.isGroup || existingChat?.isGroup),
+    phoneNumber: chatSummary?.phoneNumber || existingChat?.phoneNumber || normalizeAnyPhoneCandidate(chatId),
+    formattedPhoneNumber: chatSummary?.formattedPhoneNumber || existingChat?.formattedPhoneNumber || formatPhoneNumber(normalizeAnyPhoneCandidate(chatId)),
+    pipeline: existingChat?.pipeline || chatSummary?.pipeline || null,
+    unreadCount: messageData.fromMe ? (existingChat?.unreadCount || 0) : (Number(existingChat?.unreadCount) || 0) + 1,
+    lastMessage: messageData,
+    timestamp: Number(messageData.timestamp) || Math.floor(Date.now() / 1000),
+    profilePic: chatSummary?.profilePic || existingChat?.profilePic || null
+  };
+
+  if (!device.messagesStore.has(chatId)) device.messagesStore.set(chatId, []);
+  const messages = device.messagesStore.get(chatId);
+  if (!messages.find((m) => m.id === messageData.id)) {
+    messages.push(messageData);
+    if (messages.length > 500) messages.shift();
+  }
+  device.chatsStore.set(chatId, nextChat);
+  persistChatAndMessage(deviceId, nextChat, messageData);
+
+  if (io) {
+    io.emit('new_message', { deviceId, message: messageData });
+    io.emit('chat_updated', { deviceId, chat: nextChat });
+  }
+
+  if (!messageData.fromMe && options.runAutomation !== false) {
+    try {
+      const msgLike = { ...messageData, from: messageData.from || chatId, body: messageData.body || '', fromMe: false };
+      const autoResponder = findMatchingAutoResponder(deviceId, msgLike);
+      const aiChatbot = autoResponder ? null : findMatchingAiChatbot(deviceId, msgLike);
+
+      if (autoResponder?.replyText || autoResponder?.media?.path) {
+        const { sendText, sendMedia } = require('./providers');
+        if (autoResponder.media?.path) {
+          await sendMedia(deviceId, chatId, autoResponder.media.path, {
+            caption: autoResponder.messageMode === 'caption' ? autoResponder.replyText : ''
+          });
+          if (autoResponder.messageMode === 'separate' && autoResponder.replyText) {
+            await sendText(deviceId, chatId, autoResponder.replyText);
+          }
+        } else {
+          await sendText(deviceId, chatId, autoResponder.replyText);
+        }
+        recordAutoResponse(autoResponder.id, deviceId, msgLike.from);
+      } else if (aiChatbot) {
+        const { sendText } = require('./providers');
+        const chatHistory = getRecentMessagesFromDatabase(deviceId, chatId, aiChatbot.historyCount || 20)
+          .filter((message) => message.id !== messageData.id);
+        const aiReply = await generateAiReply(aiChatbot, messageData.body, chatHistory);
+        if (aiReply) await sendText(deviceId, chatId, aiReply);
+      }
+    } catch (error) {
+      console.error('Error processing normalized automated reply:', error.message);
+    }
+  }
+
+  return { chat: nextChat, message: messageData };
 }
 
 async function handleIncomingMessage(deviceId, msg) {
@@ -1166,10 +1322,13 @@ module.exports = {
   getWhatsAppState,
   getAllDevicesState,
   getClient,
+  getDeviceProvider,
+  getDeviceInfo,
   getMessagesStore,
   getChatsStore,
   refreshDevicesFromDatabase,
   persistDeviceStores,
+  persistChatOnly,
   listChatsFromDatabase,
   listMessagesFromDatabase,
   searchChatsFromDatabase,
@@ -1180,5 +1339,7 @@ module.exports = {
   updateChatPipelineInDatabase,
   getRecentMessagesFromDatabase,
   getDashboardStatsFromDatabase,
+  handleNormalizedIncomingMessage,
+  updateMessageAckFromProvider,
   shutdownAll
 };

@@ -21,6 +21,10 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
   const [numbers, setNumbers] = useState('');
   const [message, setMessage] = useState('');
   const [file, setFile] = useState(null);
+  const [useTemplate, setUseTemplate] = useState(false);
+  const [templateName, setTemplateName] = useState('');
+  const [templateLanguage, setTemplateLanguage] = useState('en_US');
+  const [templateBodyParameters, setTemplateBodyParameters] = useState('');
   const [delayMin, setDelayMin] = useState(3);
   const [delayMax, setDelayMax] = useState(8);
   const [enableTyping, setEnableTyping] = useState(true);
@@ -38,7 +42,10 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
     socket.on('broadcast_progress', (data) => {
       setActiveBroadcast(prev => {
         if (!prev || prev.id !== data.broadcastId) return prev;
-        return { ...prev, ...data };
+        const results = data.lastResult
+          ? [...(prev.results || []), data.lastResult].slice(-10)
+          : (prev.results || []);
+        return { ...prev, ...data, results };
       });
     });
 
@@ -80,12 +87,24 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
   const handleStartBroadcast = async (e) => {
     e.preventDefault();
     
-    if (!numbers.trim() || (!message.trim() && !file)) {
+    const selectedDevice = devices.find(d => d.id === activeDeviceId);
+    const isCloudDevice = selectedDevice?.provider === 'cloud';
+    if (!numbers.trim() || (useTemplate ? !templateName.trim() : (!message.trim() && !file))) {
       setModal({
         isOpen: true,
         type: 'alert',
         title: 'Validation Error',
-        message: 'Please provide numbers and a message/file.',
+        message: useTemplate ? 'Please provide numbers and a template name.' : 'Please provide numbers and a message/file.',
+        onConfirm: closeModal
+      });
+      return;
+    }
+    if (useTemplate && !isCloudDevice) {
+      setModal({
+        isOpen: true,
+        type: 'alert',
+        title: 'Official Device Required',
+        message: 'Template broadcast is only available for Official Meta Cloud API devices.',
         onConfirm: closeModal
       });
       return;
@@ -115,6 +134,13 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
       formData.append('delayMin', delayMin);
       formData.append('delayMax', delayMax);
       formData.append('enableTyping', enableTyping);
+      if (useTemplate) {
+        formData.append('template', JSON.stringify({
+          name: templateName.trim(),
+          language: templateLanguage.trim() || 'en_US',
+          bodyParameters: templateBodyParameters.split('\n').map((item) => item.trim()).filter(Boolean)
+        }));
+      }
       
       if (file) {
         formData.append('file', file);
@@ -131,12 +157,14 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
         failed: 0,
         pending: res.data.total,
         status: 'running',
-        currentNumber: ''
+        currentNumber: '',
+        results: []
       });
       
       // Clear form except numbers
       setMessage('');
       setFile(null);
+      if (useTemplate) setTemplateBodyParameters('');
     } catch (error) {
       console.error('Error starting broadcast:', error);
       setModal({
@@ -221,6 +249,7 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
   };
 
   const activeDevice = devices.find(d => d.id === activeDeviceId);
+  const isCloudDevice = activeDevice?.provider === 'cloud';
 
   if (devices.length === 0 || activeDevice?.status !== 'connected') {
     return (
@@ -335,9 +364,64 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
                   placeholder="Hello, I would like to offer..."
                   value={message}
                   onChange={(e) => setMessage(e.target.value)}
-                  disabled={isSending}
+                  disabled={isSending || useTemplate}
                 ></textarea>
+                {isCloudDevice && (
+                  <span style={{fontSize: '0.75rem', color: 'var(--text-muted)'}}>
+                    Official Cloud API text/media only works inside the 24-hour customer service window. Use template mode for outbound/broadcast.
+                  </span>
+                )}
               </div>
+
+              {isCloudDevice && (
+                <div style={styles.templateBox}>
+                  <label style={{display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', marginBottom: '1rem'}}>
+                    <input
+                      type="checkbox"
+                      checked={useTemplate}
+                      onChange={(e) => setUseTemplate(e.target.checked)}
+                      disabled={isSending}
+                      style={{width: '16px', height: '16px', accentColor: 'var(--brand-primary)'}}
+                    />
+                    <span>Use Official Template Message</span>
+                  </label>
+                  {useTemplate && (
+                    <>
+                      <div className="input-group">
+                        <label className="input-label">Template Name</label>
+                        <input
+                          className="input-field"
+                          placeholder="jaspers_market_order_confirmation_v1"
+                          value={templateName}
+                          onChange={(e) => setTemplateName(e.target.value)}
+                          disabled={isSending}
+                        />
+                      </div>
+                      <div className="input-group">
+                        <label className="input-label">Language Code</label>
+                        <input
+                          className="input-field"
+                          placeholder="en_US"
+                          value={templateLanguage}
+                          onChange={(e) => setTemplateLanguage(e.target.value)}
+                          disabled={isSending}
+                        />
+                      </div>
+                      <div className="input-group">
+                        <label className="input-label">Body Parameters (one per line)</label>
+                        <textarea
+                          className="input-field"
+                          rows="4"
+                          placeholder={'John Doe\n123456\nMay 21, 2026'}
+                          value={templateBodyParameters}
+                          onChange={(e) => setTemplateBodyParameters(e.target.value)}
+                          disabled={isSending}
+                        />
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
 
               {file && (
                 <div style={styles.filePreview}>
@@ -364,7 +448,7 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
                   type="button" 
                   className="btn btn-outline" 
                   onClick={() => fileInputRef.current?.click()}
-                  disabled={isSending}
+                  disabled={isSending || useTemplate}
                 >
                   <BsPaperclip /> Attach Media
                 </button>
@@ -412,7 +496,7 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
                 type="submit" 
                 className="btn btn-primary" 
                 style={{width: '100%', padding: '0.75rem', fontSize: '1rem'}}
-                disabled={isSending || (!numbers.trim() || (!message.trim() && !file))}
+                disabled={isSending || (!numbers.trim() || (useTemplate ? !templateName.trim() : (!message.trim() && !file)))}
               >
                 {isSending ? (
                   <><BsPauseFill /> Sending Broadcast...</>
@@ -482,6 +566,21 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
                     <div style={{fontSize: '0.75rem', color: 'var(--text-muted)', textTransform: 'uppercase'}}>Pending</div>
                   </div>
                 </div>
+
+                {activeBroadcast.results?.some((item) => item.status === 'failed') && (
+                  <div style={styles.errorList}>
+                    <h4 style={{margin: '0 0 0.75rem'}}>Recent Failures</h4>
+                    {activeBroadcast.results.filter((item) => item.status === 'failed').slice(-5).map((item, index) => (
+                      <div key={`${item.number}-${item.timestamp}-${index}`} style={styles.errorItem}>
+                        <strong>{item.number}</strong>
+                        <div>{item.error}</div>
+                        {item.errorDetails?.code ? (
+                          <small>code={item.errorDetails.code}{item.errorDetails.subcode ? ` subcode=${item.errorDetails.subcode}` : ''}{item.errorDetails.fbtraceId ? ` fbtrace_id=${item.errorDetails.fbtraceId}` : ''}</small>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -567,6 +666,13 @@ const styles = {
     fontSize: '0.875rem',
     fontWeight: 500
   },
+  templateBox: {
+    marginBottom: '1.5rem',
+    padding: '1rem',
+    backgroundColor: 'var(--bg-tertiary)',
+    border: '1px solid var(--border-color)',
+    borderRadius: '8px'
+  },
   removeBtn: {
     background: 'none',
     border: 'none',
@@ -617,6 +723,19 @@ const styles = {
     borderRadius: '8px',
     textAlign: 'center',
     border: '1px solid var(--border-color)'
+  },
+  errorList: {
+    marginTop: '1.5rem',
+    padding: '1rem',
+    border: '1px solid rgba(239, 68, 68, 0.35)',
+    borderRadius: '8px',
+    backgroundColor: 'rgba(239, 68, 68, 0.08)'
+  },
+  errorItem: {
+    padding: '0.75rem 0',
+    borderTop: '1px solid rgba(239, 68, 68, 0.2)',
+    fontSize: '0.875rem',
+    wordBreak: 'break-word'
   },
   disconnectedContainer: {
     display: 'flex',

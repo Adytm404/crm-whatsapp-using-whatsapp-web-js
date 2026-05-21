@@ -18,7 +18,24 @@ const SCHEMA = `
 CREATE TABLE IF NOT EXISTS devices (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  provider TEXT NOT NULL DEFAULT 'web'
+);
+
+CREATE TABLE IF NOT EXISTS device_credentials (
+  device_id TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+  provider TEXT NOT NULL,
+  phone_number_id TEXT,
+  business_account_id TEXT,
+  access_token TEXT,
+  app_secret TEXT,
+  verify_token TEXT,
+  business_phone TEXT,
+  page_id TEXT,
+  instagram_account_id TEXT,
+  token_expires_at INTEGER,
+  scopes_json TEXT,
+  updated_at INTEGER NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS ai_settings (
@@ -188,6 +205,11 @@ function initSchema() {
   };
   addColumnIfMissing('ALTER TABLE pipelines ADD COLUMN max_chats INTEGER');
   addColumnIfMissing('ALTER TABLE ai_settings ADD COLUMN timezone TEXT');
+  addColumnIfMissing("ALTER TABLE devices ADD COLUMN provider TEXT NOT NULL DEFAULT 'web'");
+  addColumnIfMissing('ALTER TABLE device_credentials ADD COLUMN page_id TEXT');
+  addColumnIfMissing('ALTER TABLE device_credentials ADD COLUMN instagram_account_id TEXT');
+  addColumnIfMissing('ALTER TABLE device_credentials ADD COLUMN token_expires_at INTEGER');
+  addColumnIfMissing('ALTER TABLE device_credentials ADD COLUMN scopes_json TEXT');
 }
 
 function jsonStringify(value) {

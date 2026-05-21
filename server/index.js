@@ -1,3 +1,5 @@
+require('./env').loadEnv();
+
 const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
@@ -26,6 +28,8 @@ const pipelineSchedulerRouter = require('./routes/pipelineScheduler');
 const authRouter = require('./routes/auth');
 const customersRouter = require('./routes/customers');
 const backupsRouter = require('./routes/backups');
+const metaWebhookRouter = require('./routes/metaWebhook');
+const instagramAuthRouter = require('./routes/instagramAuth');
 const { requireAuth, socketAuth } = require('./middleware/auth');
 const { startScheduler } = require('./pipelineScheduler');
 const { startBackupScheduler } = require('./backupManager');
@@ -52,7 +56,13 @@ const io = new Server(server, {
 app.use(cors({
   origin: ['http://localhost:5173', 'http://localhost:3000']
 }));
-app.use(express.json());
+app.use(express.json({
+  verify: (req, _res, buf) => {
+    if (req.originalUrl?.startsWith('/api/meta/webhook')) {
+      req.rawBody = Buffer.from(buf);
+    }
+  }
+}));
 app.use(express.urlencoded({ extended: true }));
 
 // Static files for uploaded media
@@ -74,6 +84,8 @@ app.set('io', io);
 
 // Auth routes are public (login), /me and /logout self-protect via requireAuth
 app.use('/api/auth', authRouter);
+app.use('/api/meta', metaWebhookRouter);
+app.use('/api/instagram', instagramAuthRouter);
 
 // All other /api routes require a valid token
 app.use('/api/chats', requireAuth, messagesRouter);

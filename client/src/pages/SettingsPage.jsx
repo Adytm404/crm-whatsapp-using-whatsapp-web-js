@@ -44,6 +44,15 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
   const [runningLocalBackup, setRunningLocalBackup] = useState(false);
   const [downloadingBackupName, setDownloadingBackupName] = useState('');
   const [newDeviceName, setNewDeviceName] = useState('');
+  const [newDeviceProvider, setNewDeviceProvider] = useState('web');
+  const [newMetaDevice, setNewMetaDevice] = useState({
+    phoneNumberId: '',
+    businessAccountId: '',
+    accessToken: '',
+    appSecret: '',
+    verifyToken: '',
+    businessPhone: ''
+  });
   const [showAddForm, setShowAddForm] = useState(false);
   const [loginMethods, setLoginMethods] = useState({});
   const [pairPhones, setPairPhones] = useState({});
@@ -221,12 +230,32 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
 
   const handleAddDevice = async (e) => {
     e.preventDefault();
+    if (newDeviceProvider === 'instagram') {
+      window.location.href = '/api/instagram/auth/start';
+      return;
+    }
     if (!newDeviceName.trim()) return;
+    if (newDeviceProvider === 'cloud' && (!newMetaDevice.phoneNumberId.trim() || !newMetaDevice.accessToken.trim() || !newMetaDevice.verifyToken.trim())) {
+      setModal({
+        isOpen: true,
+        type: 'alert',
+        title: 'Meta Credentials Required',
+        message: 'Phone Number ID, access token, and webhook verify token are required for official devices.',
+        onConfirm: closeModal
+      });
+      return;
+    }
 
     try {
       setLoading(true);
-      await api.post('/device/create', { name: newDeviceName });
+      await api.post('/device/create', {
+        name: newDeviceName,
+        provider: newDeviceProvider,
+        ...(newDeviceProvider === 'cloud' ? newMetaDevice : {})
+      });
       setNewDeviceName('');
+      setNewDeviceProvider('web');
+      setNewMetaDevice({ phoneNumberId: '', businessAccountId: '', accessToken: '', appSecret: '', verifyToken: '', businessPhone: '' });
       setShowAddForm(false);
     } catch (error) {
       console.error('Error adding device:', error);
@@ -468,8 +497,66 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
                 autoFocus
               />
             </div>
+            <div className="input-group">
+              <label className="input-label">Connection Mode</label>
+              <select
+                className="input-field"
+                value={newDeviceProvider}
+                onChange={(e) => setNewDeviceProvider(e.target.value)}
+              >
+                <option value="web">Unofficial WhatsApp Web</option>
+                <option value="cloud">Official Meta Cloud API</option>
+                <option value="instagram">Official Instagram</option>
+              </select>
+              <small style={styles.helpText}>Official devices use your own Meta API credentials and receive messages through the webhook URL below.</small>
+            </div>
+            {newDeviceProvider === 'cloud' ? (
+              <div style={styles.metaFieldsBox}>
+                <div className="input-group">
+                  <label className="input-label">Phone Number ID *</label>
+                  <input className="input-field" value={newMetaDevice.phoneNumberId} onChange={(e) => setNewMetaDevice((prev) => ({ ...prev, phoneNumberId: e.target.value }))} />
+                </div>
+                <div className="input-group">
+                  <label className="input-label">Business Account ID</label>
+                  <input className="input-field" value={newMetaDevice.businessAccountId} onChange={(e) => setNewMetaDevice((prev) => ({ ...prev, businessAccountId: e.target.value }))} />
+                </div>
+                <div className="input-group">
+                  <label className="input-label">Access Token *</label>
+                  <input type="password" className="input-field" value={newMetaDevice.accessToken} onChange={(e) => setNewMetaDevice((prev) => ({ ...prev, accessToken: e.target.value }))} />
+                </div>
+                <div className="input-group">
+                  <label className="input-label">App Secret</label>
+                  <input type="password" className="input-field" value={newMetaDevice.appSecret} onChange={(e) => setNewMetaDevice((prev) => ({ ...prev, appSecret: e.target.value }))} />
+                </div>
+                <div className="input-group">
+                  <label className="input-label">Webhook Verify Token *</label>
+                  <input className="input-field" value={newMetaDevice.verifyToken} onChange={(e) => setNewMetaDevice((prev) => ({ ...prev, verifyToken: e.target.value }))} />
+                </div>
+                <div className="input-group">
+                  <label className="input-label">Business Phone Number</label>
+                  <input className="input-field" placeholder="6281234567890" value={newMetaDevice.businessPhone} onChange={(e) => setNewMetaDevice((prev) => ({ ...prev, businessPhone: e.target.value }))} />
+                </div>
+                <div style={styles.webhookBox}>
+                  <strong>Webhook Callback URL</strong>
+                  <code>{`${window.location.origin}/api/meta/webhook`}</code>
+                </div>
+              </div>
+            ) : null}
+            {newDeviceProvider === 'instagram' ? (
+              <div style={styles.metaFieldsBox}>
+                <p className="text-muted" style={{ marginTop: 0, lineHeight: 1.5 }}>
+                  Instagram uses Meta OAuth. Make sure the server has META_APP_ID, META_APP_SECRET, and PUBLIC_BASE_URL configured, then connect an Instagram Business or Creator account linked to a Facebook Page.
+                </p>
+                <div style={styles.webhookBox}>
+                  <strong>Webhook Callback URL</strong>
+                  <code>{`${window.location.origin}/api/meta/webhook`}</code>
+                </div>
+              </div>
+            ) : null}
             <div style={{ display: 'flex', gap: '1rem' }}>
-              <button type="submit" className="btn btn-primary" disabled={loading || !newDeviceName.trim()}>Save</button>
+              <button type="submit" className="btn btn-primary" disabled={loading || (newDeviceProvider !== 'instagram' && !newDeviceName.trim())}>
+                {newDeviceProvider === 'instagram' ? 'Connect Instagram' : 'Save'}
+              </button>
               <button type="button" className="btn btn-outline" onClick={() => setShowAddForm(false)}>Cancel</button>
             </div>
           </form>
@@ -493,7 +580,10 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
             {devices.map((device) => (
               <div key={device.id} style={{ border: '1px solid var(--border-color)', borderRadius: '12px', padding: '1.5rem', backgroundColor: device.status === 'connected' ? '#f0fdf4' : 'white' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-                  <h4 style={{ margin: 0, fontSize: '1.125rem' }}>{device.name}</h4>
+                  <div>
+                    <h4 style={{ margin: 0, fontSize: '1.125rem' }}>{device.name}</h4>
+                    <span style={styles.providerBadge}>{device.provider === 'instagram' ? 'Official Instagram' : (device.provider === 'cloud' ? 'Official Meta Cloud API' : 'Unofficial WhatsApp Web')}</span>
+                  </div>
                   <button className="btn btn-outline" style={{ padding: '0.25rem 0.5rem', color: 'var(--danger)', borderColor: 'var(--danger)' }} onClick={() => handleDelete(device.id)} title="Delete Device">
                     <BsTrash />
                   </button>
@@ -572,9 +662,11 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
                 ) : (
                   <div style={{ textAlign: 'center', padding: '1rem 0' }}>
                     <p className="text-muted" style={{ marginBottom: '1rem', fontSize: '0.875rem' }}>
-                      Device is disconnected. Choose QR code or pair code to connect.
+                      {device.provider === 'cloud' || device.provider === 'instagram'
+                        ? 'Official device is disabled. Enable it to process webhook messages and send through Meta APIs.'
+                        : 'Device is disconnected. Choose QR code or pair code to connect.'}
                     </p>
-                    <div style={styles.loginMethodRow}>
+                    {device.provider !== 'cloud' && device.provider !== 'instagram' ? <div style={styles.loginMethodRow}>
                       <label style={styles.loginMethodOption}>
                         <input
                           type="radio"
@@ -595,8 +687,8 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
                         />
                         Pair Code
                       </label>
-                    </div>
-                    {loginMethods[device.id] === 'pair' && (
+                    </div> : null}
+                    {device.provider !== 'cloud' && device.provider !== 'instagram' && loginMethods[device.id] === 'pair' && (
                       <div className="input-group" style={{ textAlign: 'left', marginBottom: '1rem' }}>
                         <label className="input-label">WhatsApp Phone Number</label>
                         <input
@@ -610,7 +702,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
                       </div>
                     )}
                     <button className="btn btn-primary" onClick={() => handleConnect(device.id)} disabled={loading} style={{ width: '100%' }}>
-                      {(loginMethods[device.id] || 'qr') === 'pair' ? 'Generate Pair Code' : 'Generate QR Code'}
+                      {device.provider === 'cloud' || device.provider === 'instagram' ? 'Enable Official Device' : ((loginMethods[device.id] || 'qr') === 'pair' ? 'Generate Pair Code' : 'Generate QR Code')}
                     </button>
                   </div>
                 )}
@@ -1160,6 +1252,33 @@ const styles = {
     display: 'block',
     marginTop: '0.35rem',
     color: 'var(--text-muted)'
+  },
+  providerBadge: {
+    display: 'inline-flex',
+    marginTop: '0.35rem',
+    padding: '0.2rem 0.5rem',
+    borderRadius: '999px',
+    backgroundColor: 'var(--bg-tertiary)',
+    color: 'var(--text-secondary)',
+    fontSize: '0.75rem',
+    fontWeight: 600
+  },
+  metaFieldsBox: {
+    padding: '1rem',
+    border: '1px solid var(--border-color)',
+    borderRadius: '8px',
+    backgroundColor: '#fff',
+    marginBottom: '1rem'
+  },
+  webhookBox: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '0.35rem',
+    padding: '0.75rem',
+    borderRadius: '6px',
+    backgroundColor: 'var(--bg-secondary)',
+    fontSize: '0.8125rem',
+    wordBreak: 'break-all'
   },
   toggleRowForm: {
     display: 'flex',

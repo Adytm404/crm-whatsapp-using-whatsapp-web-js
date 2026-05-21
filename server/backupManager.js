@@ -14,6 +14,7 @@ const SCHEDULER_INTERVAL_MS = 60 * 1000;
 
 const BACKUP_TABLES = [
   'devices',
+  'device_credentials',
   'chat_templates',
   'auto_responders',
   'auto_responder_logs',
