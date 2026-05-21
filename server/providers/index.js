@@ -38,11 +38,18 @@ async function testConnection(deviceId) {
   return provider.testConnection(deviceId);
 }
 
+async function subscribeWebhook(deviceId) {
+  const provider = getProvider(deviceId);
+  if (!provider.subscribeWebhook) throw new Error('Webhook subscription is only available for official Meta Cloud API devices');
+  return provider.subscribeWebhook(deviceId);
+}
+
 module.exports = {
   getProviderName,
   startChat,
   sendText,
   sendTemplate,
   sendMedia,
-  testConnection
+  testConnection,
+  subscribeWebhook
 };

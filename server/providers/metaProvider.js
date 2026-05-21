@@ -136,6 +136,14 @@ async function testConnection(deviceId) {
   return { ok: true, phoneNumber: phone };
 }
 
+async function subscribeWebhook(deviceId) {
+  const credential = requireCredential(deviceId);
+  if (!credential.businessAccountId) {
+    throw new Error('WhatsApp Business Account ID is required to subscribe webhooks');
+  }
+  return graphRequest(credential, `/${credential.businessAccountId}/subscribed_apps`, { method: 'POST' });
+}
+
 async function startChat(_deviceId, number) {
   const chatId = normalizeCloudChatId(number);
   const chat = buildCloudChat(chatId);
@@ -241,7 +249,7 @@ function extensionFromMimetype(mimetype) {
 
 async function downloadMedia(deviceId, mediaId, fallback = {}) {
   const credential = requireCredential(deviceId);
-  const metadata = await graphRequest(credential, `/${mediaId}`);
+  const metadata = fallback.url ? { url: fallback.url } : await graphRequest(credential, `/${mediaId}`);
   if (!metadata?.url) throw new Error('Meta media URL is missing');
   const content = await graphBinaryRequest(credential, metadata.url);
   const mimetype = metadata.mime_type || fallback.mimetype || 'application/octet-stream';
@@ -256,7 +264,7 @@ async function downloadMedia(deviceId, mediaId, fallback = {}) {
     mimetype,
     filename: fallback.filename || metadata.file_name || filename,
     url: `/media/${filename}`,
-    sha256: metadata.sha256 || null,
+    sha256: metadata.sha256 || fallback.sha256 || null,
     size: metadata.file_size || null
   };
 }
@@ -303,4 +311,4 @@ async function sendMedia(deviceId, chatId, filePath, options = {}) {
   return result;
 }
 
-module.exports = { testConnection, startChat, sendText, sendTemplate, sendMedia, buildCloudChat, downloadMedia };
+module.exports = { testConnection, subscribeWebhook, startChat, sendText, sendTemplate, sendMedia, buildCloudChat, downloadMedia };

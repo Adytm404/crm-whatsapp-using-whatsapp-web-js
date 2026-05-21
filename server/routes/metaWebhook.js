@@ -1,5 +1,7 @@
 const express = require('express');
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 const { findMetaCredentialByPhoneNumberId, findInstagramCredentialByAccountId } = require('../deviceCredentials');
 const { handleNormalizedIncomingMessage, updateMessageAckFromProvider } = require('../whatsapp');
 const { formatPhoneNumber, normalizeAnyPhoneCandidate } = require('../phoneNumbers');
@@ -9,11 +11,17 @@ const { downloadMedia } = require('../providers/metaProvider');
 const router = express.Router();
 
 function logWebhook(message, details = null) {
+  const line = `[${new Date().toISOString()}] ${message}${details ? ` ${JSON.stringify(details)}` : ''}`;
   if (details) {
     console.log(`[meta:webhook] ${message}`, details);
   } else {
     console.log(`[meta:webhook] ${message}`);
   }
+  try {
+    const dataDir = path.join(__dirname, '..', 'data');
+    if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+    fs.appendFileSync(path.join(dataDir, 'meta-webhook.log'), `${line}\n`);
+  } catch (_error) {}
 }
 
 function extractText(message) {
@@ -51,7 +59,12 @@ async function resolveCloudMedia(deviceId, type, message) {
   const source = message[type] || {};
   const mediaId = source.id;
   if (!mediaId) return null;
-  const fallback = { mimetype: source.mime_type || '', filename: source.filename || '' };
+  const fallback = {
+    mimetype: source.mime_type || '',
+    filename: source.filename || '',
+    sha256: source.sha256 || null,
+    url: source.url || source.static_url || null
+  };
   try {
     return await downloadMedia(deviceId, mediaId, fallback);
   } catch (error) {
@@ -61,6 +74,11 @@ async function resolveCloudMedia(deviceId, type, message) {
 }
 
 function getFirstCloudCredential(body) {
+  if (body?.field && body?.value) {
+    const phoneNumberId = body.value?.metadata?.phone_number_id;
+    return phoneNumberId ? findMetaCredentialByPhoneNumberId(phoneNumberId, { includeSecrets: true }) : null;
+  }
+
   for (const entry of body?.entry || []) {
     for (const change of entry.changes || []) {
       const phoneNumberId = change.value?.metadata?.phone_number_id;
@@ -70,6 +88,14 @@ function getFirstCloudCredential(body) {
     }
   }
   return null;
+}
+
+function getWebhookChanges(body) {
+  if (body?.field && body?.value) {
+    return [{ field: body.field, value: body.value }];
+  }
+
+  return (body?.entry || []).flatMap((entry) => entry.changes || []);
 }
 
 async function handleInstagramEntry(entry) {
@@ -136,6 +162,7 @@ router.post('/webhook', async (req, res) => {
   const body = req.body || {};
   logWebhook('POST received', {
     object: body?.object || null,
+    field: body?.field || null,
     entries: Array.isArray(body?.entry) ? body.entry.length : 0,
     hasSignature: Boolean(req.get('x-hub-signature-256')),
     hasRawBody: Boolean(req.rawBody?.length)
@@ -164,8 +191,7 @@ router.post('/webhook', async (req, res) => {
       return;
     }
 
-    for (const entry of body?.entry || []) {
-      for (const change of entry.changes || []) {
+    for (const change of getWebhookChanges(body)) {
         const value = change.value || {};
         const phoneNumberId = value.metadata?.phone_number_id;
         logWebhook('change received', {
@@ -233,7 +259,6 @@ router.post('/webhook', async (req, res) => {
           }
           updateMessageAckFromProvider(credential.deviceId, status.id, chatId, mapStatusToAck(status.status));
         }
-      }
     }
   } catch (error) {
     console.error('Error processing Meta webhook:', error.message);

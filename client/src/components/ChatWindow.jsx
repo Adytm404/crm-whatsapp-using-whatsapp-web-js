@@ -185,15 +185,15 @@ const ChatWindow = ({ messages, chat, onReply, isMobile, onBack, onOpenMenu, onS
 
                 {msg.hasMedia && (
                   <div style={styles.mediaContainer}>
-                    {msg.media ? (
+                    {msg.media?.url ? (
                       msg.media?.mimetype?.startsWith('image/') ? (
                         <img
                           src={getMediaUrl(msg.media.url)}
-                          alt="Shared media"
+                          alt={msg.media.filename || 'Shared media'}
                           style={styles.mediaImage}
                         />
                       ) : (
-                        <a href={getMediaUrl(msg.media.url)} target="_blank" rel="noreferrer" style={styles.mediaFile}>
+                        <a href={getMediaUrl(msg.media.url)} target="_blank" rel="noreferrer" style={styles.mediaFile} download={msg.media.filename || undefined}>
                           📄 {msg.media.filename || 'Download File'}
                         </a>
                       )

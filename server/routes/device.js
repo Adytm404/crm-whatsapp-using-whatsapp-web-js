@@ -10,7 +10,7 @@ const {
   getDeviceProvider
 } = require('../whatsapp');
 const { saveDeviceCredential, getDeviceCredential } = require('../deviceCredentials');
-const { testConnection } = require('../providers');
+const { testConnection, subscribeWebhook } = require('../providers');
 const { deleteAutoRespondersByDevice } = require('../autoResponder');
 const { removeDeviceFromChatTemplates } = require('../chatTemplates');
 const { deleteAiChatbotsByDevice } = require('../aiChatbots');
@@ -79,6 +79,17 @@ router.post('/:id/test-connection', async (req, res) => {
   }
 });
 
+router.post('/:id/subscribe-webhook', async (req, res) => {
+  try {
+    const state = getWhatsAppState(req.params.id);
+    if (!state) return res.status(404).json({ error: 'Device not found' });
+    if (state.provider !== 'cloud') return res.status(400).json({ error: 'Webhook subscription is only available for official Meta Cloud API devices' });
+    res.json(await subscribeWebhook(req.params.id));
+  } catch (error) {
+    res.status(400).json({ error: error.message });
+  }
+});
+
 router.get('/:id/meta-debug', (req, res) => {
   const state = getWhatsAppState(req.params.id);
   if (!state) return res.status(404).json({ error: 'Device not found' });
@@ -126,7 +137,10 @@ router.post('/:id/connect', async (req, res) => {
       return res.json({ message: 'Already connected', status: state.status });
     }
     if (state.provider === 'cloud' || state.provider === 'instagram') {
-      if (state.provider === 'cloud') await testConnection(id);
+      if (state.provider === 'cloud') {
+        await testConnection(id);
+        await subscribeWebhook(id);
+      }
       await connectClient(id);
       return res.json({ message: 'Official API device enabled', status: 'connected' });
     }
