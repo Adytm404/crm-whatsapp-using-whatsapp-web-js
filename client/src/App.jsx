@@ -13,6 +13,8 @@ import ChatTemplatesPage from './pages/ChatTemplatesPage';
 import WaTemplatesPage from './pages/WaTemplatesPage';
 import AiChatbotPage from './pages/AiChatbotPage';
 import LoginPage from './pages/LoginPage';
+import RegisterPage from './pages/RegisterPage';
+import LandingPage from './pages/LandingPage';
 import socket from './services/socket';
 import api from './services/api';
 import { playNotificationSound } from './utils/notificationSound';
@@ -130,7 +132,9 @@ function AuthenticatedShell() {
 function App() {
   return (
     <Routes>
+      <Route path="/" element={<LandingPage />} />
       <Route path="/login" element={<LoginPage />} />
+      <Route path="/register" element={<RegisterPage />} />
       <Route
         path="/*"
         element={

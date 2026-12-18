@@ -52,6 +52,21 @@ function findUserByEmail(email) {
   return db.prepare('SELECT id, email, name, password_hash, created_at, updated_at FROM users WHERE email = ?').get(email);
 }
 
+async function createUser({ email, name, password }) {
+  const id = require('crypto').randomUUID();
+  const now = Date.now();
+  const hash = await bcrypt.hash(password, SALT_ROUNDS);
+  db.prepare('INSERT INTO users (id, email, name, password_hash, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(id, email, name || null, hash, now, now);
+  return findUserById(id);
+}
+
+// Self-service sign-up is off unless ALLOW_REGISTRATION=true: every user of this
+// single-tenant CRM sees every connected number and chat.
+function registrationEnabled() {
+  return String(process.env.ALLOW_REGISTRATION || '').toLowerCase() === 'true';
+}
+
 function publicUser(row) {
   if (!row) return null;
   return { id: row.id, email: row.email, name: row.name || null };
@@ -65,5 +80,7 @@ module.exports = {
   verifyToken,
   findUserById,
   findUserByEmail,
-  publicUser
+  publicUser,
+  createUser,
+  registrationEnabled
 };
