@@ -48,6 +48,10 @@ services:
       SEED_ADMIN_NAME: ${SEED_ADMIN_NAME:-}
       # Comma-separated. Set kalau SPA di-serve dari domain lain.
       CORS_ORIGINS: ${CORS_ORIGINS:-}
+      # Halaman publik /privacy dan /data-deletion (wajib untuk Meta App Review)
+      LEGAL_ENTITY_NAME: ${LEGAL_ENTITY_NAME:-}
+      LEGAL_CONTACT_EMAIL: ${LEGAL_CONTACT_EMAIL:-}
+      LEGAL_SERVICE_NAME: ${LEGAL_SERVICE_NAME:-}
     volumes:
       # SQLite + cached JSON stores
       - /root/crm-whatsapp-using-whatssap-web-js-v2/db:/app/server/data

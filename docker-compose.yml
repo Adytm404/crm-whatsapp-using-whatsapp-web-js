@@ -21,6 +21,10 @@ services:
       # Comma-separated list kalau client di-serve dari origin berbeda
       # (biasanya tidak perlu — SPA + API satu container).
       CORS_ORIGINS: ${CORS_ORIGINS:-}
+      # Halaman publik /privacy dan /data-deletion (wajib untuk Meta App Review)
+      LEGAL_ENTITY_NAME: ${LEGAL_ENTITY_NAME:-}
+      LEGAL_CONTACT_EMAIL: ${LEGAL_CONTACT_EMAIL:-}
+      LEGAL_SERVICE_NAME: ${LEGAL_SERVICE_NAME:-}
     volumes:
       # SQLite database + cached JSON stores
       - ./data/db:/app/server/data

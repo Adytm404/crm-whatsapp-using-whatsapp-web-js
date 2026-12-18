@@ -29,6 +29,7 @@ const backupsRouter = require('./routes/backups');
 const waSettingsRouter = require('./routes/waSettings');
 const waTemplatesRouter = require('./routes/waTemplates');
 const whatsappWebhookRouter = require('./routes/whatsappWebhook');
+const { mountLegalPages } = require('./legalPages');
 const { requireAuth, socketAuth } = require('./middleware/auth');
 const { startScheduler } = require('./pipelineScheduler');
 const { startBackupScheduler } = require('./backupManager');
@@ -109,6 +110,9 @@ app.use('/api/pipeline-scheduler', requireAuth, pipelineSchedulerRouter);
 app.use('/api/backups', requireAuth, backupsRouter);
 app.use('/api/whatsapp-settings', requireAuth, waSettingsRouter);
 app.use('/api/wa-templates', requireAuth, waTemplatesRouter);
+
+// Public Privacy Policy / Data Deletion pages (Meta App Review requires their URLs)
+mountLegalPages(app);
 
 // Serve the built React SPA when it exists (production / Docker). In dev the
 // client runs separately on Vite (:3000) and hits this server via its proxy,
