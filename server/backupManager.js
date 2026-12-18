@@ -3,6 +3,7 @@ const path = require('path');
 const { db, toInt, fromInt } = require('./db');
 const { getActiveTimezone, getTimePartsInTimezone } = require('./aiSettings');
 const { refreshDevicesFromDatabase } = require('./whatsapp');
+const { seal, open, PREFIX } = require('./secretBox');
 
 const BACKUP_DIR = path.join(__dirname, 'data', 'backups');
 const BACKUP_MARKER = '-- CRM WA Backup v1';
@@ -13,15 +14,28 @@ const MAX_RETENTION_COUNT = 90;
 const SCHEDULER_INTERVAL_MS = 60 * 1000;
 
 const BACKUP_TABLES = [
+  'users',
   'devices',
+  'wa_platform_settings',
+  'ai_settings',
+  'ai_knowledge_bases',
+  'ai_chatbots',
   'chat_templates',
   'auto_responders',
   'auto_responder_logs',
   'pipelines',
   'chats',
   'messages',
+  'broadcasts',
   'backup_settings'
 ];
+
+// Columns written encrypted (see secretBox.js) and decrypted again on restore.
+const SECRET_COLUMNS = {
+  devices: ['access_token'],
+  wa_platform_settings: ['app_secret'],
+  ai_settings: ['api_key']
+};
 
 const DELETE_ORDER = [...BACKUP_TABLES].reverse();
 
@@ -128,8 +142,9 @@ function buildInsertStatements(tableName) {
   const rows = db.prepare(`SELECT * FROM ${sqlIdentifier(tableName)}`).all();
   const columnSql = columns.map(sqlIdentifier).join(', ');
 
+  const secrets = SECRET_COLUMNS[tableName] || [];
   return rows.map((row) => {
-    const valuesSql = columns.map((column) => sqlValue(row[column])).join(', ');
+    const valuesSql = columns.map((column) => sqlValue(secrets.includes(column) ? seal(row[column]) : row[column])).join(', ');
     return `INSERT INTO ${sqlIdentifier(tableName)} (${columnSql}) VALUES (${valuesSql});`;
   });
 }
@@ -222,6 +237,19 @@ async function restoreBackupSql(sqlText) {
   }
 
   db.exec(source);
+  for (const [table, cols] of Object.entries(SECRET_COLUMNS)) {
+    for (const col of cols) {
+      const rows = db.prepare(`SELECT rowid AS rid, ${col} AS v FROM ${table} WHERE ${col} LIKE ?`).all(PREFIX + '%');
+      const update = db.prepare(`UPDATE ${table} SET ${col} = ? WHERE rowid = ?`);
+      for (const r of rows) {
+        try {
+          update.run(open(r.v), r.rid);
+        } catch {
+          throw new Error(`Backup secrets could not be decrypted (${table}.${col}). Set BACKUP_SECRET/JWT_SECRET to the value used when the backup was made.`);
+        }
+      }
+    }
+  }
   await refreshDevicesFromDatabase();
   return {
     restoredAt: Date.now()

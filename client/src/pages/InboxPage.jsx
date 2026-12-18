@@ -4,7 +4,9 @@ import ChatList from '../components/ChatList';
 import ChatWindow from '../components/ChatWindow';
 import MessageInput from '../components/MessageInput';
 import TemplatePicker from '../components/TemplatePicker';
-import { BsChatSquareDots, BsSearch, BsBell, BsGlobe, BsEnvelope, BsList, BsPhone, BsX } from 'react-icons/bs';
+import { BsChatSquareDots, BsBell, BsBellSlash, BsEnvelope, BsList, BsPhone, BsX } from 'react-icons/bs';
+import { getCurrentUser, initialsOf } from '../services/currentUser';
+import { notificationState, requestNotifications } from '../utils/desktopNotifications';
 import api from '../services/api';
 import socket from '../services/socket';
 
@@ -177,6 +179,25 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
       setMessages(res.data);
     } catch (error) {
       console.error('Error fetching messages:', error);
+    }
+  };
+
+  const [teamUsers, setTeamUsers] = useState([]);
+  const [notifyState, setNotifyState] = useState(() => notificationState());
+  const me = getCurrentUser();
+
+  useEffect(() => {
+    api.get('/users/directory').then((res) => setTeamUsers(Array.isArray(res.data) ? res.data : [])).catch(() => {});
+  }, []);
+
+  // Assign / pause bot / opt-out / contact profile, from the chat header and info panel.
+  const handleUpdateChat = async (chatId, action, payload) => {
+    const path = { assign: 'assign', bot: 'bot', optout: 'opt-out', profile: 'profile' }[action];
+    try {
+      const res = await api.patch(`/chats/${encodeURIComponent(chatId)}/${path}?deviceId=${activeDeviceId}`, payload);
+      setChats((prev) => prev.map((c) => (c.id === chatId ? { ...c, ...res.data } : c)));
+    } catch (error) {
+      setSendError(error.response?.data?.error || 'Could not update the chat');
     }
   };
 
@@ -369,6 +390,7 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
     <div style={styles.container}>
       <div className={isMobile && activeChatId ? 'chatlist-mobile-hidden' : (isMobile ? 'chatlist-mobile' : '')}>
         <ChatList
+          users={teamUsers}
           chats={chats}
           activeChat={activeChatId}
           activeDeviceId={activeDeviceId}
@@ -393,11 +415,10 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
                 <BsList size={24} />
               </button>
             )}
-            <div className={isMobile ? 'topbarInputWrapper-mobile' : ''} style={styles.topbarInputWrapper}>
-              <BsSearch color="var(--text-muted)" size={14} style={{ marginLeft: '0.75rem' }} />
-              <input type="text" placeholder="Search" style={styles.topbarInput} />
-              <span className="hide-on-mobile" style={styles.topbarShortcut}>⌘ K</span>
-            </div>
+            <span style={{ fontWeight: 600, fontSize: '0.9rem' }}>{activeDevice.info?.verifiedName || activeDevice.name}</span>
+            {activeDevice.info?.displayPhoneNumber && (
+              <span className="hide-on-mobile text-muted" style={{ marginLeft: '0.5rem', fontSize: '0.8rem' }}>{activeDevice.info.displayPhoneNumber}</span>
+            )}
           </div>
 
           <div style={styles.topbarIcons}>
@@ -406,16 +427,21 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
                 {activeDevice.name} (Switch)
               </button>
             )}
-            <div style={styles.iconBadgeBtn}>
-              <BsBell size={16} color="var(--text-secondary)" />
-              <div style={styles.notificationBadge}>1</div>
-            </div>
-            <div className="hide-on-mobile" style={{ display: 'flex', alignItems: 'center', gap: '1.25rem' }}>
-              <BsGlobe size={16} color="var(--text-secondary)" />
-              <span style={styles.langText}>EN</span>
-            </div>
-            <div style={styles.profileAvatar}>
-              US
+            <button
+              style={{ ...styles.iconBadgeBtn, border: 'none', cursor: notifyState === 'default' ? 'pointer' : 'default' }}
+              onClick={async () => setNotifyState(await requestNotifications())}
+              title={notifyState === 'granted' ? 'Desktop notifications are on for new messages'
+                : notifyState === 'denied' ? 'Notifications are blocked in this browser. Allow them in the site settings.'
+                  : notifyState === 'unsupported' ? 'This browser does not support notifications'
+                    : 'Turn on desktop notifications for new messages'}
+            >
+              {notifyState === 'granted' ? <BsBell size={16} color="var(--brand-primary)" /> : <BsBellSlash size={16} color="var(--text-secondary)" />}
+              {chats.filter((c) => c.unreadCount > 0).length > 0 && (
+                <div style={styles.notificationBadge}>{chats.filter((c) => c.unreadCount > 0).length}</div>
+              )}
+            </button>
+            <div style={styles.profileAvatar} title={me.email || ''}>
+              {initialsOf(me.name || me.email)}
             </div>
           </div>
         </div>
@@ -431,6 +457,8 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
               pipelines={pipelines}
               onAssignPipeline={handleAssignPipeline}
               isAssigningPipeline={isAssigningPipeline}
+              users={teamUsers}
+              onUpdateChat={handleUpdateChat}
             />
             <MessageInput
               key={activeChatId}

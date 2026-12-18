@@ -400,11 +400,15 @@ function seedAdminUser() {
   const id = `user_${now}`;
 
   db.prepare(
-    'INSERT INTO users (id, email, name, password_hash, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
+    "INSERT INTO users (id, email, name, password_hash, created_at, updated_at, role) VALUES (?, ?, ?, ?, ?, ?, 'admin')"
   ).run(id, email, name, passwordHash, now, now);
 
-  console.log(`[migrate] seeded admin user: ${email} / password: ${password}`);
-  console.log('[migrate] change the password or set SEED_ADMIN_PASSWORD env before first boot.');
+  // Never print a real password into logs; only warn when the public default is in use.
+  if (process.env.SEED_ADMIN_PASSWORD) {
+    console.log(`[migrate] seeded admin user: ${email} (password from SEED_ADMIN_PASSWORD)`);
+  } else {
+    console.log(`[migrate] seeded admin user: ${email} with the DEFAULT password — change it in Settings → Account now.`);
+  }
   return 1;
 }
 

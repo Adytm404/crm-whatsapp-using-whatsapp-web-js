@@ -94,8 +94,8 @@ const DashboardPage = ({ devices, isMobile, toggleSidebar }) => {
       icon: <BsPhone size={24} color="#3b82f6" />,
       bg: 'rgba(59, 130, 246, 0.1)',
       value: <>{stats.connectedDevices} <span style={{ fontSize: '1rem', color: 'var(--text-muted)' }}>/ {stats.totalDevices}</span></>,
-      label: 'Devices Connected',
-      detail: `Offline: ${stats.inactiveDevices}`
+      label: 'WhatsApp Numbers Active',
+      detail: stats.inactiveDevices ? `Need attention: ${stats.inactiveDevices} (Settings → Devices)` : 'All numbers working'
     },
     {
       key: 'processed',
@@ -129,7 +129,7 @@ const DashboardPage = ({ devices, isMobile, toggleSidebar }) => {
       icon: <BsMegaphone size={24} color="#f59e0b" />,
       bg: 'rgba(245, 158, 11, 0.1)',
       value: stats.totalBroadcasts,
-      label: 'Broadcasts Initiated',
+      label: 'Broadcasts in Range',
       detail: `Running: ${stats.broadcastsRunning} • Done: ${stats.broadcastsCompleted}`
     }
   ];

@@ -167,6 +167,28 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 CREATE INDEX IF NOT EXISTS idx_messages_chat ON messages(device_id, chat_id, timestamp);
 
+CREATE TABLE IF NOT EXISTS broadcasts (
+  id TEXT PRIMARY KEY,
+  device_id TEXT NOT NULL,
+  template_name TEXT,
+  language TEXT,
+  created_by TEXT,
+  total INTEGER,
+  sent INTEGER,
+  failed INTEGER,
+  skipped INTEGER,
+  status TEXT,
+  results_json TEXT,
+  numbers_json TEXT,
+  payload_json TEXT,
+  delay_min REAL,
+  delay_max REAL,
+  scheduled_at INTEGER,
+  created_at INTEGER,
+  finished_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_broadcasts_device ON broadcasts(device_id, created_at DESC);
+
 CREATE TABLE IF NOT EXISTS wa_platform_settings (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   app_id TEXT,
@@ -201,6 +223,21 @@ function initSchema() {
   addColumnIfMissing('ALTER TABLE messages ADD COLUMN error_json TEXT');
   // Business-scoped user id (BSUID) — present even when a user hides their phone behind a username.
   addColumnIfMissing('ALTER TABLE chats ADD COLUMN user_id TEXT');
+  // Team workflow: who handles the chat, bot hand-off and marketing opt-out.
+  addColumnIfMissing('ALTER TABLE chats ADD COLUMN assigned_user_id TEXT');
+  addColumnIfMissing('ALTER TABLE chats ADD COLUMN bot_paused_until INTEGER');
+  addColumnIfMissing('ALTER TABLE chats ADD COLUMN opted_out INTEGER');
+  addColumnIfMissing('ALTER TABLE chats ADD COLUMN opted_out_at INTEGER');
+  addColumnIfMissing('ALTER TABLE chats ADD COLUMN custom_name INTEGER');
+  addColumnIfMissing('ALTER TABLE chats ADD COLUMN tags_json TEXT');
+  addColumnIfMissing('ALTER TABLE chats ADD COLUMN notes TEXT');
+  // Roles: admin (everything) or agent (inbox work only). Accounts that predate
+  // roles were all full admins, so they stay admins.
+  addColumnIfMissing("ALTER TABLE users ADD COLUMN role TEXT");
+  db.exec("UPDATE users SET role = 'admin' WHERE role IS NULL OR role = ''");
+  for (const col of ['numbers_json TEXT', 'payload_json TEXT', 'delay_min REAL', 'delay_max REAL', 'scheduled_at INTEGER', 'skipped INTEGER', 'created_by TEXT']) {
+    addColumnIfMissing(`ALTER TABLE broadcasts ADD COLUMN ${col}`);
+  }
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_devices_phone_number_id ON devices(phone_number_id) WHERE phone_number_id IS NOT NULL');
 }
 

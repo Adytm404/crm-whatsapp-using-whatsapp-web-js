@@ -1,9 +1,13 @@
 // Broadcasts go out as approved template messages: recipients are usually
 // outside the 24-hour customer service window, where free-form text is refused.
+// Campaigns are stored in SQLite (history survives restarts), contacts who
+// replied STOP are skipped, {nama} personalises variables, and a campaign can
+// be scheduled for later.
 const express = require('express');
 const multer = require('multer');
 const path = require('path');
-const { getChatsStore, isDeviceConnected, sendTemplateMessage } = require('../whatsapp');
+const { db, jsonStringify, jsonParse } = require('../db');
+const { getChatsStore, isDeviceConnected, sendTemplateMessage, isOptedOut, onMessageStatus } = require('../whatsapp');
 const { prepareTemplate, parseParams, renderPreview } = require('../waTemplates');
 const { extractDigits } = require('../phoneNumbers');
 
@@ -18,8 +22,59 @@ const storage = multer.diskStorage({
 });
 const upload = multer({ storage, limits: { fileSize: 100 * 1024 * 1024 } });
 
-const activeBroadcasts = new Map();
-const getActiveBroadcasts = () => activeBroadcasts;
+const insertStmt = db.prepare(`
+  INSERT INTO broadcasts (id, device_id, template_name, language, created_by, total, sent, failed, skipped, status,
+    results_json, numbers_json, payload_json, delay_min, delay_max, scheduled_at, created_at, finished_at)
+  VALUES (?, ?, ?, ?, ?, ?, 0, 0, 0, ?, '[]', ?, ?, ?, ?, ?, ?, NULL)
+`);
+const progressStmt = db.prepare('UPDATE broadcasts SET sent = ?, failed = ?, skipped = ?, status = ?, results_json = ?, finished_at = ? WHERE id = ?');
+const selectOneStmt = db.prepare('SELECT * FROM broadcasts WHERE id = ?');
+const selectRecentStmt = db.prepare('SELECT * FROM broadcasts ORDER BY created_at DESC LIMIT ?');
+const selectByStatusStmt = db.prepare('SELECT * FROM broadcasts WHERE status = ?');
+
+// Campaigns being sent right now (live counters); everything else comes from SQLite.
+const running = new Map();
+// wamid -> broadcast id, so late delivery failures update the campaign report.
+const messageIndex = new Map();
+let io = null;
+
+function rowToBroadcast(row) {
+  const live = running.get(row.id);
+  if (live) return publicState(live);
+  return {
+    id: row.id,
+    deviceId: row.device_id,
+    templateName: row.template_name,
+    language: row.language,
+    createdBy: row.created_by,
+    total: row.total,
+    sent: row.sent,
+    failed: row.failed,
+    skipped: row.skipped || 0,
+    pending: Math.max(0, row.total - row.sent - row.failed - (row.skipped || 0)),
+    status: row.status,
+    results: jsonParse(row.results_json, []),
+    scheduledAt: row.scheduled_at || null,
+    createdAt: row.created_at,
+    finishedAt: row.finished_at || null
+  };
+}
+
+function publicState(state) {
+  const { prepared, numbers, ...rest } = state;
+  return rest;
+}
+
+// Used by the dashboard: every campaign, keyed by id.
+function getActiveBroadcasts() {
+  const map = new Map();
+  for (const row of selectRecentStmt.all(1000)) map.set(row.id, rowToBroadcast(row));
+  return map;
+}
+
+function save(state) {
+  progressStmt.run(state.sent, state.failed, state.skipped, state.status, jsonStringify(state.results), state.finishedAt || null, state.id);
+}
 
 function toChatId(input) {
   const raw = String(input || '').trim();
@@ -30,8 +85,165 @@ function toChatId(input) {
   return `${digits}@c.us`;
 }
 
+// "{nama}" in a variable becomes the contact's saved name (or "Kak").
+function personalise(input, chat) {
+  const name = chat?.name && !/^\+?\d+$/.test(chat.name) && chat.name !== 'WhatsApp user' ? chat.name.split(' ')[0] : 'Kak';
+  const fill = (v) => String(v ?? '').replace(/\{nama\}/gi, name);
+  return {
+    ...input,
+    headerValues: (input.headerValues || []).map(fill),
+    bodyValues: (input.bodyValues || []).map(fill),
+    buttonValues: Object.fromEntries(Object.entries(input.buttonValues || {}).map(([k, vals]) => [k, (vals || []).map(fill)]))
+  };
+}
+
+function emitProgress(state, currentNumber) {
+  io?.emit('broadcast_progress', {
+    deviceId: state.deviceId,
+    broadcastId: state.id,
+    sent: state.sent,
+    failed: state.failed,
+    skipped: state.skipped,
+    pending: state.pending,
+    total: state.total,
+    currentNumber
+  });
+}
+
+async function processBroadcast(state) {
+  const { buildComponents } = require('../waTemplates');
+  const { template, input } = state.prepared;
+  const chats = getChatsStore(state.deviceId);
+  state.status = 'running';
+  save(state);
+
+  for (let i = 0; i < state.numbers.length; i++) {
+    const target = state.numbers[i];
+    try {
+      const chatId = toChatId(target);
+      if (isOptedOut(state.deviceId, chatId)) {
+        state.skipped++;
+        state.results.push({ number: target, status: 'skipped', error: 'Contact replied STOP (opted out)', timestamp: Date.now() });
+      } else {
+        const personal = personalise(input, chats?.get(chatId));
+        const components = buildComponents(template, personal);
+        const msg = await sendTemplateMessage(state.deviceId, chatId, {
+          name: template.name,
+          language: template.language,
+          components,
+          previewText: renderPreview(template, personal)
+        });
+        state.sent++;
+        messageIndex.set(msg.id, state.id);
+        state.results.push({ number: target, status: 'sent', messageId: msg.id, timestamp: Date.now() });
+      }
+    } catch (error) {
+      state.failed++;
+      state.results.push({ number: target, status: 'failed', error: error.message, timestamp: Date.now() });
+    }
+    state.pending--;
+    emitProgress(state, target);
+    if (i % 10 === 9) save(state);
+
+    if (i < state.numbers.length - 1) {
+      const delay = (state.delayMin + Math.random() * (state.delayMax - state.delayMin)) * 1000;
+      if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+
+  state.status = 'completed';
+  state.finishedAt = Date.now();
+  save(state);
+  running.delete(state.id);
+  io?.emit('broadcast_complete', {
+    deviceId: state.deviceId,
+    broadcastId: state.id,
+    sent: state.sent,
+    failed: state.failed,
+    skipped: state.skipped,
+    total: state.total
+  });
+}
+
+function start(state) {
+  running.set(state.id, state);
+  processBroadcast(state).catch((error) => {
+    console.error('Error processing broadcast:', error);
+    state.status = 'failed';
+    state.finishedAt = Date.now();
+    save(state);
+    running.delete(state.id);
+    io?.emit('broadcast_complete', {
+      deviceId: state.deviceId, broadcastId: state.id, sent: state.sent, failed: state.failed, total: state.total, error: error.message
+    });
+  });
+}
+
+function stateFromRow(row) {
+  const payload = jsonParse(row.payload_json, null);
+  return {
+    id: row.id,
+    deviceId: row.device_id,
+    templateName: row.template_name,
+    language: row.language,
+    createdBy: row.created_by,
+    total: row.total,
+    sent: 0,
+    failed: 0,
+    skipped: 0,
+    pending: row.total,
+    status: row.status,
+    results: [],
+    scheduledAt: row.scheduled_at || null,
+    createdAt: row.created_at,
+    numbers: jsonParse(row.numbers_json, []),
+    prepared: payload,
+    delayMin: row.delay_min ?? 1,
+    delayMax: row.delay_max ?? 1
+  };
+}
+
+// Start scheduled campaigns that are due; mark campaigns that were cut off by a restart.
+function initBroadcasts(socketIO) {
+  io = socketIO;
+  for (const row of selectByStatusStmt.all('running')) {
+    progressStmt.run(row.sent, row.failed, row.skipped || 0, 'interrupted', row.results_json, Date.now(), row.id);
+  }
+  for (const row of selectRecentStmt.all(50)) {
+    for (const r of jsonParse(row.results_json, [])) if (r.messageId) messageIndex.set(r.messageId, row.id);
+  }
+  const tick = () => {
+    for (const row of selectByStatusStmt.all('scheduled')) {
+      if (row.scheduled_at > Date.now()) continue;
+      if (!isDeviceConnected(row.device_id)) continue;
+      start(stateFromRow(row));
+    }
+  };
+  setInterval(tick, 30 * 1000).unref();
+  setTimeout(tick, 5000).unref();
+
+  // A message Meta accepted can still fail later (e.g. the number isn't on WhatsApp).
+  onMessageStatus(({ messageId, ack, error }) => {
+    if (ack !== -1) return;
+    const broadcastId = messageIndex.get(messageId);
+    if (!broadcastId) return;
+    const live = running.get(broadcastId);
+    const row = live ? null : selectOneStmt.get(broadcastId);
+    const state = live || (row && { ...rowToBroadcast(row), finishedAt: row.finished_at });
+    if (!state) return;
+    const result = state.results.find((r) => r.messageId === messageId);
+    if (!result || result.status !== 'sent') return;
+    result.status = 'failed';
+    result.error = error?.title || error?.message || 'Not delivered';
+    state.sent--;
+    state.failed++;
+    save(state);
+  });
+}
+
 // POST /api/broadcast/send — multipart:
-//   numbers (JSON array), templateName, language, params (JSON), headerFile?, delayMin, delayMax (seconds)
+//   numbers (JSON array), templateName, language, params (JSON), headerFile?, delayMin, delayMax (seconds),
+//   scheduledAt? (ISO time or ms) — omit to send now
 router.post('/send', upload.single('headerFile'), async (req, res) => {
   try {
     const deviceId = req.query.deviceId || req.body.deviceId;
@@ -46,45 +258,31 @@ router.post('/send', upload.single('headerFile'), async (req, res) => {
     const { templateName, language } = req.body;
     if (!templateName || !language) return res.status(400).json({ error: 'Choose an approved template' });
 
-    // Validates the template + variables and uploads the header file once.
-    const prepared = await prepareTemplate(deviceId, {
-      name: templateName,
-      language,
-      params: parseParams(req.body.params)
-    }, req.file);
+    let scheduledAt = null;
+    if (req.body.scheduledAt) {
+      scheduledAt = Number.isFinite(Number(req.body.scheduledAt)) ? Number(req.body.scheduledAt) : Date.parse(req.body.scheduledAt);
+      if (!Number.isFinite(scheduledAt)) return res.status(400).json({ error: 'Invalid schedule time' });
+      if (scheduledAt < Date.now() - 60 * 1000) return res.status(400).json({ error: 'Schedule time is in the past' });
+    }
 
-    const broadcastId = Date.now().toString();
-    const io = req.app.get('io');
-    const broadcastState = {
-      id: broadcastId,
-      deviceId,
-      templateName,
-      total: numberList.length,
-      sent: 0,
-      failed: 0,
-      pending: numberList.length,
-      status: 'running',
-      results: []
-    };
-    activeBroadcasts.set(broadcastId, broadcastState);
-    res.json({ broadcastId, total: numberList.length });
+    // "{nama}" is filled per recipient, so validate with a sample name.
+    const params = parseParams(req.body.params);
+    const prepared = await prepareTemplate(deviceId, { name: templateName, language, params: personalise(params, null) }, req.file);
+    prepared.input = { ...params, headerMediaId: prepared.input.headerMediaId };
 
-    const delayMin = Math.max(0, parseFloat(req.body.delayMin) || 1);
-    const delayMax = Math.max(delayMin, parseFloat(req.body.delayMax) || delayMin);
+    const num = (v, fallback) => (Number.isFinite(parseFloat(v)) ? parseFloat(v) : fallback);
+    const delayMin = Math.max(0, num(req.body.delayMin, 1));
+    const delayMax = Math.max(delayMin, num(req.body.delayMax, delayMin));
+    const id = Date.now().toString();
+    const status = scheduledAt && scheduledAt > Date.now() ? 'scheduled' : 'queued';
+    insertStmt.run(
+      id, deviceId, prepared.template.name, prepared.template.language, req.user?.id || null, numberList.length, status,
+      jsonStringify(numberList), jsonStringify({ template: prepared.template, input: prepared.input }),
+      delayMin, delayMax, scheduledAt, Date.now()
+    );
 
-    processBroadcast({ broadcastId, numberList, prepared, delayMin, delayMax, io, deviceId, broadcastState })
-      .catch((error) => {
-        console.error('Error processing broadcast:', error);
-        broadcastState.status = 'failed';
-        io.emit('broadcast_complete', {
-          deviceId,
-          broadcastId,
-          sent: broadcastState.sent,
-          failed: broadcastState.failed,
-          total: broadcastState.total,
-          error: error.message
-        });
-      });
+    res.json({ broadcastId: id, total: numberList.length, status, scheduledAt });
+    if (status === 'queued') start(stateFromRow(selectOneStmt.get(id)));
   } catch (error) {
     const status = error.status || 500;
     if (status >= 500) console.error('Error starting broadcast:', error);
@@ -92,12 +290,22 @@ router.post('/send', upload.single('headerFile'), async (req, res) => {
   }
 });
 
-// GET /api/broadcast/import-session — phone numbers of every 1:1 chat this number has.
+// POST /api/broadcast/:id/cancel — only for scheduled campaigns
+router.post('/:id/cancel', (req, res) => {
+  const row = selectOneStmt.get(req.params.id);
+  if (!row) return res.status(404).json({ error: 'Broadcast not found' });
+  if (row.status !== 'scheduled') return res.status(400).json({ error: 'Only scheduled broadcasts can be cancelled' });
+  progressStmt.run(0, 0, 0, 'cancelled', '[]', Date.now(), row.id);
+  res.json({ success: true });
+});
+
+// GET /api/broadcast/import-session — phone numbers of every 1:1 chat this number has
+// (contacts who opted out are left out).
 router.get('/import-session', (req, res) => {
   const deviceId = req.query.deviceId;
   if (!deviceId) return res.status(400).json({ error: 'deviceId is required' });
   const chats = Array.from(getChatsStore(deviceId)?.values() || []);
-  const direct = chats.filter((chat) => !chat.isGroup);
+  const direct = chats.filter((chat) => !chat.isGroup && !chat.optedOut);
   const numbers = Array.from(new Set(direct.map((chat) => extractDigits(chat.phoneNumber)).filter((d) => /^\d{8,15}$/.test(d)))).sort();
   res.json({
     numbers,
@@ -105,7 +313,7 @@ router.get('/import-session', (req, res) => {
     stats: {
       source: 'store',
       chatsScanned: direct.length,
-      groupsSkipped: chats.length - direct.length,
+      optedOut: chats.filter((c) => c.optedOut).length,
       resolvedCount: numbers.length,
       unresolvedCount: direct.length - numbers.length
     }
@@ -114,61 +322,17 @@ router.get('/import-session', (req, res) => {
 
 // GET /api/broadcast/status/:id
 router.get('/status/:id', (req, res) => {
-  const broadcast = activeBroadcasts.get(req.params.id);
-  if (!broadcast) return res.status(404).json({ error: 'Broadcast not found' });
-  res.json(broadcast);
+  const row = selectOneStmt.get(req.params.id);
+  if (!row) return res.status(404).json({ error: 'Broadcast not found' });
+  res.json(rowToBroadcast(row));
 });
 
-// GET /api/broadcast/history
+// GET /api/broadcast/history?deviceId=
 router.get('/history', (req, res) => {
-  res.json(Array.from(activeBroadcasts.values()).sort((a, b) => parseInt(b.id) - parseInt(a.id)));
+  const list = selectRecentStmt.all(200).map(rowToBroadcast)
+    .filter((b) => !req.query.deviceId || b.deviceId === req.query.deviceId)
+    .map(({ results, ...rest }) => rest);
+  res.json(list);
 });
 
-async function processBroadcast({ broadcastId, numberList, prepared, delayMin, delayMax, io, deviceId, broadcastState }) {
-  const { template, components, input } = prepared;
-  const previewText = renderPreview(template, input);
-
-  for (let i = 0; i < numberList.length; i++) {
-    const target = numberList[i];
-    try {
-      await sendTemplateMessage(deviceId, toChatId(target), {
-        name: template.name,
-        language: template.language,
-        components,
-        previewText
-      });
-      broadcastState.sent++;
-      broadcastState.results.push({ number: target, status: 'sent', timestamp: Date.now() });
-    } catch (error) {
-      broadcastState.failed++;
-      broadcastState.results.push({ number: target, status: 'failed', error: error.message, timestamp: Date.now() });
-    }
-    broadcastState.pending--;
-
-    io.emit('broadcast_progress', {
-      deviceId,
-      broadcastId,
-      sent: broadcastState.sent,
-      failed: broadcastState.failed,
-      pending: broadcastState.pending,
-      total: broadcastState.total,
-      currentNumber: target
-    });
-
-    if (i < numberList.length - 1) {
-      const delay = (delayMin + Math.random() * (delayMax - delayMin)) * 1000;
-      if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
-    }
-  }
-
-  broadcastState.status = 'completed';
-  io.emit('broadcast_complete', {
-    deviceId,
-    broadcastId,
-    sent: broadcastState.sent,
-    failed: broadcastState.failed,
-    total: broadcastState.total
-  });
-}
-
-module.exports = { router, getActiveBroadcasts };
+module.exports = { router, getActiveBroadcasts, initBroadcasts };

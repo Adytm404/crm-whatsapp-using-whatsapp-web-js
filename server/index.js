@@ -13,7 +13,7 @@ runMigrations();
 
 const { initWhatsApp, getAllDevicesState, shutdownAll } = require('./whatsapp');
 const messagesRouter = require('./routes/messages');
-const { router: broadcastRouter } = require('./routes/broadcast');
+const { router: broadcastRouter, initBroadcasts } = require('./routes/broadcast');
 const deviceRouter = require('./routes/device');
 const dashboardRouter = require('./routes/dashboard');
 const pipelineRouter = require('./routes/pipelines');
@@ -30,7 +30,8 @@ const waSettingsRouter = require('./routes/waSettings');
 const waTemplatesRouter = require('./routes/waTemplates');
 const whatsappWebhookRouter = require('./routes/whatsappWebhook');
 const { mountLegalPages } = require('./legalPages');
-const { requireAuth, socketAuth } = require('./middleware/auth');
+const { requireAuth, socketAuth, requireAdmin } = require('./middleware/auth');
+const usersRouter = require('./routes/users');
 const { startScheduler } = require('./pipelineScheduler');
 const { startBackupScheduler } = require('./backupManager');
 
@@ -103,12 +104,13 @@ app.use('/api/customers', requireAuth, customersRouter);
 app.use('/api/pipelines', requireAuth, pipelineRouter);
 app.use('/api/auto-responders', requireAuth, autoResponderRouter);
 app.use('/api/chat-templates', requireAuth, chatTemplatesRouter);
-app.use('/api/ai-settings', requireAuth, aiSettingsRouter);
+app.use('/api/ai-settings', requireAuth, requireAdmin, aiSettingsRouter);
 app.use('/api/ai-chatbots', requireAuth, aiChatbotsRouter);
 app.use('/api/ai-knowledge-bases', requireAuth, aiKnowledgeBasesRouter);
 app.use('/api/pipeline-scheduler', requireAuth, pipelineSchedulerRouter);
-app.use('/api/backups', requireAuth, backupsRouter);
-app.use('/api/whatsapp-settings', requireAuth, waSettingsRouter);
+app.use('/api/backups', requireAuth, requireAdmin, backupsRouter);
+app.use('/api/whatsapp-settings', requireAuth, requireAdmin, waSettingsRouter);
+app.use('/api/users', requireAuth, usersRouter);
 app.use('/api/wa-templates', requireAuth, waTemplatesRouter);
 
 // Public Privacy Policy / Data Deletion pages (Meta App Review requires their URLs)
@@ -144,6 +146,7 @@ io.on('connection', (socket) => {
 
 // Load devices and verify their Cloud API credentials
 initWhatsApp(io);
+initBroadcasts(io);
 
 // Start pipeline auto-assignment scheduler (1h interval)
 startScheduler(io);

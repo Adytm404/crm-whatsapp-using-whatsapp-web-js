@@ -3,6 +3,8 @@ import { BsPhone, BsExclamationTriangle, BsCheckCircle, BsList, BsPlus, BsTrash,
 import api from '../services/api';
 import Modal from '../components/Modal';
 import { launchEmbeddedSignup } from '../services/embeddedSignup';
+import UsersPanel from '../components/UsersPanel';
+import { isAdmin as currentUserIsAdmin } from '../services/currentUser';
 
 const DEFAULT_TIMEZONE = 'Asia/Jakarta';
 
@@ -57,7 +59,8 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
     embeddedSignupReady: false
   });
   const [savingWaSettings, setSavingWaSettings] = useState(false);
-  const [activeTab, setActiveTab] = useState('devices');
+  const isAdmin = currentUserIsAdmin();
+  const [activeTab, setActiveTab] = useState(isAdmin ? 'devices' : 'account');
   const [aiSettings, setAiSettings] = useState({
     baseURL: '',
     apiKey: '',
@@ -126,6 +129,8 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
       }
     };
 
+    // Agents only get the Account tab; these endpoints are admin-only.
+    if (!currentUserIsAdmin()) return;
     fetchAiSettings();
     fetchBackupState();
     fetchWaSettings();
@@ -1276,27 +1281,40 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
 
       <div style={{ ...styles.content, padding: isMobile ? '1rem' : '2rem' }}>
         <div style={styles.tabRow}>
-          <button className={`btn ${activeTab === 'devices' ? 'btn-primary' : 'btn-outline'}`} onClick={() => setActiveTab('devices')}>
-            <BsPhone /> Devices
-          </button>
-          <button className={`btn ${activeTab === 'whatsapp' ? 'btn-primary' : 'btn-outline'}`} onClick={() => setActiveTab('whatsapp')}>
-            <BsMeta /> WhatsApp API
-          </button>
-          <button className={`btn ${activeTab === 'ai' ? 'btn-primary' : 'btn-outline'}`} onClick={() => setActiveTab('ai')}>
-            <BsRobot /> AI Credentials
-          </button>
-          <button className={`btn ${activeTab === 'backup' ? 'btn-primary' : 'btn-outline'}`} onClick={() => setActiveTab('backup')}>
-            <BsDatabase /> Backup
-          </button>
+          {isAdmin && (
+            <>
+            <button className={`btn ${activeTab === 'devices' ? 'btn-primary' : 'btn-outline'}`} onClick={() => setActiveTab('devices')}>
+              <BsPhone /> Devices
+            </button>
+            <button className={`btn ${activeTab === 'whatsapp' ? 'btn-primary' : 'btn-outline'}`} onClick={() => setActiveTab('whatsapp')}>
+              <BsMeta /> WhatsApp API
+            </button>
+            <button className={`btn ${activeTab === 'ai' ? 'btn-primary' : 'btn-outline'}`} onClick={() => setActiveTab('ai')}>
+              <BsRobot /> AI Credentials
+            </button>
+            <button className={`btn ${activeTab === 'backup' ? 'btn-primary' : 'btn-outline'}`} onClick={() => setActiveTab('backup')}>
+              <BsDatabase /> Backup
+            </button>
+              <button className={`btn ${activeTab === 'users' ? 'btn-primary' : 'btn-outline'}`} onClick={() => setActiveTab('users')}>
+                <BsPersonCircle /> Users
+              </button>
+            </>
+          )}
           <button className={`btn ${activeTab === 'account' ? 'btn-primary' : 'btn-outline'}`} onClick={() => setActiveTab('account')}>
             <BsPersonCircle /> Account
           </button>
         </div>
 
-        {activeTab === 'devices' && renderDeviceTab()}
-        {activeTab === 'whatsapp' && renderWaApiTab()}
-        {activeTab === 'ai' && renderAiSettingsTab()}
-        {activeTab === 'backup' && renderBackupTab()}
+        {isAdmin && activeTab === 'devices' && renderDeviceTab()}
+        {isAdmin && activeTab === 'whatsapp' && renderWaApiTab()}
+        {isAdmin && activeTab === 'ai' && renderAiSettingsTab()}
+        {isAdmin && activeTab === 'backup' && renderBackupTab()}
+        {isAdmin && activeTab === 'users' && (
+          <UsersPanel
+            isMobile={isMobile}
+            onError={(message) => setModal({ isOpen: true, type: 'danger', title: 'Users', message, onConfirm: closeModal })}
+          />
+        )}
         {activeTab === 'account' && renderAccountTab()}
       </div>
 

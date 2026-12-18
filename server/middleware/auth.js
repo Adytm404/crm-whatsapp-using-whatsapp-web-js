@@ -39,4 +39,13 @@ function socketAuth(socket, next) {
   next();
 }
 
-module.exports = { requireAuth, socketAuth };
+// Use after requireAuth. Agents work the inbox; admins manage numbers, Meta and
+// AI credentials, backups and users.
+function requireAdmin(req, res, next) {
+  if (req.user?.role !== 'admin') {
+    return res.status(403).json({ error: 'Only admins can do this', code: 'ADMIN_ONLY' });
+  }
+  next();
+}
+
+module.exports = { requireAuth, socketAuth, requireAdmin };

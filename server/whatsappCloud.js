@@ -204,6 +204,26 @@ async function downloadMedia(mediaId, token) {
 
 // ---------- Templates ----------
 
+// Example media for a template header goes through the Resumable Upload API and
+// yields a handle ("h") that the template's example.header_handle refers to.
+async function uploadTemplateExample(appId, token, filePath, mimetype, filename) {
+  const size = fs.statSync(filePath).size;
+  const session = await graphRequest(`${appId}/uploads`, {
+    method: 'POST',
+    token,
+    query: { file_name: filename || path.basename(filePath), file_length: size, file_type: mimetype }
+  });
+  if (!session?.id) throw new Error('Meta did not open an upload session');
+  const res = await fetch(graphUrl(session.id), {
+    method: 'POST',
+    headers: { Authorization: `OAuth ${token}`, file_offset: '0' },
+    body: fs.readFileSync(filePath)
+  });
+  const data = await parseGraphResponse(res);
+  if (!data?.h) throw new Error('Meta returned no upload handle');
+  return data.h;
+}
+
 async function listTemplates(wabaId, token) {
   const results = [];
   let next = null;
@@ -261,6 +281,7 @@ module.exports = {
   downloadMedia,
   listTemplates,
   createTemplate,
+  uploadTemplateExample,
   deleteTemplate,
   verifyWebhookSignature
 };

@@ -1,6 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { BsEnvelope, BsList, BsPlus } from 'react-icons/bs';
 import api from '../services/api';
+import { getCurrentUser, initialsOf } from '../services/currentUser';
+
+const VIEWS = [
+  { id: 'all', label: 'All' },
+  { id: 'mine', label: 'Mine' },
+  { id: 'unassigned', label: 'Unassigned' },
+  { id: 'unread', label: 'Unread' }
+];
 
 const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -28,7 +36,7 @@ const renderHighlightedText = (text, query) => {
   });
 };
 
-const ChatList = ({ chats, activeChat, activeDeviceId, onSelectChat, isMobile, toggleSidebar, onStartChat }) => {
+const ChatList = ({ chats, activeChat, activeDeviceId, onSelectChat, isMobile, toggleSidebar, onStartChat, users = [] }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [historySearchChats, setHistorySearchChats] = useState(null);
 
@@ -78,7 +86,21 @@ const ChatList = ({ chats, activeChat, activeDeviceId, onSelectChat, isMobile, t
     };
   }, [activeDeviceId, filteredChats, searchQuery]);
 
-  const displayedChats = searchQuery.trim() ? (historySearchChats || filteredChats) : chats;
+  const [view, setView] = useState('all');
+  const me = getCurrentUser();
+  const usersById = useMemo(() => Object.fromEntries((users || []).map((u) => [u.id, u])), [users]);
+  const searched = searchQuery.trim() ? (historySearchChats || filteredChats) : chats;
+  const displayedChats = searched.filter((chat) => {
+    if (view === 'mine') return chat.assignedUserId === me.id;
+    if (view === 'unassigned') return !chat.assignedUserId;
+    if (view === 'unread') return chat.unreadCount > 0;
+    return true;
+  });
+  const counts = {
+    mine: chats.filter((c) => c.assignedUserId === me.id).length,
+    unassigned: chats.filter((c) => !c.assignedUserId).length,
+    unread: chats.filter((c) => c.unreadCount > 0).length
+  };
 
   const getPreviewText = (chat) => {
     if (searchQuery.trim() && chat.searchMatch?.snippet) {
@@ -121,6 +143,19 @@ const ChatList = ({ chats, activeChat, activeDeviceId, onSelectChat, isMobile, t
             onChange={(e) => setSearchQuery(e.target.value)}
           />
         </div>
+        <div style={styles.views} role="tablist" aria-label="Filter conversations">
+          {VIEWS.map((v) => (
+            <button
+              key={v.id}
+              role="tab"
+              aria-selected={view === v.id}
+              style={{ ...styles.viewBtn, ...(view === v.id ? styles.viewBtnActive : {}) }}
+              onClick={() => setView(v.id)}
+            >
+              {v.label}{counts[v.id] ? <span style={styles.viewCount}>{counts[v.id]}</span> : null}
+            </button>
+          ))}
+        </div>
       </div>
 
       <div style={styles.list}>
@@ -134,7 +169,9 @@ const ChatList = ({ chats, activeChat, activeDeviceId, onSelectChat, isMobile, t
           </div>
         ) : displayedChats.length === 0 ? (
           <div style={styles.empty}>
-            <p style={styles.emptyText}>No chats match "{searchQuery}"</p>
+            <p style={styles.emptyText}>
+              {searchQuery.trim() ? `No chats match "${searchQuery}"` : view === 'mine' ? 'No chats assigned to you' : view === 'unassigned' ? 'Every chat has an owner' : 'No unread chats'}
+            </p>
           </div>
         ) : (
           displayedChats.map(chat => (
@@ -147,12 +184,16 @@ const ChatList = ({ chats, activeChat, activeDeviceId, onSelectChat, isMobile, t
               onClick={() => onSelectChat(chat.id)}
             >
               <div style={styles.avatar}>
-                {chat.profilePic ? (
-                  <img src={chat.profilePic} alt={chat.name} style={styles.avatarImg} />
-                ) : (
-                  <div style={styles.avatarPlaceholder}>
-                    {chat.name.charAt(0).toUpperCase()}
-                  </div>
+                <div style={styles.avatarPlaceholder}>
+                  {chat.name.charAt(0).toUpperCase()}
+                </div>
+                {chat.assignedUserId && (
+                  <span
+                    style={styles.assignee}
+                    title={`Handled by ${usersById[chat.assignedUserId]?.name || usersById[chat.assignedUserId]?.email || 'someone'}`}
+                  >
+                    {initialsOf(usersById[chat.assignedUserId]?.name || usersById[chat.assignedUserId]?.email)}
+                  </span>
                 )}
               </div>
 
@@ -173,6 +214,12 @@ const ChatList = ({ chats, activeChat, activeDeviceId, onSelectChat, isMobile, t
                       {chat.lastMessage?.hasMedia && !chat.searchMatch?.snippet ? '📷 ' : ''}
                       {renderHighlightedText(getPreviewText(chat), searchQuery)}
                     </p>
+                    {(chat.optedOut || (chat.tags || []).length > 0) && (
+                      <span style={styles.tagRow}>
+                        {chat.optedOut && <span style={{ ...styles.tag, ...styles.tagStop }}>STOP</span>}
+                        {(chat.tags || []).slice(0, 3).map((tag) => <span key={tag} style={styles.tag}>{tag}</span>)}
+                      </span>
+                    )}
                     {chat.pipeline?.pipelineName ? (
                       <span style={{ ...styles.pipelineBadge, backgroundColor: chat.pipeline.stageColor || '#e2e8f0' }}>
                         {chat.pipeline.pipelineName} • {chat.pipeline.stageName}
@@ -193,6 +240,14 @@ const ChatList = ({ chats, activeChat, activeDeviceId, onSelectChat, isMobile, t
 };
 
 const styles = {
+  views: { display: 'flex', gap: '0.3rem', marginTop: '0.6rem', flexWrap: 'wrap' },
+  viewBtn: { border: '1px solid var(--border-color)', background: 'white', borderRadius: '999px', padding: '0.2rem 0.6rem', fontSize: '0.72rem', cursor: 'pointer', color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '0.3rem' },
+  viewBtnActive: { background: 'var(--brand-primary)', borderColor: 'var(--brand-primary)', color: 'white' },
+  viewCount: { fontSize: '0.65rem', fontWeight: 700, opacity: 0.85 },
+  assignee: { position: 'absolute', right: '-4px', bottom: '-4px', width: '20px', height: '20px', borderRadius: '50%', background: '#334155', color: 'white', fontSize: '0.55rem', fontWeight: 700, display: 'grid', placeItems: 'center', border: '2px solid white' },
+  tagRow: { display: 'flex', gap: '0.25rem', flexWrap: 'wrap', marginTop: '0.2rem' },
+  tag: { fontSize: '0.6rem', padding: '0.05rem 0.4rem', borderRadius: '6px', background: '#eef2ff', color: '#3730a3', fontWeight: 600 },
+  tagStop: { background: '#fee2e2', color: '#b91c1c' },
   container: {
     width: '320px',
     borderRight: '1px solid var(--border-color)',
@@ -268,12 +323,12 @@ const styles = {
     backgroundColor: 'var(--bg-secondary)',
   },
   avatar: {
+    position: 'relative',
     width: '48px',
     height: '48px',
     borderRadius: '50%',
     flexShrink: 0,
-    backgroundColor: '#e2e8f0',
-    overflow: 'hidden'
+    backgroundColor: '#e2e8f0'
   },
   avatarImg: {
     width: '100%',

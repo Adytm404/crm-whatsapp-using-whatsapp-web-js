@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { BsMegaphone, BsPlay, BsPauseFill, BsList, BsDownload } from 'react-icons/bs';
+import React, { useState, useEffect, useRef } from 'react';
+import { BsMegaphone, BsPlay, BsPauseFill, BsList, BsDownload, BsFiletypeCsv, BsClock, BsXCircle } from 'react-icons/bs';
 import api from '../services/api';
 import socket from '../services/socket';
 import Modal from '../components/Modal';
@@ -25,6 +25,56 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
   const [delayMin, setDelayMin] = useState(1);
   const [delayMax, setDelayMax] = useState(2);
   const [isImportingSession, setIsImportingSession] = useState(false);
+  const [scheduleAt, setScheduleAt] = useState('');
+  const [history, setHistory] = useState([]);
+  const csvInputRef = useRef(null);
+
+  const loadHistory = async (deviceId) => {
+    if (!deviceId) return;
+    try {
+      const res = await api.get(`/broadcast/history?deviceId=${encodeURIComponent(deviceId)}`);
+      setHistory(Array.isArray(res.data) ? res.data : []);
+    } catch {
+      setHistory([]);
+    }
+  };
+
+  useEffect(() => {
+    loadHistory(activeDeviceId);
+    const refresh = () => loadHistory(activeDeviceId);
+    socket.on('broadcast_complete', refresh);
+    return () => socket.off('broadcast_complete', refresh);
+  }, [activeDeviceId]);
+
+  // Pull phone numbers out of any CSV/TXT export: every 8-15 digit run counts.
+  const handleCsvImport = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const text = await file.text();
+    const found = Array.from(text.matchAll(/\+?\d[\d\s().-]{6,20}\d/g))
+      .map((m) => m[0].replace(/\D/g, ''))
+      .map((d) => (d.startsWith('0') ? `62${d.slice(1)}` : d))
+      .filter((d) => /^\d{8,15}$/.test(d));
+    const merged = mergeNumbers(numbers, found);
+    setNumbers(merged.join('\n'));
+    setModal({
+      isOpen: true,
+      type: found.length ? 'success' : 'alert',
+      title: found.length ? 'Numbers imported' : 'No numbers found',
+      message: found.length ? `${new Set(found).size} number(s) read from ${file.name}.` : `${file.name} has no phone numbers we could read.`,
+      onConfirm: closeModal
+    });
+  };
+
+  const cancelScheduled = async (id) => {
+    try {
+      await api.post(`/broadcast/${id}/cancel`);
+      loadHistory(activeDeviceId);
+    } catch (error) {
+      setModal({ isOpen: true, type: 'danger', title: 'Cancel failed', message: error.response?.data?.error || 'Could not cancel', onConfirm: closeModal });
+    }
+  };
   
   const [activeBroadcast, setActiveBroadcast] = useState(null);
   const [isSending, setIsSending] = useState(false);
@@ -122,6 +172,7 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
       formData.append('params', JSON.stringify(templateSelection.params));
       formData.append('delayMin', delayMin);
       formData.append('delayMax', delayMax);
+      if (scheduleAt) formData.append('scheduledAt', String(new Date(scheduleAt).getTime()));
       if (templateSelection.headerFile) {
         formData.append('headerFile', templateSelection.headerFile);
       }
@@ -129,6 +180,22 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
       const res = await api.post(`/broadcast/send?deviceId=${activeDeviceId}`, formData, {
         headers: { 'Content-Type': 'multipart/form-data' }
       });
+
+      if (res.data.status === 'scheduled') {
+        setIsSending(false);
+        setScheduleAt('');
+        setPickerKey((key) => key + 1);
+        setTemplateSelection(null);
+        loadHistory(activeDeviceId);
+        setModal({
+          isOpen: true,
+          type: 'success',
+          title: 'Broadcast scheduled',
+          message: `${res.data.total} recipient(s) will receive it on ${new Date(res.data.scheduledAt).toLocaleString()}.`,
+          onConfirm: closeModal
+        });
+        return;
+      }
 
       setActiveBroadcast({
         id: res.data.broadcastId,
@@ -313,6 +380,16 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
                   >
                     <BsDownload /> {isImportingSession ? 'Importing...' : 'Import Device Customers'}
                   </button>
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    style={styles.importButton}
+                    onClick={() => csvInputRef.current?.click()}
+                    disabled={isSending}
+                  >
+                    <BsFiletypeCsv /> Import CSV
+                  </button>
+                  <input ref={csvInputRef} type="file" accept=".csv,.txt,text/csv,text/plain" style={{ display: 'none' }} onChange={handleCsvImport} />
                 </div>
                 <textarea 
                   className="input-field" 
@@ -332,6 +409,21 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
               </div>
 
               <TemplatePicker key={`${activeDeviceId}-${pickerKey}`} deviceId={activeDeviceId} onChange={setTemplateSelection} />
+              <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', margin: '0 0 1rem' }}>
+                Type <code>{'{nama}'}</code> in a variable to fill in each contact's first name (or "Kak" when unknown). Contacts who replied STOP are skipped automatically.
+              </p>
+
+              <div className="input-group">
+                <label className="input-label" style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}><BsClock /> Send later (optional)</label>
+                <input
+                  type="datetime-local"
+                  className="input-field"
+                  value={scheduleAt}
+                  min={new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16)}
+                  onChange={(e) => setScheduleAt(e.target.value)}
+                  disabled={isSending}
+                />
+              </div>
 
               <div style={styles.settingsGrid}>
                 <div className="input-group">
@@ -369,7 +461,7 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
                 {isSending ? (
                   <><BsPauseFill /> Sending Broadcast...</>
                 ) : (
-                  <><BsPlay size={20} /> Start Broadcast</>
+                  <><BsPlay size={20} /> {scheduleAt ? 'Schedule Broadcast' : 'Start Broadcast'}</>
                 )}
               </button>
             </form>
@@ -438,6 +530,48 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
             )}
           </div>
         </div>
+
+        <div className="card" style={{ marginTop: '1.5rem' }}>
+          <h3 style={{ marginBottom: '1rem' }}>History</h3>
+          {history.length === 0 ? (
+            <p className="text-muted" style={{ margin: 0 }}>No broadcasts sent from this number yet.</p>
+          ) : (
+            <div style={{ overflowX: 'auto' }}>
+              <table style={styles.historyTable}>
+                <thead>
+                  <tr>
+                    <th style={styles.th}>Created</th>
+                    <th style={styles.th}>Template</th>
+                    <th style={styles.th}>Status</th>
+                    <th style={styles.th}>Sent</th>
+                    <th style={styles.th}>Failed</th>
+                    <th style={styles.th}>Skipped</th>
+                    <th style={styles.th} />
+                  </tr>
+                </thead>
+                <tbody>
+                  {history.map((b) => (
+                    <tr key={b.id}>
+                      <td style={styles.td}>{new Date(b.createdAt).toLocaleString()}{b.status === 'scheduled' && b.scheduledAt ? <div className="text-muted" style={{ fontSize: '0.72rem' }}>for {new Date(b.scheduledAt).toLocaleString()}</div> : null}</td>
+                      <td style={styles.td}>{b.templateName}</td>
+                      <td style={styles.td}><span style={{ ...styles.statusPill, ...(STATUS_STYLE[b.status] || {}) }}>{b.status}</span></td>
+                      <td style={styles.td}>{b.sent}/{b.total}</td>
+                      <td style={styles.td}>{b.failed}</td>
+                      <td style={styles.td}>{b.skipped || 0}</td>
+                      <td style={styles.td}>
+                        {b.status === 'scheduled' && (
+                          <button className="btn btn-outline" style={{ padding: '0.2rem 0.5rem', fontSize: '0.75rem' }} onClick={() => cancelScheduled(b.id)}>
+                            <BsXCircle /> Cancel
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
       </div>
       <Modal 
         isOpen={modal.isOpen}
@@ -464,7 +598,21 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
   );
 };
 
+const STATUS_STYLE = {
+  completed: { background: '#d1fae5', color: '#065f46' },
+  running: { background: '#dbeafe', color: '#1e40af' },
+  queued: { background: '#dbeafe', color: '#1e40af' },
+  scheduled: { background: '#fef3c7', color: '#92400e' },
+  interrupted: { background: '#fee2e2', color: '#991b1b' },
+  failed: { background: '#fee2e2', color: '#991b1b' },
+  cancelled: { background: '#f3f4f6', color: '#374151' }
+};
+
 const styles = {
+  historyTable: { width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' },
+  th: { textAlign: 'left', padding: '0.5rem', borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)', fontWeight: 600, fontSize: '0.75rem' },
+  td: { padding: '0.5rem', borderBottom: '1px solid var(--border-color)', verticalAlign: 'top' },
+  statusPill: { padding: '0.1rem 0.5rem', borderRadius: '999px', fontSize: '0.72rem', fontWeight: 600 },
   templateNote: {
     padding: '0.75rem 1rem',
     borderRadius: '10px',

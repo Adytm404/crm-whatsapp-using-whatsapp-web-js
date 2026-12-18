@@ -1,5 +1,10 @@
 // /api/wa-templates — Meta-approved message templates of a device's WABA.
 const express = require('express');
+const multer = require('multer');
+const path = require('path');
+const { getWaSettings } = require('../waSettings');
+
+const upload = multer({ dest: path.join(__dirname, '..', 'uploads'), limits: { fileSize: 100 * 1024 * 1024 } });
 const { getDeviceCredentials } = require('../whatsapp');
 const cloud = require('../whatsappCloud');
 const { getTemplates, invalidateTemplates, buildCreatePayload } = require('../waTemplates');
@@ -36,12 +41,23 @@ router.get('/', async (req, res) => {
   }
 });
 
-router.post('/', async (req, res) => {
+// JSON, or multipart with "data" (JSON form) + "headerFile" for media headers.
+router.post('/', upload.single('headerFile'), async (req, res) => {
   const credentials = requireWaba(req, res);
   if (!credentials) return;
   let payload;
   try {
-    payload = buildCreatePayload(req.body || {});
+    const input = typeof req.body?.data === 'string' ? JSON.parse(req.body.data) : (req.body || {});
+    if (req.file && ['IMAGE', 'VIDEO', 'DOCUMENT'].includes(String(input.headerFormat || '').toUpperCase())) {
+      const { appId } = getWaSettings();
+      if (!appId) return res.status(400).json({ error: 'Set the Meta App ID in Settings → WhatsApp API first' });
+      try {
+        input.headerHandle = await cloud.uploadTemplateExample(appId, credentials.accessToken, req.file.path, req.file.mimetype, req.file.originalname);
+      } catch (error) {
+        return res.status(502).json({ error: `Example upload failed: ${error.message}` });
+      }
+    }
+    payload = buildCreatePayload(input);
   } catch (error) {
     return res.status(400).json({ error: error.message });
   }

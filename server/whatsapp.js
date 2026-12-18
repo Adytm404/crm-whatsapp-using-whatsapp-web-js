@@ -45,8 +45,9 @@ const selectMessagesStmt = db.prepare('SELECT * FROM messages WHERE device_id = 
 const upsertChatStmt = db.prepare(`
   INSERT INTO chats (
     device_id, chat_id, name, is_group, phone_number, formatted_phone_number,
-    pipeline_json, unread_count, last_message_json, timestamp, profile_pic, user_id
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    pipeline_json, unread_count, last_message_json, timestamp, profile_pic, user_id,
+    assigned_user_id, bot_paused_until, opted_out, opted_out_at, custom_name, tags_json, notes
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   ON CONFLICT(device_id, chat_id) DO UPDATE SET
     name = excluded.name,
     is_group = excluded.is_group,
@@ -57,7 +58,14 @@ const upsertChatStmt = db.prepare(`
     last_message_json = excluded.last_message_json,
     timestamp = excluded.timestamp,
     profile_pic = excluded.profile_pic,
-    user_id = COALESCE(excluded.user_id, chats.user_id)
+    user_id = COALESCE(excluded.user_id, chats.user_id),
+    assigned_user_id = excluded.assigned_user_id,
+    bot_paused_until = excluded.bot_paused_until,
+    opted_out = excluded.opted_out,
+    opted_out_at = excluded.opted_out_at,
+    custom_name = excluded.custom_name,
+    tags_json = excluded.tags_json,
+    notes = excluded.notes
 `);
 const upsertMessageStmt = db.prepare(`
   INSERT INTO messages (
@@ -98,6 +106,13 @@ function rowToChat(row) {
     timestamp: Number(row.timestamp) || 0,
     profilePic: row.profile_pic || null,
     userId: row.user_id || null,
+    assignedUserId: row.assigned_user_id || null,
+    botPausedUntil: Number(row.bot_paused_until) || 0,
+    optedOut: fromInt(row.opted_out),
+    optedOutAt: Number(row.opted_out_at) || null,
+    customName: fromInt(row.custom_name),
+    tags: jsonParse(row.tags_json, []) || [],
+    notes: row.notes || '',
     lastInboundAt: 0
   };
 }
@@ -167,7 +182,14 @@ function writeChat(deviceId, chat) {
     jsonStringify(chat.lastMessage || null),
     Number(chat.timestamp) || 0,
     chat.profilePic || null,
-    chat.userId || null
+    chat.userId || null,
+    chat.assignedUserId || null,
+    Number(chat.botPausedUntil) || 0,
+    toInt(chat.optedOut),
+    chat.optedOutAt || null,
+    toInt(chat.customName),
+    jsonStringify(Array.isArray(chat.tags) ? chat.tags : []),
+    chat.notes || null
   );
 }
 
@@ -521,7 +543,9 @@ async function connectEmbeddedSignup(id, { code, phoneNumberId, wabaId, pin, coe
     }
   }
 
-  return saveCredentials(id, { phoneNumberId: pnid, wabaId: waba, accessToken: token, connectionType: 'embedded_signup' });
+  const state = await saveCredentials(id, { phoneNumberId: pnid, wabaId: waba, accessToken: token, connectionType: 'embedded_signup' });
+  if (coexistence) requestCoexistenceSync(pnid, token);
+  return state;
 }
 
 async function disconnectClient(id, { keepHistory = true } = {}) {
@@ -615,11 +639,18 @@ function ensureChat(device, chatId, { name, waId, userId } = {}) {
       timestamp: 0,
       profilePic: null,
       userId: userId || null,
+      assignedUserId: null,
+      botPausedUntil: 0,
+      optedOut: false,
+      optedOutAt: null,
+      customName: false,
+      tags: [],
+      notes: '',
       lastInboundAt: 0
     };
     device.chatsStore.set(chatId, chat);
     device.messagesStore.set(chatId, device.messagesStore.get(chatId) || []);
-  } else if (name && (!chat.name || chat.name.startsWith('+') || chat.name === chatId || chat.name === 'WhatsApp user')) {
+  } else if (name && !chat.customName && (!chat.name || chat.name.startsWith('+') || chat.name === chatId || chat.name === 'WhatsApp user')) {
     chat.name = name;
   }
   if (!chat.phoneNumber && digits) {
@@ -675,10 +706,12 @@ function storeMessage(device, message) {
   return true;
 }
 
-function touchChat(device, chat, message) {
-  chat.lastMessage = summarizeForChat(message);
+function touchChat(device, chat, message, { historical = false } = {}) {
+  if (!historical || Number(message.timestamp) >= (Number(chat.timestamp) || 0)) chat.lastMessage = summarizeForChat(message);
   chat.timestamp = Math.max(Number(chat.timestamp) || 0, Number(message.timestamp) || 0);
-  if (!message.fromMe) {
+  if (historical) {
+    if (!message.fromMe) chat.lastInboundAt = Math.max(chat.lastInboundAt || 0, Number(message.timestamp) || 0);
+  } else if (!message.fromMe) {
     chat.unreadCount = (Number(chat.unreadCount) || 0) + 1;
     chat.lastInboundAt = Math.max(chat.lastInboundAt || 0, Number(message.timestamp) || 0);
   } else {
@@ -880,7 +913,7 @@ function findContact(contacts, { waId, userId }) {
   return contacts.find((c) => (waId && extractDigits(c?.wa_id) === extractDigits(waId)) || (userId && c?.user_id === userId)) || null;
 }
 
-async function handleInboundMessage(device, msg, contacts, { fromMe = false } = {}) {
+async function handleInboundMessage(device, msg, contacts, { fromMe = false, historical = false } = {}) {
   let waId = fromMe ? msg.to : msg.from;
   let userId = fromMe ? (msg.to_user_id || null) : (msg.from_user_id || null);
   const contact = findContact(contacts, { waId, userId }) || (contacts.length === 1 && !fromMe ? contacts[0] : null);
@@ -919,13 +952,27 @@ async function handleInboundMessage(device, msg, contacts, { fromMe = false } = 
   };
 
   storeMessage(device, message);
+  if (historical) {
+    device.messagesStore.get(chatId).sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+    touchChat(device, chat, message, { historical: true });
+    return; // imported history: no unread badge, no consent handling, no bot replies
+  }
   touchChat(device, chat, message);
+
+  if (!fromMe && type === 'chat' && (await handleConsentKeyword(device, chat, message))) return;
 
   if (!fromMe && type !== 'reaction' && type !== 'system') {
     runAutomations(device, chat, message).catch((error) => {
       console.error('Error processing automated reply:', error.message);
     });
   }
+}
+
+// Other modules (broadcast reports) subscribe to delivery updates.
+const statusListeners = new Set();
+function onMessageStatus(listener) {
+  statusListeners.add(listener);
+  return () => statusListeners.delete(listener);
 }
 
 const ACK_BY_STATUS = { sent: 1, delivered: 2, read: 3, played: 4, failed: -1 };
@@ -959,6 +1006,9 @@ function handleStatus(device, status) {
   markDirty(device, { message });
   if (io) {
     io.emit('message_ack', { deviceId: device.id, chatId: resolvedChatId, messageId: message.id, ack, error: message.error || null });
+  }
+  for (const listener of statusListeners) {
+    try { listener({ deviceId: device.id, messageId: message.id, ack, error: message.error || null }); } catch (e) { console.warn('[whatsapp] status listener failed:', e.message); }
   }
 }
 
@@ -1003,6 +1053,9 @@ async function handleWebhookPayload(payload) {
           continue;
         }
         await handleMessagesChange(device, value, { echoes: isEcho });
+      } else if (field === 'history' || field === 'smb_app_state_sync') {
+        const device = findDeviceByPhoneNumberId(value.metadata?.phone_number_id);
+        if (device) await handleCoexistenceSync(device, field, value);
       } else if (field === 'message_template_status_update' || field === 'message_template_quality_update') {
         if (io) io.emit('wa_template_updated', { wabaId, event: value.event || null, name: value.message_template_name || null });
       } else if (field === 'phone_number_quality_update' || field === 'phone_number_name_update' || field === 'account_update') {
@@ -1016,7 +1069,165 @@ async function handleWebhookPayload(payload) {
 
 // ---------- Automations (auto-responder → AI chatbot) ----------
 
+// ---------- Coexistence (number still on the WhatsApp Business app) ----------
+
+// Ask Meta to send the app's contacts and up to 180 days of chat history. Each
+// sync type can only be requested once, within 24 hours of onboarding.
+function requestCoexistenceSync(phoneNumberId, token) {
+  for (const syncType of ['smb_app_state_sync', 'history']) {
+    cloud.graphRequest(`${phoneNumberId}/smb_app_data`, {
+      method: 'POST',
+      token,
+      json: { messaging_product: 'whatsapp', sync_type: syncType }
+    }).catch((error) => console.warn(`[whatsapp] coexistence ${syncType} request failed: ${error.message}`));
+  }
+}
+
+async function handleCoexistenceSync(device, field, value) {
+  const businessDigits = extractDigits(device.info?.displayPhoneNumber || device.info?.phone || '');
+  if (field === 'smb_app_state_sync') {
+    for (const item of value.state_sync || []) {
+      const contact = item.contact || {};
+      const digits = extractDigits(contact.phone_number);
+      if (!digits || item.action === 'remove') continue;
+      const chat = ensureChat(device, chatIdForWaId(digits), { waId: digits });
+      const fullName = String(contact.full_name || contact.first_name || '').trim();
+      if (fullName && !chat.customName) {
+        chat.name = fullName;
+        chat.customName = true; // the business's own address-book name beats the profile name
+      }
+      markDirty(device, { chatId: chat.id });
+    }
+    if (io) io.emit('chats_loaded', { deviceId: device.id, chats: Array.from(device.chatsStore.values()) });
+    return;
+  }
+  // history: chunks of threads, each thread = one contact
+  for (const chunk of value.history || []) {
+    for (const thread of chunk.threads || []) {
+      const peer = extractDigits(thread.id);
+      for (const msg of thread.messages || []) {
+        const fromMe = extractDigits(msg.from) === businessDigits || (peer && extractDigits(msg.from) !== peer);
+        const normalized = { ...msg, from: fromMe ? businessDigits : (msg.from || peer), to: fromMe ? peer : businessDigits };
+        try {
+          await handleInboundMessage(device, normalized, [], { fromMe, historical: true });
+        } catch (error) {
+          console.warn(`[whatsapp] history message ${msg?.id} skipped: ${error.message}`);
+        }
+      }
+    }
+  }
+  if (io) io.emit('chats_loaded', { deviceId: device.id, chats: Array.from(device.chatsStore.values()) });
+}
+
+// ---------- Team workflow: assignment, bot hand-off, marketing opt-out ----------
+
+const BOT_PAUSE_AFTER_HUMAN_MS = 12 * 60 * 60 * 1000;
+const OPT_OUT_WORDS = new Set(['stop', 'berhenti', 'unsubscribe', 'stop promo', 'berhenti langganan', 'jangan kirim lagi']);
+const OPT_IN_WORDS = new Set(['start', 'mulai', 'subscribe', 'langganan']);
+
+function getChatForUpdate(deviceId, chatId) {
+  const device = devices.get(deviceId);
+  if (!device) throw new WhatsAppError('Device not found', 'NOT_FOUND', 404);
+  const chat = device.chatsStore.get(chatId);
+  if (!chat) throw new WhatsAppError('Chat not found', 'NOT_FOUND', 404);
+  return { device, chat };
+}
+
+function saveChatChange(device, chat) {
+  markDirty(device, { chatId: chat.id });
+  if (io) io.emit('chat_updated', { deviceId: device.id, chat });
+  return chat;
+}
+
+function assignChat(deviceId, chatId, userId) {
+  const { device, chat } = getChatForUpdate(deviceId, chatId);
+  chat.assignedUserId = userId || null;
+  return saveChatChange(device, chat);
+}
+
+// A staff member's own reply: claim an unassigned chat and keep the bot quiet
+// so it doesn't talk over them.
+function noteHumanReply(deviceId, chatId, userId) {
+  const device = devices.get(deviceId);
+  const chat = device?.chatsStore.get(chatId);
+  if (!chat) return null;
+  if (!chat.assignedUserId && userId) chat.assignedUserId = userId;
+  chat.botPausedUntil = Date.now() + BOT_PAUSE_AFTER_HUMAN_MS;
+  return saveChatChange(device, chat);
+}
+
+function setBotPaused(deviceId, chatId, paused, hours) {
+  const { device, chat } = getChatForUpdate(deviceId, chatId);
+  if (!paused) chat.botPausedUntil = 0;
+  else if (hours === 0 || hours === 'forever') chat.botPausedUntil = 8640000000000; // until resumed by hand
+  else chat.botPausedUntil = Date.now() + (Number(hours) > 0 ? Number(hours) : 12) * 60 * 60 * 1000;
+  return saveChatChange(device, chat);
+}
+
+function setOptOut(deviceId, chatId, optedOut) {
+  const { device, chat } = getChatForUpdate(deviceId, chatId);
+  chat.optedOut = Boolean(optedOut);
+  chat.optedOutAt = chat.optedOut ? Date.now() : null;
+  return saveChatChange(device, chat);
+}
+
+// Staff edits: display name (kept even when the WhatsApp profile name changes),
+// tags and an internal note.
+function updateChatProfile(deviceId, chatId, { name, tags, notes } = {}) {
+  const { device, chat } = getChatForUpdate(deviceId, chatId);
+  if (name !== undefined) {
+    const clean = String(name || '').trim().slice(0, 80);
+    chat.customName = Boolean(clean);
+    if (clean) chat.name = clean;
+  }
+  if (tags !== undefined) {
+    chat.tags = Array.from(new Set((Array.isArray(tags) ? tags : String(tags).split(','))
+      .map((t) => String(t).trim().toLowerCase().slice(0, 30)).filter(Boolean))).slice(0, 20);
+  }
+  if (notes !== undefined) chat.notes = String(notes || '').slice(0, 2000);
+  return saveChatChange(device, chat);
+}
+
+function releaseAssignments(userId) {
+  for (const device of devices.values()) {
+    for (const chat of device.chatsStore.values()) {
+      if (chat.assignedUserId === userId) saveChatChange(device, Object.assign(chat, { assignedUserId: null }));
+    }
+  }
+}
+
+function isOptedOut(deviceId, chatId) {
+  return Boolean(devices.get(deviceId)?.chatsStore.get(chatId)?.optedOut);
+}
+
+// "STOP" / "MULAI" replies: record consent and confirm. Returns true when the
+// message was a consent keyword (no automations run for it).
+async function handleConsentKeyword(device, chat, message) {
+  const word = String(message.body || '').trim().toLowerCase().replace(/[.!]+$/, '');
+  let reply = null;
+  if (OPT_OUT_WORDS.has(word) && !chat.optedOut) {
+    chat.optedOut = true;
+    chat.optedOutAt = Date.now();
+    reply = 'Baik, kamu tidak akan menerima pesan promosi/broadcast lagi dari kami. Balas MULAI kapan saja untuk berlangganan kembali.';
+  } else if (OPT_IN_WORDS.has(word) && chat.optedOut) {
+    chat.optedOut = false;
+    chat.optedOutAt = null;
+    reply = 'Terima kasih, kamu akan kembali menerima info dan promo dari kami. Balas STOP untuk berhenti.';
+  } else if (!OPT_OUT_WORDS.has(word) && !OPT_IN_WORDS.has(word)) {
+    return false;
+  }
+  saveChatChange(device, chat);
+  if (reply) {
+    await sendTextMessage(device.id, chat.id, reply, { replyTo: message.id }).catch((error) => {
+      console.warn(`[whatsapp] consent confirmation failed: ${error.message}`);
+    });
+  }
+  return true;
+}
+
 async function runAutomations(device, chat, message) {
+  // A person is handling this chat, or the contact opted out of automated messages.
+  if (chat.optedOut || (chat.botPausedUntil && chat.botPausedUntil > Date.now())) return;
   // Matchers were written against whatsapp-web.js messages: body / from / fromMe.
   const probe = { body: message.body, from: chat.id, fromMe: false };
   const autoResponder = findMatchingAutoResponder(device.id, probe);
@@ -1084,6 +1295,14 @@ module.exports = {
   persistDeviceStores,
   startChat,
   clearUnread,
+  assignChat,
+  noteHumanReply,
+  setBotPaused,
+  setOptOut,
+  releaseAssignments,
+  updateChatProfile,
+  isOptedOut,
+  onMessageStatus,
   serviceWindowOpen,
   sendTextMessage,
   sendMediaMessage,

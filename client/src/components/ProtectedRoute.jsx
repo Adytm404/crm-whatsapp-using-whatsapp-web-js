@@ -13,7 +13,9 @@ const ProtectedRoute = ({ children }) => {
     let cancelled = false;
     (async () => {
       try {
-        await api.get('/auth/me');
+        const res = await api.get('/auth/me');
+        // Keep the stored user (role included) in step with the server.
+        if (res.data?.user) localStorage.setItem('auth_user', JSON.stringify(res.data.user));
         if (!cancelled) setValid(true);
       } catch (err) {
         if (cancelled) return;

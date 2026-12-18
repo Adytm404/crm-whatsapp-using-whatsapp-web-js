@@ -18,6 +18,7 @@ import LandingPage from './pages/LandingPage';
 import socket from './services/socket';
 import api from './services/api';
 import { playNotificationSound } from './utils/notificationSound';
+import { notifyNewMessage } from './utils/desktopNotifications';
 
 function AuthenticatedShell() {
   const [devices, setDevices] = useState([]);
@@ -83,6 +84,12 @@ function AuthenticatedShell() {
     const handleNewMessage = ({ message }) => {
       if (!message || message.fromMe) return;
       playNotificationSound();
+      notifyNewMessage({
+        title: message.contactName || 'New WhatsApp message',
+        body: message.body || (message.hasMedia ? 'Sent an attachment' : 'New message'),
+        tag: message.chatId,
+        onClick: () => { window.location.href = `/inbox?chatId=${encodeURIComponent(message.chatId)}`; }
+      });
     };
 
     socket.on('new_message', handleNewMessage);

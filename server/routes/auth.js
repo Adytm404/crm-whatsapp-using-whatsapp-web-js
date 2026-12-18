@@ -13,20 +13,54 @@ const { requireAuth } = require('../middleware/auth');
 
 const router = express.Router();
 
+// Slow down password guessing: 5 failed logins per email+IP within 15 minutes
+// locks that pair out for the rest of the window.
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX_FAILS = 5;
+const loginFails = new Map(); // key -> { count, first }
+
+function loginKey(req, email) {
+  return `${req.ip}|${email}`;
+}
+
+function isLockedOut(key) {
+  const entry = loginFails.get(key);
+  if (!entry) return 0;
+  if (Date.now() - entry.first > LOGIN_WINDOW_MS) {
+    loginFails.delete(key);
+    return 0;
+  }
+  return entry.count >= LOGIN_MAX_FAILS ? Math.ceil((entry.first + LOGIN_WINDOW_MS - Date.now()) / 60000) : 0;
+}
+
+function noteFail(key) {
+  const entry = loginFails.get(key);
+  if (!entry || Date.now() - entry.first > LOGIN_WINDOW_MS) loginFails.set(key, { count: 1, first: Date.now() });
+  else entry.count += 1;
+}
+
+setInterval(() => {
+  for (const [key, entry] of loginFails) if (Date.now() - entry.first > LOGIN_WINDOW_MS) loginFails.delete(key);
+}, LOGIN_WINDOW_MS).unref();
+
 router.post('/login', async (req, res) => {
   const { email, password } = req.body || {};
   if (!email || !password) {
     return res.status(400).json({ error: 'Email and password are required' });
   }
   const normalizedEmail = String(email).trim().toLowerCase();
+  const key = loginKey(req, normalizedEmail);
+  const lockedMinutes = isLockedOut(key);
+  if (lockedMinutes) {
+    return res.status(429).json({ error: `Too many failed attempts. Try again in ${lockedMinutes} minute(s).` });
+  }
   const user = findUserByEmail(normalizedEmail);
-  if (!user) {
-    return res.status(401).json({ error: 'Invalid email or password' });
-  }
-  const ok = await verifyPassword(password, user.password_hash);
+  const ok = user ? await verifyPassword(password, user.password_hash) : false;
   if (!ok) {
+    noteFail(key);
     return res.status(401).json({ error: 'Invalid email or password' });
   }
+  loginFails.delete(key);
   const token = issueToken(user);
   res.json({ token, user: publicUser(user) });
 });
@@ -50,7 +84,8 @@ router.post('/register', async (req, res) => {
   if (findUserByEmail(normalizedEmail)) {
     return res.status(409).json({ error: 'Email sudah terdaftar' });
   }
-  const user = await createUser({ email: normalizedEmail, name: String(name || '').trim().slice(0, 80), password: String(password) });
+  // Self-registered accounts are always agents; only an admin can promote them.
+  const user = await createUser({ email: normalizedEmail, name: String(name || '').trim().slice(0, 80), password: String(password), role: 'agent' });
   res.status(201).json({ token: issueToken(user), user: publicUser(user) });
 });
 

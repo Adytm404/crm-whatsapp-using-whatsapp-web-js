@@ -1,7 +1,29 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { BsCheckAll, BsCheck, BsReplyFill, BsArrowLeft, BsInfoCircle, BsX, BsFiles, BsCheckCircle, BsExclamationCircle } from 'react-icons/bs';
+import { BsCheckAll, BsCheck, BsReplyFill, BsArrowLeft, BsInfoCircle, BsX, BsFiles, BsCheckCircle, BsExclamationCircle, BsRobot, BsPauseCircle, BsSlashCircle } from 'react-icons/bs';
 
-const ChatWindow = ({ messages, chat, onReply, isMobile, onBack, pipelines = [], onAssignPipeline, isAssigningPipeline = false }) => {
+const formatClock = (ms) => new Date(ms).toLocaleString([], { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' });
+
+const ChatWindow = ({ messages, chat, onReply, isMobile, onBack, pipelines = [], onAssignPipeline, isAssigningPipeline = false, users = [], onUpdateChat }) => {
+  const [profileDraft, setProfileDraft] = useState({ name: chat.name || '', tags: (chat.tags || []).join(', '), notes: chat.notes || '' });
+  const [savingProfile, setSavingProfile] = useState(false);
+  useEffect(() => {
+    setProfileDraft({ name: chat.name || '', tags: (chat.tags || []).join(', '), notes: chat.notes || '' });
+  }, [chat.id, chat.name, chat.notes, chat.tags]);
+  const botPaused = Boolean(chat.botPausedUntil && chat.botPausedUntil > Date.now());
+  const botPausedForever = botPaused && chat.botPausedUntil > Date.now() + 365 * 24 * 3600 * 1000;
+  const update = (action, payload) => onUpdateChat?.(chat.id, action, payload);
+  const saveProfile = async () => {
+    setSavingProfile(true);
+    try {
+      await update('profile', {
+        name: profileDraft.name,
+        tags: profileDraft.tags.split(',').map((t) => t.trim()).filter(Boolean),
+        notes: profileDraft.notes
+      });
+    } finally {
+      setSavingProfile(false);
+    }
+  };
   const scrollRef = useRef(null);
   const [hoveredMsgId, setHoveredMsgId] = useState(null);
   const [showInfoPanel, setShowInfoPanel] = useState(false);
@@ -97,24 +119,20 @@ const ChatWindow = ({ messages, chat, onReply, isMobile, onBack, pipelines = [],
 
   return (
     <div style={{ ...styles.container, position: 'relative', overflow: 'hidden' }}>
-      <div style={{ ...styles.header, justifyContent: 'space-between' }}>
+      <div style={{ ...styles.header, justifyContent: 'space-between', gap: '0.75rem', flexWrap: 'wrap', height: 'auto', minHeight: styles.header.height }}>
         <div style={styles.headerInfo}>
           {isMobile && (
             <button onClick={onBack} style={styles.backButton}>
               <BsArrowLeft size={20} />
             </button>
           )}
-          {chat.profilePic ? (
-            <img src={chat.profilePic} alt={chat.name} style={styles.avatarImg} />
-          ) : (
-            <div style={styles.avatarPlaceholder}>
-              {chat.name.charAt(0).toUpperCase()}
-            </div>
-          )}
-          <div>
+          <div style={styles.avatarPlaceholder}>
+            {chat.name.charAt(0).toUpperCase()}
+          </div>
+          <div style={{ minWidth: 0 }}>
             <h3 style={styles.chatName}>{chat.name}</h3>
             <span style={styles.chatStatus}>
-              {chat.isGroup ? 'Group Conversation (read-only)' : 'Direct Message'}
+              {chat.isGroup ? 'Old group chat (read-only)' : displayPhoneNumber || 'WhatsApp user'}
             </span>
             {chat.pipeline?.pipelineName ? (
               <div style={{ ...styles.pipelineSummary, backgroundColor: chat.pipeline.stageColor || '#e2e8f0' }}>
@@ -123,13 +141,41 @@ const ChatWindow = ({ messages, chat, onReply, isMobile, onBack, pipelines = [],
             ) : null}
           </div>
         </div>
-        <button
-          onClick={() => setShowInfoPanel(true)}
-          style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-secondary)' }}
-          title="Contact Info"
-        >
-          <BsInfoCircle size={20} />
-        </button>
+        <div style={styles.headerActions}>
+          {chat.optedOut && (
+            <span style={styles.stopBadge} title="This contact replied STOP: broadcasts skip them and bots stay quiet">
+              <BsSlashCircle /> STOP
+            </span>
+          )}
+          <select
+            className="input-field"
+            style={styles.assignSelect}
+            value={chat.assignedUserId || ''}
+            onChange={(e) => update('assign', { userId: e.target.value || null })}
+            aria-label="Assign conversation"
+            title="Who handles this chat"
+          >
+            <option value="">Unassigned</option>
+            {users.map((u) => <option key={u.id} value={u.id}>{u.name || u.email}</option>)}
+          </select>
+          <button
+            style={{ ...styles.botBtn, ...(botPaused ? styles.botBtnPaused : {}) }}
+            onClick={() => update('bot', botPaused ? { paused: false } : { paused: true, hours: 0 })}
+            title={botPaused
+              ? (botPausedForever ? 'Bot paused until you resume it. Click to resume.' : `Bot paused until ${formatClock(chat.botPausedUntil)} (an agent replied). Click to resume now.`)
+              : 'Auto-replies and AI are active. Click to pause them for this chat.'}
+          >
+            {botPaused ? <BsPauseCircle /> : <BsRobot />}
+            <span className="hide-on-mobile">{botPaused ? 'Bot paused' : 'Bot on'}</span>
+          </button>
+          <button
+            onClick={() => setShowInfoPanel(true)}
+            style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-secondary)' }}
+            title="Contact Info"
+          >
+            <BsInfoCircle size={20} />
+          </button>
+        </div>
       </div>
 
       <div className="wa-chat-bg" style={styles.messageArea} ref={scrollRef}>
@@ -249,18 +295,60 @@ const ChatWindow = ({ messages, chat, onReply, isMobile, onBack, pipelines = [],
         </div>
         <div style={styles.infoPanelBody}>
           <div style={styles.infoPanelAvatarContainer}>
-            {chat.profilePic ? (
-              <img src={chat.profilePic} alt={chat.name} style={styles.infoPanelAvatar} />
-            ) : (
-              <div style={{ ...styles.avatarPlaceholder, width: '120px', height: '120px', fontSize: '3rem' }}>
-                {chat.name.charAt(0).toUpperCase()}
-              </div>
-            )}
+            <div style={{ ...styles.avatarPlaceholder, width: '120px', height: '120px', fontSize: '3rem' }}>
+              {chat.name.charAt(0).toUpperCase()}
+            </div>
             <h2 style={{ marginTop: '1rem', marginBottom: '0.25rem', fontSize: '1.25rem' }}>{chat.name}</h2>
             <p style={{ color: 'var(--text-secondary)', margin: 0 }}>
-              {chat.isGroup ? 'Group Chat' : displayPhoneNumber}
+              {chat.isGroup ? 'Old group chat' : displayPhoneNumber}
             </p>
           </div>
+
+          {!chat.isGroup && (
+            <div style={styles.infoPanelSection}>
+              <h4 style={{ color: 'var(--text-secondary)', fontSize: '0.875rem', marginBottom: '1rem' }}>Contact</h4>
+              <div className="input-group" style={{ marginBottom: '0.75rem' }}>
+                <label className="input-label">Display name</label>
+                <input
+                  className="input-field"
+                  value={profileDraft.name}
+                  maxLength={80}
+                  onChange={(e) => setProfileDraft((p) => ({ ...p, name: e.target.value }))}
+                />
+              </div>
+              <div className="input-group" style={{ marginBottom: '0.75rem' }}>
+                <label className="input-label">Tags</label>
+                <input
+                  className="input-field"
+                  placeholder="vip, grosir, follow-up"
+                  value={profileDraft.tags}
+                  onChange={(e) => setProfileDraft((p) => ({ ...p, tags: e.target.value }))}
+                />
+                <small className="text-muted">Separate with commas. Tags are searchable in the chat list.</small>
+              </div>
+              <div className="input-group" style={{ marginBottom: '0.75rem' }}>
+                <label className="input-label">Internal note</label>
+                <textarea
+                  className="input-field"
+                  rows={3}
+                  maxLength={2000}
+                  placeholder="Only your team sees this"
+                  value={profileDraft.notes}
+                  onChange={(e) => setProfileDraft((p) => ({ ...p, notes: e.target.value }))}
+                />
+              </div>
+              <button className="btn btn-primary" onClick={saveProfile} disabled={savingProfile} style={{ width: '100%' }}>
+                {savingProfile ? 'Saving...' : 'Save contact'}
+              </button>
+              <label style={styles.optOutRow}>
+                <input type="checkbox" checked={Boolean(chat.optedOut)} onChange={(e) => update('optout', { optedOut: e.target.checked })} />
+                <span>
+                  Opted out of broadcasts{chat.optedOutAt ? ` (since ${formatClock(chat.optedOutAt)})` : ''}
+                  <small className="text-muted" style={{ display: 'block' }}>Set automatically when the contact replies STOP; cleared when they reply MULAI.</small>
+                </span>
+              </label>
+            </div>
+          )}
 
           <div style={styles.infoPanelSection}>
             <h4 style={{ color: 'var(--text-secondary)', fontSize: '0.875rem', marginBottom: '1rem' }}>About</h4>
@@ -345,6 +433,12 @@ const ChatWindow = ({ messages, chat, onReply, isMobile, onBack, pipelines = [],
 };
 
 const styles = {
+  headerActions: { display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', justifyContent: 'flex-end', minWidth: 0 },
+  assignSelect: { width: 'auto', maxWidth: '150px', marginBottom: 0, padding: '0.3rem 0.5rem', fontSize: '0.8rem' },
+  botBtn: { display: 'flex', alignItems: 'center', gap: '0.3rem', padding: '0.3rem 0.6rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'white', fontSize: '0.78rem', cursor: 'pointer', color: '#047857' },
+  botBtnPaused: { color: '#b45309', background: '#fffbeb', borderColor: '#fcd34d' },
+  stopBadge: { display: 'flex', alignItems: 'center', gap: '0.25rem', fontSize: '0.7rem', fontWeight: 700, color: '#b91c1c', background: '#fee2e2', padding: '0.2rem 0.5rem', borderRadius: '6px' },
+  optOutRow: { display: 'flex', gap: '0.5rem', alignItems: 'flex-start', marginTop: '1rem', fontSize: '0.85rem', cursor: 'pointer' },
   container: {
     display: 'flex',
     flexDirection: 'column',

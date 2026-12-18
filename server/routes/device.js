@@ -12,6 +12,7 @@ const {
 const { deleteAutoRespondersByDevice } = require('../autoResponder');
 const { removeDeviceFromChatTemplates } = require('../chatTemplates');
 const { deleteAiChatbotsByDevice } = require('../aiChatbots');
+const { requireAdmin } = require('../middleware/auth');
 
 const router = express.Router();
 
@@ -27,7 +28,7 @@ router.get('/list', (req, res) => {
 });
 
 // POST /api/device/create
-router.post('/create', (req, res) => {
+router.post('/create', requireAdmin, (req, res) => {
   const name = String(req.body?.name || '').trim();
   if (!name) return res.status(400).json({ error: 'Name is required' });
   const id = 'device_' + Date.now();
@@ -36,7 +37,7 @@ router.post('/create', (req, res) => {
 });
 
 // DELETE /api/device/:id
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requireAdmin, async (req, res) => {
   try {
     const { id } = req.params;
     deleteAutoRespondersByDevice(id);
@@ -51,7 +52,7 @@ router.delete('/:id', async (req, res) => {
 
 // POST /api/device/:id/connect — manual credentials from the Meta App Dashboard
 // body: { phoneNumberId, wabaId, accessToken }
-router.post('/:id/connect', async (req, res) => {
+router.post('/:id/connect', requireAdmin, async (req, res) => {
   try {
     if (!getWhatsAppState(req.params.id)) return res.status(404).json({ error: 'Device not found' });
     const state = await connectClient(req.params.id, req.body || {});
@@ -63,7 +64,7 @@ router.post('/:id/connect', async (req, res) => {
 
 // POST /api/device/:id/embedded-signup — finish the Tech Provider onboarding
 // body: { code, phoneNumberId, wabaId, pin? }
-router.post('/:id/embedded-signup', async (req, res) => {
+router.post('/:id/embedded-signup', requireAdmin, async (req, res) => {
   try {
     if (!getWhatsAppState(req.params.id)) return res.status(404).json({ error: 'Device not found' });
     const state = await connectEmbeddedSignup(req.params.id, req.body || {});
@@ -74,7 +75,7 @@ router.post('/:id/embedded-signup', async (req, res) => {
 });
 
 // POST /api/device/:id/disconnect — forget the credentials, keep chat history
-router.post('/:id/disconnect', async (req, res) => {
+router.post('/:id/disconnect', requireAdmin, async (req, res) => {
   try {
     await disconnectClient(req.params.id, { keepHistory: true });
     res.json({ message: 'Disconnected successfully', status: 'disconnected' });
@@ -84,7 +85,7 @@ router.post('/:id/disconnect', async (req, res) => {
 });
 
 // POST /api/device/:id/refresh — re-read number info (quality, limits, name status)
-router.post('/:id/refresh', async (req, res) => {
+router.post('/:id/refresh', requireAdmin, async (req, res) => {
   try {
     await verifyDevice(req.params.id);
     res.json(getWhatsAppState(req.params.id));

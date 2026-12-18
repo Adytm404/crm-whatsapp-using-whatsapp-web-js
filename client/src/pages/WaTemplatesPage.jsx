@@ -25,7 +25,9 @@ const EMPTY_FORM = {
   name: '',
   category: 'UTILITY',
   language: 'id',
+  headerFormat: 'NONE',
   headerText: '',
+  headerFile: null,
   bodyText: '',
   bodyExamples: [],
   footerText: '',
@@ -79,10 +81,24 @@ const WaTemplatesPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile,
     e.preventDefault();
     try {
       setSaving(true);
-      const res = await api.post(`/wa-templates?deviceId=${encodeURIComponent(deviceId)}`, {
-        ...form,
+      const { headerFile, ...fields } = form;
+      const data = {
+        ...fields,
+        headerFormat: form.headerFormat === 'NONE' ? 'TEXT' : form.headerFormat,
+        headerText: form.headerFormat === 'TEXT' ? form.headerText : '',
         bodyExamples: form.bodyExamples.slice(0, variableCount)
-      });
+      };
+      const url = `/wa-templates?deviceId=${encodeURIComponent(deviceId)}`;
+      let res;
+      if (['IMAGE', 'VIDEO', 'DOCUMENT'].includes(form.headerFormat)) {
+        if (!headerFile) throw Object.assign(new Error('Choose an example file for the header'), { local: true });
+        const body = new FormData();
+        body.append('data', JSON.stringify(data));
+        body.append('headerFile', headerFile);
+        res = await api.post(url, body, { headers: { 'Content-Type': 'multipart/form-data' } });
+      } else {
+        res = await api.post(url, data);
+      }
       setShowForm(false);
       setForm(EMPTY_FORM);
       setModal({
@@ -94,7 +110,7 @@ const WaTemplatesPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile,
       });
       load(true);
     } catch (err) {
-      setModal({ isOpen: true, type: 'danger', title: 'Template rejected', message: err.response?.data?.error || 'Could not create template', onConfirm: closeModal });
+      setModal({ isOpen: true, type: 'danger', title: 'Template rejected', message: err.response?.data?.error || (err.local ? err.message : 'Could not create template'), onConfirm: closeModal });
     } finally {
       setSaving(false);
     }
@@ -200,7 +216,35 @@ const WaTemplatesPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile,
 
                 <div className="input-group">
                   <label className="input-label">Header (optional)</label>
-                  <input className="input-field" maxLength={60} value={form.headerText} onChange={(e) => setForm((p) => ({ ...p, headerText: e.target.value }))} />
+                  <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    <select
+                      className="input-field"
+                      style={{ width: 'auto', marginBottom: 0 }}
+                      value={form.headerFormat}
+                      onChange={(e) => setForm((p) => ({ ...p, headerFormat: e.target.value, headerFile: null }))}
+                    >
+                      <option value="NONE">No header</option>
+                      <option value="TEXT">Text</option>
+                      <option value="IMAGE">Image</option>
+                      <option value="VIDEO">Video</option>
+                      <option value="DOCUMENT">Document</option>
+                    </select>
+                    {form.headerFormat === 'TEXT' && (
+                      <input className="input-field" style={{ flex: 1, marginBottom: 0 }} maxLength={60} value={form.headerText} onChange={(e) => setForm((p) => ({ ...p, headerText: e.target.value }))} />
+                    )}
+                    {['IMAGE', 'VIDEO', 'DOCUMENT'].includes(form.headerFormat) && (
+                      <input
+                        type="file"
+                        className="input-field"
+                        style={{ flex: 1, marginBottom: 0 }}
+                        accept={form.headerFormat === 'IMAGE' ? 'image/jpeg,image/png' : form.headerFormat === 'VIDEO' ? 'video/mp4' : 'application/pdf'}
+                        onChange={(e) => setForm((p) => ({ ...p, headerFile: e.target.files?.[0] || null }))}
+                      />
+                    )}
+                  </div>
+                  {['IMAGE', 'VIDEO', 'DOCUMENT'].includes(form.headerFormat) && (
+                    <small className="text-muted">An example file for Meta's review. When sending, you can attach a different file each time.</small>
+                  )}
                 </div>
 
                 <div className="input-group">

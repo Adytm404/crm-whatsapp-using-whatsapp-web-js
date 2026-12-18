@@ -6,11 +6,17 @@ const {
   getChatsStore,
   startChat,
   clearUnread,
+  assignChat,
+  noteHumanReply,
+  setBotPaused,
+  setOptOut,
+  updateChatProfile,
   sendTextMessage,
   sendMediaMessage,
   sendTemplateMessage
 } = require('../whatsapp');
 const { prepareTemplate, parseParams, renderPreview } = require('../waTemplates');
+const { findUserById } = require('../auth');
 
 const router = express.Router();
 
@@ -78,7 +84,7 @@ router.get('/search', (req, res) => {
   if (!query) return res.json(chats);
 
   const matched = chats.flatMap((chat) => {
-    const fields = [chat.name, chat.phoneNumber, chat.formattedPhoneNumber, chat.lastMessage?.body].map(normalizeSearchValue);
+    const fields = [chat.name, chat.phoneNumber, chat.formattedPhoneNumber, chat.lastMessage?.body, (chat.tags || []).join(' '), chat.notes].map(normalizeSearchValue);
     if (fields.some((value) => value.includes(query))) {
       return [{
         ...chat,
@@ -126,6 +132,7 @@ router.post('/:chatId/send', async (req, res) => {
     if (!deviceId) return res.status(400).json({ error: 'deviceId is required' });
     const { message, quotedMessageId } = req.body || {};
     const sent = await sendTextMessage(deviceId, req.params.chatId, message, { replyTo: quotedMessageId || undefined });
+    noteHumanReply(deviceId, req.params.chatId, req.user?.id);
     res.json({ success: true, messageId: sent.id, message: sent });
   } catch (error) {
     sendError(res, error);
@@ -142,6 +149,7 @@ router.post('/:chatId/send-media', upload.single('file'), async (req, res) => {
       caption: req.body?.caption || undefined,
       replyTo: req.body?.quotedMessageId || undefined
     });
+    noteHumanReply(deviceId, req.params.chatId, req.user?.id);
     res.json({ success: true, messageId: sent.id, message: sent });
   } catch (error) {
     sendError(res, error);
@@ -164,7 +172,47 @@ router.post('/:chatId/send-template', upload.single('headerFile'), async (req, r
       components,
       previewText: renderPreview(template, input)
     });
+    noteHumanReply(deviceId, req.params.chatId, req.user?.id);
     res.json({ success: true, messageId: sent.id, message: sent });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+// PATCH /api/chats/:chatId/assign — body: { userId | null }
+router.patch('/:chatId/assign', (req, res) => {
+  try {
+    const deviceId = deviceIdOf(req);
+    const userId = req.body?.userId || null;
+    if (userId && !findUserById(userId)) return res.status(400).json({ error: 'User not found' });
+    res.json(assignChat(deviceId, req.params.chatId, userId));
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+// PATCH /api/chats/:chatId/profile — body: { name?, tags?: string[], notes? }
+router.patch('/:chatId/profile', (req, res) => {
+  try {
+    res.json(updateChatProfile(deviceIdOf(req), req.params.chatId, req.body || {}));
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+// PATCH /api/chats/:chatId/bot — body: { paused: boolean, hours?: number (0 = until resumed) }
+router.patch('/:chatId/bot', (req, res) => {
+  try {
+    res.json(setBotPaused(deviceIdOf(req), req.params.chatId, Boolean(req.body?.paused), req.body?.hours));
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+// PATCH /api/chats/:chatId/opt-out — body: { optedOut: boolean }
+router.patch('/:chatId/opt-out', (req, res) => {
+  try {
+    res.json(setOptOut(deviceIdOf(req), req.params.chatId, Boolean(req.body?.optedOut)));
   } catch (error) {
     sendError(res, error);
   }

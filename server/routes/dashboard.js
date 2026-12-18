@@ -138,7 +138,8 @@ router.get('/stats', (req, res) => {
 
     const activeBroadcasts = getActiveBroadcasts();
     const broadcasts = Array.from(activeBroadcasts.values())
-      .filter((broadcast) => !requestedDeviceId || broadcast.deviceId === requestedDeviceId);
+      .filter((broadcast) => !requestedDeviceId || broadcast.deviceId === requestedDeviceId)
+      .filter((broadcast) => !broadcast.createdAt || (broadcast.createdAt >= dateRange.startMs && broadcast.createdAt <= dateRange.endMs));
     
     const stats = {
       selectedDeviceId: requestedDeviceId || null,

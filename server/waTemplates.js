@@ -145,8 +145,12 @@ function buildCreatePayload(input = {}) {
   if (!bodyText) throw new Error('Body text is required');
 
   const components = [];
+  const headerFormat = String(input.headerFormat || 'TEXT').toUpperCase();
   const headerText = String(input.headerText || '').trim();
-  if (headerText) {
+  if (['IMAGE', 'VIDEO', 'DOCUMENT'].includes(headerFormat)) {
+    if (!input.headerHandle) throw new Error(`Upload an example ${headerFormat.toLowerCase()} for the header — Meta requires one for review`);
+    components.push({ type: 'HEADER', format: headerFormat, example: { header_handle: [input.headerHandle] } });
+  } else if (headerText) {
     const header = { type: 'HEADER', format: 'TEXT', text: headerText };
     const vars = placeholdersOf(headerText);
     if (vars.length > 0) header.example = { header_text: (input.headerExamples || []).slice(0, vars.length).map(String) };
