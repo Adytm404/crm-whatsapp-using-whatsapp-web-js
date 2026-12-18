@@ -2,6 +2,18 @@
 
 Panduan ini untuk menjadikan CRM ini **Tech Provider**: pelanggan menyambungkan nomor WhatsApp mereka sendiri lewat tombol **Connect with Facebook** (Embedded Signup), lalu Meta menagih pelanggan langsung. Kondisi per 18 Desember 2026. Sumber resmi tercantum di akhir.
 
+## Status Zenhosta CRM (18 Desember 2026)
+
+| Langkah | Status |
+|---|---|
+| Business Verification | Disetujui |
+| App Review: `whatsapp_business_messaging`, `whatsapp_business_management`, `public_profile`, `email` | Disetujui (pengajuan 18 Des 2026) |
+| Status Tech Provider | Aktif (Meta: "Anda sekarang adalah Penyedia Layanan Teknologi") |
+| Facebook Login for Business → Client OAuth | Client/Web OAuth, Enforce HTTPS, Embedded browser OAuth, Strict mode, Login with JavaScript SDK: aktif. Redirect URI dan Allowed domain: `https://crm.zenhosta.com/` |
+| Konfigurasi Embedded Signup | "Zenhosta CRM Embedded Signup", ID `4675863519226135`: varian WhatsApp Embedded Signup, produk WhatsApp Cloud API saja, token pengguna sistem **tanpa kedaluwarsa**, aset Akun WhatsApp, izin `whatsapp_business_management` + `whatsapp_business_messaging` |
+| CRM Settings → WhatsApp API | Configuration ID tersimpan, status Embedded Signup "Ready" |
+| Uji coba Connect with Facebook dengan nomor sungguhan | Belum, dilakukan pemilik akun |
+
 ## Ringkasan jalur
 
 | Tahap | Yang dikerjakan | Siapa | Lama |
