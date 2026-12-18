@@ -2,7 +2,7 @@
 //   /privacy        — Privacy Policy URL
 //   /data-deletion  — User data deletion instructions URL
 // Operator details come from env so each deployment can show its own:
-//   LEGAL_ENTITY_NAME, LEGAL_CONTACT_EMAIL, LEGAL_SERVICE_NAME
+//   LEGAL_ENTITY_NAME, LEGAL_CONTACT_EMAIL, LEGAL_CONTACT_PHONE, LEGAL_ADDRESS, LEGAL_SERVICE_NAME
 const UPDATED = '18 December 2026';
 
 function escapeHtml(value) {
@@ -13,6 +13,8 @@ function details() {
   return {
     entity: escapeHtml(process.env.LEGAL_ENTITY_NAME || 'the operator of this service'),
     email: escapeHtml(process.env.LEGAL_CONTACT_EMAIL || ''),
+    phone: escapeHtml(process.env.LEGAL_CONTACT_PHONE || ''),
+    address: escapeHtml(process.env.LEGAL_ADDRESS || ''),
     service: escapeHtml(process.env.LEGAL_SERVICE_NAME || 'WhatsApp CRM')
   };
 }
@@ -44,8 +46,18 @@ function contactLine(email) {
     : 'contact the business that invited you to this service';
 }
 
+function contactBlock({ entity, email, phone, address }) {
+  return [
+    `<strong>${entity}</strong>`,
+    address,
+    email ? `Email: <a href="mailto:${email}">${email}</a>` : '',
+    phone ? `Phone / WhatsApp: ${phone}` : ''
+  ].filter(Boolean).join('<br>');
+}
+
 function privacyPage() {
-  const { entity, email, service } = details();
+  const d = details();
+  const { entity, email, service } = d;
   return layout(`Privacy Policy — ${service}`, `
 <h1>Privacy Policy</h1>
 <p class="muted">${service} · operated by ${entity} · last updated ${UPDATED}</p>
@@ -91,12 +103,13 @@ function privacyPage() {
 <p>We will update this page when our practices change and revise the date above.</p>
 
 <h2>Contact</h2>
-<p>${entity}${email ? ` — <a href="mailto:${email}">${email}</a>` : ''}</p>
+<p>${contactBlock(d)}</p>
 `);
 }
 
 function dataDeletionPage() {
-  const { entity, email, service } = details();
+  const d = details();
+  const { entity, email, service } = d;
   return layout(`Data Deletion — ${service}`, `
 <h1>Data Deletion Instructions</h1>
 <p class="muted">${service} · operated by ${entity} · last updated ${UPDATED}</p>
@@ -111,6 +124,9 @@ function dataDeletionPage() {
 
 <h2>People who messaged a business</h2>
 <p>Conversation data belongs to the business you messaged. Ask that business to delete it. If you cannot reach them, ${contactLine(email)} with the WhatsApp number you used and the business name; we will forward the request and help complete it within 30 days.</p>
+
+<h2>Contact</h2>
+<p>${contactBlock(d)}</p>
 
 <p>See also the <a href="/privacy">Privacy Policy</a>.</p>
 `);

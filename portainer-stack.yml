@@ -51,6 +51,8 @@ services:
       # Halaman publik /privacy dan /data-deletion (wajib untuk Meta App Review)
       LEGAL_ENTITY_NAME: ${LEGAL_ENTITY_NAME:-}
       LEGAL_CONTACT_EMAIL: ${LEGAL_CONTACT_EMAIL:-}
+      LEGAL_CONTACT_PHONE: ${LEGAL_CONTACT_PHONE:-}
+      LEGAL_ADDRESS: ${LEGAL_ADDRESS:-}
       LEGAL_SERVICE_NAME: ${LEGAL_SERVICE_NAME:-}
     volumes:
       # SQLite + cached JSON stores
