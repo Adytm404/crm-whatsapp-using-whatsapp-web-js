@@ -631,9 +631,7 @@ const styles = {
     backgroundColor: 'var(--bg-secondary)'
   },
   content: {
-    padding: '2rem',
-    maxWidth: '1200px',
-    margin: '0 auto',
+    padding: '24px var(--page-x) 32px',
     width: '100%'
   },
   grid: {

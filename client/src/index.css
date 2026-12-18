@@ -25,6 +25,12 @@
 
   --border-color: #e7e6e1;
 
+  /* Page gutter shared by every route: the header and the content start on the same line.
+     --page-x grows past the gutter on very wide screens so content stays within --page-max. */
+  --page-gutter: 32px;
+  --page-max: 1376px;
+  --page-x: max(var(--page-gutter), calc((100% - var(--page-max)) / 2));
+
   --wa-bubble-sent: #d9fdd3;
   --wa-bubble-received: #ffffff;
 }
@@ -172,7 +178,7 @@ h2 { font-size: 1.25rem; }
 
 /* Page Headers */
 .page-header {
-  padding: 1.5rem;
+  padding: 20px var(--page-x);
   border-bottom: 1px solid var(--border-color);
   display: flex;
   align-items: center;
@@ -256,8 +262,28 @@ h2 { font-size: 1.25rem; }
   z-index: 1;
 }
 
+/* Content area of a route, inset by the shared page gutter. */
+.page-content {
+  padding: 24px var(--page-x) 32px;
+  width: 100%;
+}
+/* Every route reserves the same scrollbar space, so the gutter does not shift
+   by a few pixels between pages that scroll and pages that do not. */
+.main-content > * {
+  scrollbar-gutter: stable;
+}
+
+/* For pages whose sections sit directly in the scroll container. */
+.page-gutter-children > :not(.page-header) {
+  margin-left: var(--page-x);
+  margin-right: var(--page-x);
+}
+
 /* Mobile Responsiveness */
 @media (max-width: 768px) {
+  :root { --page-gutter: 16px; }
+  .page-content { padding-top: 16px; padding-bottom: 24px; }
+
   .sidebar-mobile {
     position: fixed !important;
     top: 0;

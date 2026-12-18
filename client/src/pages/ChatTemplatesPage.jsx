@@ -249,8 +249,8 @@ const ChatTemplatesPage = ({ devices, isMobile, toggleSidebar }) => {
 };
 
 const styles = {
-  container: { display: 'flex', flexDirection: 'column', height: '100%' },
-  content: { padding: '2rem', overflowY: 'auto' },
+  container: { display: 'flex', flexDirection: 'column', height: '100%', overflowY: 'auto' },
+  content: { padding: '24px var(--page-x) 32px' },
   layout: { display: 'grid', gap: '1.5rem' },
   cardHeader: { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '1rem', marginBottom: '1.5rem' },
   cardTitle: { display: 'flex', alignItems: 'center', gap: '0.5rem', margin: 0 },

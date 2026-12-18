@@ -703,8 +703,8 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
 };
 
 const styles = {
-  container: { display: 'flex', flexDirection: 'column', height: '100%' },
-  content: { padding: '2rem', overflowY: 'auto' },
+  container: { display: 'flex', flexDirection: 'column', height: '100%', overflowY: 'auto' },
+  content: { padding: '24px var(--page-x) 32px' },
   tabRow: { display: 'flex', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1.5rem' },
   layout: { display: 'grid', gridTemplateColumns: '1.3fr 1fr', gap: '1.5rem' },
   cardHeader: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '1rem', marginBottom: '1.5rem' },

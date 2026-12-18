@@ -519,7 +519,7 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
   }
 
   return (
-    <div style={styles.container}>
+    <div style={styles.container} className="page-gutter-children">
       <div className="page-header">
         <div style={{ display: 'flex', alignItems: 'center' }}>
           {isMobile && (
@@ -1053,7 +1053,7 @@ const styles = {
     display: 'flex',
     flexDirection: 'column',
     gap: '1rem',
-    padding: '1.25rem',
+    padding: '0 0 20px',
     height: '100%',
     minHeight: 0,
     overflow: 'hidden'

@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { BsList, BsArrowRight, BsCheckAll, BsPersonFill } from 'react-icons/bs';
+import {
+  BsList, BsArrowRight, BsCheckAll, BsPersonFill, BsHourglassSplit, BsChatDots, BsArrowLeftRight, BsMegaphone
+} from 'react-icons/bs';
 import api from '../services/api';
 import socket from '../services/socket';
 import { isAdmin } from '../services/currentUser';
@@ -61,10 +63,14 @@ function formatWait(sinceMs, now) {
 }
 
 // Initials from the words that start with a letter; numbers-only names get a person icon.
+// The tint is picked from the name so a customer keeps the same color everywhere.
+const AVATAR_TONES = ['cool', 'extra', 'accent', 'warm'];
 function Avatar({ name }) {
   const words = String(name || '').split(/[^\p{L}]+/u).filter(Boolean);
   const initials = words.slice(0, 2).map((w) => w[0]).join('').toUpperCase();
-  return <span className="z-avatar" aria-hidden="true">{initials || <BsPersonFill />}</span>;
+  const hash = Array.from(String(name || '')).reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7);
+  const tone = AVATAR_TONES[hash % AVATAR_TONES.length];
+  return <span className={`z-avatar z-avatar--${tone}`} aria-hidden="true">{initials || <BsPersonFill />}</span>;
 }
 
 function niceMax(value) {
@@ -154,7 +160,7 @@ function MessagesChart({ series, now }) {
         {hovered && (
           <g>
             <line className="z-chart__cursor" x1={x(hover)} x2={x(hover)} y1={pad.top} y2={pad.top + innerH} />
-            <circle cx={x(hover)} cy={y(hovered.out)} r="3.5" fill="#fff" stroke="#a7aaa2" strokeWidth="1.5" />
+            <circle cx={x(hover)} cy={y(hovered.out)} r="3.5" fill="#fff" stroke="var(--z-cool)" strokeWidth="1.75" />
             <circle cx={x(hover)} cy={y(hovered.in)} r="4" fill="#fff" stroke="var(--z-accent)" strokeWidth="2" />
           </g>
         )}
@@ -280,8 +286,10 @@ const DashboardPage = ({ devices = [], isMobile, toggleSidebar }) => {
     {
       key: 'waiting',
       label: 'Waiting for a reply',
+      icon: <BsHourglassSplit />,
+      tone: 'warm',
       value: fmtNumber(waiting.total),
-      accent: waiting.total > 0,
+      highlight: waiting.total > 0,
       meta: waiting.total > 0 && waiting.oldestSince
         ? <>Oldest has waited <b>{formatWait(waiting.oldestSince, now)}</b></>
         : 'Nobody is waiting'
@@ -289,18 +297,24 @@ const DashboardPage = ({ devices = [], isMobile, toggleSidebar }) => {
     {
       key: 'new',
       label: 'New chats',
+      icon: <BsChatDots />,
+      tone: 'cool',
       value: fmtNumber(stats.newChatsInRange),
       meta: formatChange(stats.newChatsInRange, previous.newChats, rangeMeta.compare)
     },
     {
       key: 'messages',
       label: 'Messages',
+      icon: <BsArrowLeftRight />,
+      tone: 'accent',
       value: fmtNumber(stats.periodMessagesProcessed),
       meta: formatChange(stats.periodMessagesProcessed, previous.messagesProcessed, rangeMeta.compare)
     },
     {
       key: 'broadcasts',
       label: 'Broadcasts',
+      icon: <BsMegaphone />,
+      tone: 'extra',
       value: fmtNumber(stats.totalBroadcasts),
       meta: stats.totalBroadcasts
         ? `${fmtNumber(stats.broadcastsCompleted)} finished${stats.broadcastsRunning ? ` · ${fmtNumber(stats.broadcastsRunning)} sending` : ''}`
@@ -348,9 +362,12 @@ const DashboardPage = ({ devices = [], isMobile, toggleSidebar }) => {
 
         <section className="z-stats" aria-label="Summary">
           {statCards.map((card) => (
-            <div className="z-card z-stat" key={card.key}>
-              <div className="z-stat__label">{card.label}</div>
-              <div className={`z-stat__value${card.accent ? ' z-stat__value--accent' : ''}${loaded ? '' : ' z-skeleton'}`}>{card.value}</div>
+            <div className={`z-card z-stat z-tone--${card.tone}`} key={card.key}>
+              <div className="z-stat__head">
+                <span className="z-stat__icon" aria-hidden="true">{card.icon}</span>
+                <span className="z-stat__label">{card.label}</span>
+              </div>
+              <div className={`z-stat__value${card.highlight ? ' z-stat__value--warm' : ''}${loaded ? '' : ' z-skeleton'}`}>{card.value}</div>
               <div className="z-stat__meta">{card.meta}</div>
             </div>
           ))}
@@ -397,7 +414,11 @@ const DashboardPage = ({ devices = [], isMobile, toggleSidebar }) => {
                     <td>{d.name}</td>
                     <td>{d.info?.displayPhoneNumber || (d.info?.phone ? `+${d.info.phone}` : '—')}</td>
                     <td><span className="z-status"><span className={`z-dot z-dot--${d.status}`} aria-hidden="true" />{STATUS_LABEL[d.status] || d.status}</span></td>
-                    <td className="z-hide-sm">{QUALITY_LABEL[d.info?.qualityRating] || '—'}</td>
+                    <td className="z-hide-sm">
+                      {QUALITY_LABEL[d.info?.qualityRating]
+                        ? <span className="z-status"><span className={`z-dot z-dot--q-${d.info.qualityRating}`} aria-hidden="true" />{QUALITY_LABEL[d.info.qualityRating]}</span>
+                        : '—'}
+                    </td>
                     <td className="z-hide-sm">{d.info?.messagingLimitTier || '—'}</td>
                   </tr>
                 ))}

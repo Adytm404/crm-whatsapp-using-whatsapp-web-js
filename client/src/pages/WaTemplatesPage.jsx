@@ -154,7 +154,7 @@ const WaTemplatesPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile,
         </div>
       </div>
 
-      <div style={{ ...styles.content, padding: isMobile ? '1rem' : '2rem' }}>
+      <div style={styles.content}>
         {!deviceId ? (
           <div className="card" style={{ textAlign: 'center' }}>
             <BsFileEarmarkText size={40} color="var(--text-muted)" />
@@ -355,7 +355,7 @@ const WaTemplatesPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile,
 
 const styles = {
   container: { display: 'flex', flexDirection: 'column', height: '100%', overflowY: 'auto', backgroundColor: 'var(--bg-secondary)' },
-  content: { maxWidth: '1100px', margin: '0 auto', width: '100%' },
+  content: { padding: '24px var(--page-x) 32px', width: '100%' },
   toolbar: { display: 'flex', gap: '0.75rem', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap' },
   row: { display: 'flex', gap: '1rem', alignItems: 'flex-start', padding: '1rem 1.25rem', borderBottom: '1px solid var(--border-color)' },
   body: { marginTop: '0.35rem', fontSize: '0.875rem', color: 'var(--text-secondary)', whiteSpace: 'pre-wrap' },

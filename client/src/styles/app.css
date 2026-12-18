@@ -15,6 +15,15 @@
   --z-accent-hover: #0b5639;
   --z-accent-soft: #e4f2ea;
   --z-tick: #3aa8de;
+  /* Palette A "Hutan & senja": brand green + dusk orange (attention), blue (info), plum (extra).
+     Each passes 3:1 on the background and stays distinct for deutan, protan and tritan vision. */
+  --z-warm: #c2620f;
+  --z-warm-soft: rgba(194, 98, 15, 0.12);
+  --z-cool: #2b67c9;
+  --z-cool-soft: rgba(43, 103, 201, 0.12);
+  --z-extra: #a63d86;
+  --z-extra-soft: rgba(166, 61, 134, 0.12);
+  --z-accent-tint: rgba(14, 107, 71, 0.12);
   --z-warn: #b54708;
   --z-danger: #b42318;
   --z-ease: cubic-bezier(0.22, 1, 0.36, 1);
@@ -87,7 +96,7 @@
 /* ---------- Dashboard ---------- */
 
 .z-page { height: 100%; overflow-y: auto; background: var(--z-bg); color: var(--z-ink); font-variant-numeric: tabular-nums; }
-.z-page__inner { width: 100%; max-width: 1440px; margin: 0 auto; padding: 28px 32px 40px; }
+.z-page__inner { width: 100%; padding: 24px var(--page-x) 40px; }
 
 .z-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px 24px; flex-wrap: wrap; margin-bottom: 24px; }
 .z-head__title { display: flex; align-items: center; gap: 12px; min-width: 0; }
@@ -116,9 +125,15 @@
 
 .z-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
 .z-stat { padding: 20px; min-width: 0; }
+.z-stat__head { display: flex; align-items: center; gap: 10px; }
 .z-stat__label { font-size: 13px; line-height: 20px; color: var(--z-body); }
+.z-stat__icon { width: 28px; height: 28px; flex: 0 0 28px; border-radius: 8px; display: grid; place-items: center; font-size: 15px; }
+.z-tone--warm .z-stat__icon { background: var(--z-warm-soft); color: var(--z-warm); }
+.z-tone--cool .z-stat__icon { background: var(--z-cool-soft); color: var(--z-cool); }
+.z-tone--accent .z-stat__icon { background: var(--z-accent-tint); color: var(--z-accent); }
+.z-tone--extra .z-stat__icon { background: var(--z-extra-soft); color: var(--z-extra); }
 .z-stat__value { margin-top: 8px; font-size: 32px; line-height: 36px; font-weight: 500; letter-spacing: -0.02em; color: var(--z-ink); }
-.z-stat__value--accent { color: var(--z-accent); }
+.z-stat__value--warm { color: var(--z-warm); }
 .z-stat__value small { margin-left: 4px; font-size: 15px; font-weight: 400; color: var(--z-muted); letter-spacing: 0; }
 .z-stat__meta { margin-top: 8px; font-size: 13px; line-height: 20px; color: var(--z-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .z-stat__meta b { font-weight: 500; color: var(--z-body); }
@@ -136,7 +151,7 @@
 .z-legend span { display: inline-flex; align-items: center; gap: 6px; }
 .z-legend b { font-weight: 500; color: var(--z-ink); }
 .z-legend i { width: 12px; height: 2px; border-radius: 1px; background: var(--z-accent); }
-.z-legend i.z-legend--out { background: #a7aaa2; }
+.z-legend i.z-legend--out { background: var(--z-cool); }
 
 /* The svg is absolutely placed so its measured size never feeds back into the card height. */
 .z-chart { position: relative; flex: 1; min-height: 260px; margin: 8px 12px 12px 8px; }
@@ -145,7 +160,7 @@
 .z-chart__axis { fill: var(--z-muted); font-family: var(--z-mono); font-size: 11px; }
 .z-chart__in { fill: none; stroke: var(--z-accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .z-chart__area { fill: var(--z-accent); opacity: 0.07; }
-.z-chart__out { fill: none; stroke: #a7aaa2; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+.z-chart__out { fill: none; stroke: var(--z-cool); stroke-width: 1.75; stroke-linejoin: round; stroke-linecap: round; }
 .z-chart__cursor { stroke: var(--z-hair-strong); stroke-width: 1; }
 .z-chart__empty { position: absolute; inset: 0; display: grid; place-items: center; font-size: 13px; color: var(--z-muted); pointer-events: none; }
 .z-tip {
@@ -163,10 +178,15 @@
 .z-queue a:hover { background: var(--z-bg); }
 .z-queue a:focus-visible { outline: 2px solid var(--z-accent); outline-offset: -2px; }
 .z-queue .z-avatar { grid-row: span 2; }
+.z-avatar--cool { background: var(--z-cool-soft); color: var(--z-cool); }
+.z-avatar--extra { background: var(--z-extra-soft); color: var(--z-extra); }
+.z-avatar--accent { background: var(--z-accent-tint); color: var(--z-accent); }
+.z-avatar--warm { background: var(--z-warm-soft); color: var(--z-warm); }
+.z-avatar[class*='z-avatar--'] svg { color: currentColor; }
 .z-queue__name { font-size: 14px; line-height: 20px; font-weight: 500; color: var(--z-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .z-queue__name small { margin-left: 6px; font-size: 12px; font-weight: 400; color: var(--z-muted); }
 .z-queue__wait { font-family: var(--z-mono); font-size: 12px; line-height: 20px; color: var(--z-body); text-align: right; }
-.z-queue__wait--late { color: var(--z-warn); }
+.z-queue__wait--late { padding: 0 6px; border-radius: 6px; background: var(--z-warm-soft); color: var(--z-warm); }
 .z-queue__preview { font-size: 13px; line-height: 18px; color: var(--z-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .z-queue__count { justify-self: end; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--z-accent); color: #fff; font-size: 11px; font-weight: 600; line-height: 20px; text-align: center; }
 .z-queue__more { padding: 4px 20px 16px; font-size: 13px; color: var(--z-muted); }
@@ -183,6 +203,9 @@
 .z-table tr:last-child td { border-bottom: 0; }
 .z-table td:first-child { color: var(--z-ink); font-weight: 500; }
 .z-status { display: inline-flex; align-items: center; gap: 8px; }
+.z-dot--q-GREEN { background: var(--z-accent); }
+.z-dot--q-YELLOW { background: var(--z-warm); }
+.z-dot--q-RED { background: var(--z-danger); }
 .z-table__wrap { overflow-x: auto; }
 .z-foot { padding: 12px 20px; border-top: 1px solid var(--z-hair); font-size: 13px; color: var(--z-muted); }
 
@@ -195,7 +218,7 @@
 
 @media (max-width: 768px) {
   .z-side { width: 280px; }
-  .z-page__inner { padding: 16px 16px 32px; }
+  .z-page__inner { padding-top: 16px; padding-bottom: 32px; }
   .z-menu-btn { display: grid; }
   .z-head { align-items: stretch; flex-direction: column; }
   .z-head__controls { width: 100%; }

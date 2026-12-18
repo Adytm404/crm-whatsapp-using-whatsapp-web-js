@@ -543,11 +543,11 @@ const styles = {
   container: {
     display: 'flex',
     flexDirection: 'column',
-    height: '100%'
+    height: '100%',
+    overflowY: 'auto'
   },
   content: {
-    padding: '2rem',
-    overflowY: 'auto'
+    padding: '24px var(--page-x) 32px'
   },
   layout: {
     display: 'grid',

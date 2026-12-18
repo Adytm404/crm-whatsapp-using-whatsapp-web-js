@@ -427,7 +427,7 @@ const styles = {
     flex: 1,
     minHeight: 0,
     overflow: 'hidden',
-    padding: '1.5rem',
+    padding: '24px var(--page-x)',
     display: 'flex',
     flexDirection: 'column',
     gap: '1rem'
