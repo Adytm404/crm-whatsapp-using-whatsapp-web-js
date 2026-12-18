@@ -1,6 +1,6 @@
 import React from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
-import { BsChatDots, BsBroadcast, BsGear, BsPhone, BsGrid, BsEnvelope, BsCardText, BsPeople, BsKanban, BsRobot, BsReplyAll, BsCodeSlash, BsX, BsChevronLeft, BsChevronRight, BsBoxArrowRight, BsPersonCircle } from 'react-icons/bs';
+import { BsChatDots, BsBroadcast, BsGear, BsPhone, BsGrid, BsEnvelope, BsCardText, BsPeople, BsKanban, BsRobot, BsReplyAll, BsCodeSlash, BsX, BsChevronLeft, BsChevronRight, BsBoxArrowRight, BsPersonCircle, BsFileEarmarkText } from 'react-icons/bs';
 import { MdVerified } from 'react-icons/md';
 import socket from '../services/socket';
 
@@ -86,10 +86,10 @@ const Sidebar = ({ devices, activeDeviceId, isMobile, isOpen, onClose, isCollaps
               ...(isActive ? styles.navLinkActive : {}),
               justifyContent: isCollapsed ? 'center' : 'flex-start'
             })}
-            title="Templates"
+            title="Quick Replies"
           >
             <BsCardText size={18} />
-            {!isCollapsed && "Templates"}
+            {!isCollapsed && "Quick Replies"}
           </NavLink>
           <NavLink
             to="/broadcast"
@@ -102,6 +102,18 @@ const Sidebar = ({ devices, activeDeviceId, isMobile, isOpen, onClose, isCollaps
           >
             <BsBroadcast size={18} />
             {!isCollapsed && "Broadcast"}
+          </NavLink>
+          <NavLink
+            to="/wa-templates"
+            style={({ isActive }) => ({
+              ...styles.navLink,
+              ...(isActive ? styles.navLinkActive : {}),
+              justifyContent: isCollapsed ? 'center' : 'flex-start'
+            })}
+            title="WA Templates"
+          >
+            <BsFileEarmarkText size={18} />
+            {!isCollapsed && "WA Templates"}
           </NavLink>
         </nav>
       </div>
@@ -248,7 +260,7 @@ const Sidebar = ({ devices, activeDeviceId, isMobile, isOpen, onClose, isCollaps
           <div style={{
             ...styles.statusDot,
             backgroundColor: activeDevice?.status === 'connected' ? '#10b981' : 
-                             activeDevice?.status === 'qr_pending' ? '#f59e0b' : '#ef4444'
+                             activeDevice?.status === 'connecting' ? '#f59e0b' : '#ef4444'
           }} title={activeDevice ? activeDevice.name : `${connectedCount} Device(s) Connected`} />
           {!isCollapsed && (
             <span style={{...styles.statusText, color: 'var(--text-primary)'}}>

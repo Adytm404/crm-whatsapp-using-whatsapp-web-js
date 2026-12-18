@@ -1,8 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import ChatList from '../components/ChatList';
 import ChatWindow from '../components/ChatWindow';
 import MessageInput from '../components/MessageInput';
+import TemplatePicker from '../components/TemplatePicker';
 import { BsChatSquareDots, BsSearch, BsBell, BsGlobe, BsEnvelope, BsList, BsPhone, BsX } from 'react-icons/bs';
 import api from '../services/api';
 import socket from '../services/socket';
@@ -20,6 +21,18 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
   const [startChatError, setStartChatError] = useState('');
   const [isStartingChat, setIsStartingChat] = useState(false);
   const [isAssigningPipeline, setIsAssigningPipeline] = useState(false);
+  const [sendError, setSendError] = useState('');
+  const [isTemplateOpen, setIsTemplateOpen] = useState(false);
+  const [templateSelection, setTemplateSelection] = useState(null);
+  const [isSendingTemplate, setIsSendingTemplate] = useState(false);
+  const [templateError, setTemplateError] = useState('');
+  const [nowTick, setNowTick] = useState(() => Date.now());
+
+  // Re-evaluate the 24-hour window every minute.
+  useEffect(() => {
+    const timer = setInterval(() => setNowTick(Date.now()), 60 * 1000);
+    return () => clearInterval(timer);
+  }, []);
 
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -103,7 +116,7 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
       if (data.deviceId !== activeDeviceId) return;
       if (data.chatId === activeChatId) {
         setMessages(prev => prev.map(m =>
-          m.id === data.messageId ? { ...m, ack: data.ack } : m
+          m.id === data.messageId ? { ...m, ack: data.ack, error: data.error || m.error || null } : m
         ));
       }
     };
@@ -124,7 +137,9 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
   useEffect(() => {
     if (activeChatId && activeDeviceId) {
       setReplyTo(null);
+      setSendError('');
       fetchMessages(activeDeviceId, activeChatId);
+      api.post(`/chats/${encodeURIComponent(activeChatId)}/seen?deviceId=${activeDeviceId}`).catch(() => {});
 
       // Clear the unread badge locally, but the server will NOT send a read
       // receipt to WhatsApp — staff reads invisibly.
@@ -197,9 +212,10 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
   };
 
   const handleSendMessage = async (text, file) => {
-    if (!activeChatId || !activeDeviceId) return;
+    if (!activeChatId || !activeDeviceId) return false;
 
     try {
+      setSendError('');
       if (file) {
         const formData = new FormData();
         formData.append('file', file);
@@ -216,8 +232,41 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
         await api.post(`/chats/${encodeURIComponent(activeChatId)}/send?deviceId=${activeDeviceId}`, payload);
       }
       setReplyTo(null);
+      return true;
     } catch (error) {
       console.error('Error sending message:', error);
+      setSendError(error.response?.data?.error || 'Message could not be sent');
+      if (error.response?.data?.code === 'WINDOW_CLOSED') setIsTemplateOpen(true);
+      return false;
+    }
+  };
+
+  const handleSendTemplate = async () => {
+    if (!activeChatId || !activeDeviceId || !templateSelection?.ready) return;
+    try {
+      setIsSendingTemplate(true);
+      setTemplateError('');
+      const url = `/chats/${encodeURIComponent(activeChatId)}/send-template?deviceId=${activeDeviceId}`;
+      if (templateSelection.headerFile) {
+        const formData = new FormData();
+        formData.append('name', templateSelection.name);
+        formData.append('language', templateSelection.language);
+        formData.append('params', JSON.stringify(templateSelection.params));
+        formData.append('headerFile', templateSelection.headerFile);
+        await api.post(url, formData, { headers: { 'Content-Type': 'multipart/form-data' } });
+      } else {
+        await api.post(url, {
+          name: templateSelection.name,
+          language: templateSelection.language,
+          params: templateSelection.params
+        });
+      }
+      setIsTemplateOpen(false);
+      setSendError('');
+    } catch (error) {
+      setTemplateError(error.response?.data?.error || 'Template could not be sent');
+    } finally {
+      setIsSendingTemplate(false);
     }
   };
 
@@ -243,6 +292,14 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
   };
 
   const activeChat = chats.find(c => c.id === activeChatId);
+
+  // WhatsApp only allows free-form messages within 24h of the customer's last message.
+  const windowClosesAt = useMemo(() => {
+    const fromMessages = messages.reduce((max, m) => (!m.fromMe && m.timestamp > max ? m.timestamp : max), 0);
+    const lastInbound = Math.max(Number(activeChat?.lastInboundAt) || 0, fromMessages);
+    return lastInbound ? (lastInbound + 24 * 60 * 60) * 1000 : null;
+  }, [messages, activeChat?.lastInboundAt]);
+  const windowOpen = Boolean(windowClosesAt && windowClosesAt > nowTick);
 
   // If no active device selected and there are multiple options, show selector
   if (!activeDeviceId && devices.length > 1) {
@@ -375,7 +432,21 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
               onAssignPipeline={handleAssignPipeline}
               isAssigningPipeline={isAssigningPipeline}
             />
-            <MessageInput key={activeChatId} onSendMessage={handleSendMessage} replyTo={replyTo} onCancelReply={() => setReplyTo(null)} templates={chatTemplates} />
+            <MessageInput
+              key={activeChatId}
+              onSendMessage={handleSendMessage}
+              replyTo={replyTo}
+              onCancelReply={() => setReplyTo(null)}
+              templates={chatTemplates}
+              windowOpen={windowOpen}
+              windowClosesAt={windowClosesAt}
+              windowClosingSoon={windowOpen && windowClosesAt - nowTick < 3 * 60 * 60 * 1000}
+              sendError={sendError}
+              onOpenTemplatePicker={() => {
+                setTemplateError('');
+                setIsTemplateOpen(true);
+              }}
+            />
           </>
         ) : (
           <div style={styles.emptyState}>
@@ -394,6 +465,33 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
           </div>
         )}
       </div>
+
+      {isTemplateOpen && activeChat && (
+        <div style={styles.modalOverlay}>
+          <div style={{ ...styles.modalCard, maxWidth: '520px', maxHeight: '90vh', overflowY: 'auto' }}>
+            <div style={styles.modalHeader}>
+              <h3 style={styles.modalTitle}>Send template to {activeChat.name}</h3>
+              <button style={styles.modalCloseBtn} onClick={() => setIsTemplateOpen(false)}>
+                <BsX size={20} />
+              </button>
+            </div>
+            <div style={styles.modalBody}>
+              <TemplatePicker deviceId={activeDeviceId} onChange={setTemplateSelection} />
+              {templateError ? <p style={styles.modalError}>{templateError}</p> : null}
+            </div>
+            <div style={styles.modalFooter}>
+              <button className="btn btn-outline" onClick={() => setIsTemplateOpen(false)}>Cancel</button>
+              <button
+                className="btn btn-primary"
+                onClick={handleSendTemplate}
+                disabled={isSendingTemplate || !templateSelection?.ready}
+              >
+                {isSendingTemplate ? 'Sending...' : 'Send template'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {isStartChatOpen && (
         <div style={styles.modalOverlay}>

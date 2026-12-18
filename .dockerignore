@@ -9,7 +9,6 @@ client/.vite
 
 # Persistent data (must come from mounted volumes, never baked into image)
 server/data
-server/.wwebjs_auth
 server/uploads
 server/media
 data

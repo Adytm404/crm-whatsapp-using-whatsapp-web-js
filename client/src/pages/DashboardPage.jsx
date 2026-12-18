@@ -502,7 +502,7 @@ const styles = {
     if (status === 'connected') {
       bg = '#d1fae5';
       color = '#065f46';
-    } else if (status === 'qr_pending' || status === 'connecting') {
+    } else if (status === 'connecting') {
       bg = '#fef3c7';
       color = '#b45309';
     } else if (status === 'disconnected' || status === 'auth_failure') {

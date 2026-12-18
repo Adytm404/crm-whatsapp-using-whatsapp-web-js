@@ -1,6 +1,6 @@
 # CRM WhatsApp
 
-Multi-device WhatsApp CRM. Setiap "device" adalah session WhatsApp Web independen (via `whatsapp-web.js` + Puppeteer) dengan inbox, auto-responder, AI chatbot, pipeline, dan broadcast masing-masing. Frontend React 19 + Vite, backend Express + Socket.IO, persistence SQLite (`better-sqlite3`).
+Multi-number WhatsApp CRM di atas **WhatsApp Business Platform (Cloud API) resmi dari Meta**. Setiap "device" adalah satu nomor WhatsApp Business (`phone_number_id` di dalam sebuah WABA) dengan inbox, auto-responder, AI chatbot, pipeline, dan broadcast masing-masing. Pesan masuk lewat webhook Meta; tidak ada browser/Puppeteer di server. Frontend React 19 + Vite, backend Express + Socket.IO, persistence SQLite (`better-sqlite3`).
 
 ## Quick start
 
@@ -13,6 +13,20 @@ npm run dev
 ```
 
 Buka `http://localhost:3000` → akan redirect ke `/login`.
+
+## Menyambungkan nomor WhatsApp
+
+1. **Settings → WhatsApp API**: isi App ID, App Secret (wajib, dipakai untuk verifikasi signature webhook), dan kalau sudah jadi Tech Provider, Embedded Signup configuration ID.
+2. Di Meta App Dashboard → WhatsApp → Configuration → Webhook, isi Callback URL `https://<domain>/api/whatsapp/webhook` dan verify token dari halaman tadi. Subscribe field `messages`, `account_update`, `message_template_status_update`. Webhook butuh HTTPS publik — untuk dev lokal pakai Cloudflare Tunnel / ngrok ke port 3001.
+3. **Settings → Devices → Add Device**, lalu pilih:
+   - **Embedded Signup** — pelanggan login Facebook, pilih/buat WABA, verifikasi nomor. Butuh status Tech Provider (lihat [docs/meta-tech-provider.md](docs/meta-tech-provider.md)).
+   - **Manual token** — Phone Number ID + WABA ID + system user token permanen (permission `whatsapp_business_messaging` + `whatsapp_business_management`).
+
+Aturan Cloud API yang terasa di UI:
+- Balasan bebas (teks/media) hanya boleh dalam **24 jam** sejak pesan terakhir pelanggan. Di luar itu Inbox menampilkan tombol **Send template**.
+- **Broadcast** selalu pakai template yang sudah di-approve Meta (halaman **WA Templates**).
+- Meta menagih per pesan template, dan pesan service di atas kuota gratis bulanan. Tambahkan metode pembayaran di WhatsApp Manager untuk tiap WABA.
+- Riwayat chat lama dari koneksi QR (whatsapp-web.js) tetap bisa dibaca. Chat grup / `@lid` dari era itu tidak bisa dibalas lewat Cloud API.
 
 ## Default credentials
 
@@ -103,7 +117,7 @@ Gotcha: Vite proxy nunjuk ke `localhost:3001`, jadi server harus udah up duluan 
 
 ## Arsitektur singkat
 
-- **Persistence:** SQLite (`server/data/app.db`) + WhatsApp LocalAuth di `server/.wwebjs_auth/session-<deviceId>/`.
+- **Persistence:** SQLite (`server/data/app.db`). Kredensial Cloud API per nomor (phone number id, WABA id, token) disimpan di tabel `devices`; pengaturan app Meta di `wa_platform_settings`.
 - **Keying:** Hampir semua fitur per-device. API pakai `?deviceId=...` atau body `deviceId`. Socket event selalu carry `deviceId` — client filter di sisinya.
 - **Socket events yang di-emit:** `device_list_updated`, `device_status`, `qr_code`, `new_message`, `message_ack`, `chat_updated`, `chats_loaded`, `broadcast_complete`, `pipeline_updated`, `pipeline_scheduler_update`.
 - **AI provider:** pakai OpenAI SDK tapi base URL bisa di-override lewat `ai-settings` — cocok untuk OpenRouter / local LLM / endpoint OpenAI-compatible lain.
@@ -118,4 +132,8 @@ Detail lebih lengkap ada di [CLAUDE.md](CLAUDE.md).
 
 **Socket nggak connect setelah login** — biasanya token belum ke-pickup. Refresh page setelah login.
 
-**Device session hilang setelah restart** — pastikan folder `server/.wwebjs_auth/` nggak kehapus. WhatsApp LocalAuth simpan datanya di situ; kalau hilang, harus scan QR ulang.
+**Pesan masuk tidak muncul** — cek log server: `[webhook] rejected` berarti App Secret belum diisi / salah; `no connected device for phone_number_id` berarti nomor itu belum disambungkan di Settings. Pastikan app sudah subscribe ke WABA (otomatis saat connect kalau WABA ID diisi).
+
+**Status device `auth_failure`** — token ditolak Meta (expired / dicabut). Disconnect lalu connect ulang dengan token baru.
+
+**Folder `server/.wwebjs_auth/` lama** — sisa koneksi QR versi sebelumnya, sudah tidak dipakai dan aman dihapus.

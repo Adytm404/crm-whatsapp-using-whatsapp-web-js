@@ -26,6 +26,9 @@ const pipelineSchedulerRouter = require('./routes/pipelineScheduler');
 const authRouter = require('./routes/auth');
 const customersRouter = require('./routes/customers');
 const backupsRouter = require('./routes/backups');
+const waSettingsRouter = require('./routes/waSettings');
+const waTemplatesRouter = require('./routes/waTemplates');
+const whatsappWebhookRouter = require('./routes/whatsappWebhook');
 const { requireAuth, socketAuth } = require('./middleware/auth');
 const { startScheduler } = require('./pipelineScheduler');
 const { startBackupScheduler } = require('./backupManager');
@@ -33,7 +36,7 @@ const { startBackupScheduler } = require('./backupManager');
 const app = express();
 const server = http.createServer(app);
 
-// Prevent whatsapp-web.js unhandled rejections from crashing the server
+// Last-resort guards: a failed Graph API call inside a background task must not take the server down
 process.on('unhandledRejection', (reason, promise) => {
   console.error('Unhandled Rejection at:', promise, 'reason:', reason);
 });
@@ -41,18 +44,30 @@ process.on('uncaughtException', (error) => {
   console.error('Uncaught Exception:', error);
 });
 
+// Extra origins (comma-separated) when the SPA is served from another domain.
+const CORS_ORIGINS = [
+  'http://localhost:5173',
+  'http://localhost:3000',
+  ...String(process.env.CORS_ORIGINS || '').split(',').map((o) => o.trim()).filter(Boolean)
+];
+
 const io = new Server(server, {
   cors: {
-    origin: ['http://localhost:5173', 'http://localhost:3000'],
+    origin: CORS_ORIGINS,
     methods: ['GET', 'POST']
   }
 });
 
+// Behind a reverse proxy (Nginx, Cloudflare Tunnel) so req.protocol / req.ip are right.
+app.set('trust proxy', true);
+
 // Middleware
-app.use(cors({
-  origin: ['http://localhost:5173', 'http://localhost:3000']
+app.use(cors({ origin: CORS_ORIGINS }));
+// Keep the raw bytes: the Meta webhook signature (X-Hub-Signature-256) is computed over them.
+app.use(express.json({
+  limit: '5mb',
+  verify: (req, _res, buf) => { req.rawBody = buf; }
 }));
-app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
 // Static files for uploaded media
@@ -75,6 +90,9 @@ app.set('io', io);
 // Auth routes are public (login), /me and /logout self-protect via requireAuth
 app.use('/api/auth', authRouter);
 
+// Meta calls this directly — authenticated by the verify token / app-secret signature, not JWT
+app.use('/api/whatsapp/webhook', whatsappWebhookRouter);
+
 // All other /api routes require a valid token
 app.use('/api/chats', requireAuth, messagesRouter);
 app.use('/api/broadcast', requireAuth, broadcastRouter);
@@ -89,6 +107,8 @@ app.use('/api/ai-chatbots', requireAuth, aiChatbotsRouter);
 app.use('/api/ai-knowledge-bases', requireAuth, aiKnowledgeBasesRouter);
 app.use('/api/pipeline-scheduler', requireAuth, pipelineSchedulerRouter);
 app.use('/api/backups', requireAuth, backupsRouter);
+app.use('/api/whatsapp-settings', requireAuth, waSettingsRouter);
+app.use('/api/wa-templates', requireAuth, waTemplatesRouter);
 
 // Serve the built React SPA when it exists (production / Docker). In dev the
 // client runs separately on Vite (:3000) and hits this server via its proxy,
@@ -118,7 +138,7 @@ io.on('connection', (socket) => {
   });
 });
 
-// Initialize WhatsApp
+// Load devices and verify their Cloud API credentials
 initWhatsApp(io);
 
 // Start pipeline auto-assignment scheduler (1h interval)
@@ -130,15 +150,12 @@ server.listen(PORT, () => {
   console.log(`Server running on port ${PORT}`);
 });
 
-// Graceful shutdown — destroy all WhatsApp clients so Chrome subprocesses
-// release their user-data-dir locks before the process exits. Without this,
-// Ctrl+C leaves orphaned chrome.exe on Windows and the next `npm run dev`
-// fails with "The browser is already running".
+// Graceful shutdown — flush pending chat/message writes to SQLite first.
 let shuttingDown = false;
 async function gracefulShutdown(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
-  console.log(`\n[shutdown] received ${signal}, closing WhatsApp clients...`);
+  console.log(`\n[shutdown] received ${signal}, flushing pending writes...`);
   try {
     await Promise.race([
       shutdownAll(),

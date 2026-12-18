@@ -1,6 +1,5 @@
 const express = require('express');
 const { db, jsonParse } = require('../db');
-const { getClient } = require('../whatsapp');
 const { normalizeAnyPhoneCandidate, formatPhoneNumber } = require('../phoneNumbers');
 
 const router = express.Router();
@@ -46,12 +45,6 @@ const selectCustomersForExportStmt = db.prepare(`
   FROM chats
   WHERE ${CUSTOMER_FILTER_SQL}
   ORDER BY timestamp DESC, name COLLATE NOCASE ASC
-`);
-
-const updateCustomerPhoneStmt = db.prepare(`
-  UPDATE chats
-  SET phone_number = ?, formatted_phone_number = ?
-  WHERE device_id = ? AND chat_id = ?
 `);
 
 function normalizeQuery(value) {
@@ -105,58 +98,13 @@ function rowToCustomer(row, resolvedPhone = null, resolvedFormattedPhone = null)
   };
 }
 
-async function resolveLivePhone(client, chatId) {
-  if (!client || !chatId) return null;
-
-  try {
-    const contact = await client.getContactById(chatId).catch(() => null);
-    const contactFormatted = contact?.getFormattedNumber
-      ? await contact.getFormattedNumber().catch(() => null)
-      : null;
-    const clientFormatted = await client.getFormattedNumber(chatId).catch(() => null);
-    const phoneNumber = normalizeAnyPhoneCandidate(contact?.number)
-      || normalizeAnyPhoneCandidate(contactFormatted)
-      || normalizeAnyPhoneCandidate(clientFormatted)
-      || normalizeAnyPhoneCandidate(contact?.id?.user)
-      || normalizeAnyPhoneCandidate(chatId);
-
-    if (phoneNumber) {
-      return {
-        phoneNumber,
-        formattedPhoneNumber: contactFormatted || clientFormatted || formatPhoneNumber(phoneNumber)
-      };
-    }
-  } catch (error) {}
-
-  if (/@lid(\.us)?$/i.test(String(chatId))) {
-    try {
-      const pairs = await client.getContactLidAndPhone([chatId]);
-      const pair = Array.isArray(pairs) ? pairs.find((item) => item?.pn || item?.phone) : null;
-      const phoneNumber = normalizeAnyPhoneCandidate(pair?.pn || pair?.phone);
-      if (phoneNumber) {
-        return {
-          phoneNumber,
-          formattedPhoneNumber: formatPhoneNumber(phoneNumber)
-        };
-      }
-    } catch (error) {}
-  }
-
-  return null;
-}
-
-async function hydrateCustomerPhone(deviceId, row, client) {
+// Cloud API webhooks carry the sender's number (unless they hide it behind a
+// username), so the stored value is authoritative — no live lookup needed.
+function hydrateCustomerPhone(row) {
   const storedPhone = getPhoneFromStoredRow(row);
   if (storedPhone) {
     return rowToCustomer(row, storedPhone, row.formatted_phone_number || formatPhoneNumber(storedPhone));
   }
-
-  const resolved = await resolveLivePhone(client, row.chat_id);
-  if (resolved?.phoneNumber) {
-    updateCustomerPhoneStmt.run(resolved.phoneNumber, resolved.formattedPhoneNumber, deviceId, row.chat_id);
-    return rowToCustomer(row, resolved.phoneNumber, resolved.formattedPhoneNumber);
-  }
-
   return rowToCustomer(row);
 }
 
@@ -171,8 +119,7 @@ router.get('/export', async (req, res) => {
 
     const filterParams = buildFilterParams(deviceId, q);
     const rows = selectCustomersForExportStmt.all(...filterParams);
-    const client = getClient(deviceId);
-    const customers = await Promise.all(rows.map((row) => hydrateCustomerPhone(deviceId, row, client)));
+    const customers = rows.map(hydrateCustomerPhone);
     const numbers = Array.from(new Set(
       customers.map((customer) => customer.phoneNumber).filter(Boolean)
     ));
@@ -209,8 +156,7 @@ router.get('/', async (req, res) => {
     const currentPage = Math.min(page, totalPages);
     const offset = (currentPage - 1) * limit;
     const rows = selectCustomersStmt.all(...filterParams, limit, offset);
-    const client = getClient(deviceId);
-    const customers = await Promise.all(rows.map((row) => hydrateCustomerPhone(deviceId, row, client)));
+    const customers = rows.map(hydrateCustomerPhone);
 
     res.json({
       data: customers,

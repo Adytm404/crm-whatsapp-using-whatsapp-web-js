@@ -1,0 +1,69 @@
+// /api/wa-templates — Meta-approved message templates of a device's WABA.
+const express = require('express');
+const { getDeviceCredentials } = require('../whatsapp');
+const cloud = require('../whatsappCloud');
+const { getTemplates, invalidateTemplates, buildCreatePayload } = require('../waTemplates');
+
+const router = express.Router();
+
+function requireWaba(req, res) {
+  const deviceId = req.query.deviceId || req.body?.deviceId;
+  if (!deviceId) {
+    res.status(400).json({ error: 'deviceId is required' });
+    return null;
+  }
+  const credentials = getDeviceCredentials(deviceId);
+  if (!credentials) {
+    res.status(400).json({ error: 'WhatsApp number is not connected', code: 'NOT_CONNECTED' });
+    return null;
+  }
+  if (!credentials.wabaId) {
+    res.status(400).json({ error: 'This number was connected without a WABA ID. Reconnect it with the WhatsApp Business Account ID to manage templates.', code: 'NO_WABA' });
+    return null;
+  }
+  return credentials;
+}
+
+router.get('/', async (req, res) => {
+  const credentials = requireWaba(req, res);
+  if (!credentials) return;
+  try {
+    const templates = await getTemplates(credentials.wabaId, credentials.accessToken, { force: req.query.refresh === '1' });
+    const onlyApproved = req.query.status === 'APPROVED';
+    res.json(onlyApproved ? templates.filter((t) => t.status === 'APPROVED') : templates);
+  } catch (error) {
+    res.status(502).json({ error: error.message });
+  }
+});
+
+router.post('/', async (req, res) => {
+  const credentials = requireWaba(req, res);
+  if (!credentials) return;
+  let payload;
+  try {
+    payload = buildCreatePayload(req.body || {});
+  } catch (error) {
+    return res.status(400).json({ error: error.message });
+  }
+  try {
+    const result = await cloud.createTemplate(credentials.wabaId, credentials.accessToken, payload);
+    invalidateTemplates(credentials.wabaId);
+    res.json({ success: true, id: result?.id || null, status: result?.status || 'PENDING', category: result?.category || payload.category });
+  } catch (error) {
+    res.status(502).json({ error: error.message });
+  }
+});
+
+router.delete('/:name', async (req, res) => {
+  const credentials = requireWaba(req, res);
+  if (!credentials) return;
+  try {
+    await cloud.deleteTemplate(credentials.wabaId, credentials.accessToken, req.params.name, req.query.templateId);
+    invalidateTemplates(credentials.wabaId);
+    res.json({ success: true });
+  } catch (error) {
+    res.status(502).json({ error: error.message });
+  }
+});
+
+module.exports = router;

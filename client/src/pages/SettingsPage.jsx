@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { BsPhone, BsExclamationTriangle, BsCheckCircle, BsList, BsPlus, BsTrash, BsRobot, BsDatabase, BsDownload, BsUpload, BsClockHistory, BsArrowRepeat, BsPersonCircle, BsShieldLock } from 'react-icons/bs';
+import { BsPhone, BsExclamationTriangle, BsCheckCircle, BsList, BsPlus, BsTrash, BsRobot, BsDatabase, BsDownload, BsUpload, BsClockHistory, BsArrowRepeat, BsPersonCircle, BsShieldLock, BsMeta, BsClipboard } from 'react-icons/bs';
 import api from '../services/api';
-import QRCode from '../components/QRCode';
 import Modal from '../components/Modal';
+import { launchEmbeddedSignup } from '../services/embeddedSignup';
 
 const DEFAULT_TIMEZONE = 'Asia/Jakarta';
 
@@ -45,8 +45,18 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
   const [downloadingBackupName, setDownloadingBackupName] = useState('');
   const [newDeviceName, setNewDeviceName] = useState('');
   const [showAddForm, setShowAddForm] = useState(false);
-  const [loginMethods, setLoginMethods] = useState({});
-  const [pairPhones, setPairPhones] = useState({});
+  const [connectForms, setConnectForms] = useState({});
+  const [connectingId, setConnectingId] = useState(null);
+  const [waSettings, setWaSettings] = useState({
+    appId: '',
+    appSecret: '',
+    hasAppSecret: false,
+    webhookVerifyToken: '',
+    embeddedSignupConfigId: '',
+    graphApiVersion: 'v27.0',
+    embeddedSignupReady: false
+  });
+  const [savingWaSettings, setSavingWaSettings] = useState(false);
   const [activeTab, setActiveTab] = useState('devices');
   const [aiSettings, setAiSettings] = useState({
     baseURL: '',
@@ -107,8 +117,18 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
       }
     };
 
+    const fetchWaSettings = async () => {
+      try {
+        const res = await api.get('/whatsapp-settings');
+        setWaSettings((prev) => ({ ...prev, ...res.data, appSecret: '' }));
+      } catch (error) {
+        console.error('Error fetching WhatsApp API settings:', error);
+      }
+    };
+
     fetchAiSettings();
     fetchBackupState();
+    fetchWaSettings();
   }, []);
 
   const refreshBackups = async () => {
@@ -133,36 +153,108 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
     }
   };
 
-  const handleConnect = async (id) => {
-    const authMethod = loginMethods[id] === 'pair' ? 'pair' : 'qr';
-    const phoneNumber = pairPhones[id]?.trim() || '';
+  const getConnectForm = (id) => connectForms[id] || {
+    mode: 'signup', phoneNumberId: '', wabaId: '', accessToken: '', pin: '', coexistence: false
+  };
 
-    if (authMethod === 'pair' && !phoneNumber) {
-      setModal({
-        isOpen: true,
-        type: 'alert',
-        title: 'Phone Number Required',
-        message: 'Enter the WhatsApp phone number before generating a pair code.',
-        onConfirm: closeModal
-      });
+  const updateConnectForm = (id, patch) => {
+    setConnectForms((prev) => ({ ...prev, [id]: { ...getConnectForm(id), ...(prev[id] || {}), ...patch } }));
+  };
+
+  const showError = (title, error, fallback) => {
+    setModal({
+      isOpen: true,
+      type: 'danger',
+      title,
+      message: error?.response?.data?.error || error?.message || fallback,
+      onConfirm: closeModal
+    });
+  };
+
+  const handleManualConnect = async (id) => {
+    const form = getConnectForm(id);
+    if (!form.phoneNumberId.trim() || !form.accessToken.trim()) {
+      showError('Missing Details', null, 'Phone Number ID and Access Token are required.');
       return;
     }
-
     try {
-      setLoading(true);
-      await api.post(`/device/${id}/connect`, { authMethod, phoneNumber });
-    } catch (error) {
-      console.error('Error connecting:', error);
-      setModal({
-        isOpen: true,
-        type: 'danger',
-        title: 'Connection Failed',
-        message: error.response?.data?.error || 'Failed to initialize connection.',
-        onConfirm: closeModal
+      setConnectingId(id);
+      await api.post(`/device/${id}/connect`, {
+        phoneNumberId: form.phoneNumberId.trim(),
+        wabaId: form.wabaId.trim(),
+        accessToken: form.accessToken.trim()
       });
+      updateConnectForm(id, { accessToken: '' });
+    } catch (error) {
+      showError('Connection Failed', error, 'Meta rejected these credentials.');
     } finally {
-      setLoading(false);
+      setConnectingId(null);
     }
+  };
+
+  const handleEmbeddedSignup = async (id) => {
+    const form = getConnectForm(id);
+    if (!form.coexistence && form.pin && !/^\d{6}$/.test(form.pin)) {
+      showError('Invalid PIN', null, 'The two-step verification PIN must be exactly 6 digits.');
+      return;
+    }
+    try {
+      setConnectingId(id);
+      const result = await launchEmbeddedSignup({
+        appId: waSettings.appId,
+        configId: waSettings.embeddedSignupConfigId,
+        graphApiVersion: waSettings.graphApiVersion,
+        coexistence: form.coexistence
+      });
+      await api.post(`/device/${id}/embedded-signup`, {
+        code: result.code,
+        phoneNumberId: result.phoneNumberId,
+        wabaId: result.wabaId,
+        coexistence: result.coexistence || form.coexistence,
+        pin: form.pin || undefined
+      });
+    } catch (error) {
+      showError('Embedded Signup Failed', error, 'Could not finish the Meta signup.');
+    } finally {
+      setConnectingId(null);
+    }
+  };
+
+  const handleRefreshDevice = async (id) => {
+    try {
+      setConnectingId(id);
+      await api.post(`/device/${id}/refresh`);
+    } catch (error) {
+      showError('Refresh Failed', error, 'Could not refresh number info.');
+    } finally {
+      setConnectingId(null);
+    }
+  };
+
+  const handleSaveWaSettings = async (e) => {
+    e.preventDefault();
+    try {
+      setSavingWaSettings(true);
+      const res = await api.put('/whatsapp-settings', {
+        appId: waSettings.appId,
+        appSecret: waSettings.appSecret || undefined,
+        webhookVerifyToken: waSettings.webhookVerifyToken,
+        embeddedSignupConfigId: waSettings.embeddedSignupConfigId,
+        graphApiVersion: waSettings.graphApiVersion
+      });
+      setWaSettings((prev) => ({ ...prev, ...res.data, appSecret: '' }));
+      setModal({ isOpen: true, type: 'alert', title: 'Saved', message: 'WhatsApp API settings saved.', onConfirm: closeModal });
+    } catch (error) {
+      showError('Save Failed', error, 'Could not save WhatsApp API settings.');
+    } finally {
+      setSavingWaSettings(false);
+    }
+  };
+
+  const webhookUrl = `${window.location.origin}/api/whatsapp/webhook`;
+
+  const copyText = (text) => {
+    navigator.clipboard?.writeText(text);
   };
 
   const handleDisconnect = (id) => {
@@ -170,7 +262,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
       isOpen: true,
       type: 'confirm',
       title: 'Disconnect Device',
-      message: 'Are you sure you want to disconnect this device? You will need to login again to reconnect.',
+      message: 'Disconnect this number from the CRM? Chat history is kept. You will need to connect it again to send or receive messages.',
       onConfirm: async () => {
         closeModal();
         try {
@@ -499,120 +591,169 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
                   </button>
                 </div>
 
-                {device.status === 'connected' ? (
+                {device.status === 'connected' || device.status === 'auth_failure' ? (
                   <div>
-                    <div className="alert" style={{ backgroundColor: '#d1fae5', color: '#065f46', border: '1px solid #10b981', padding: '0.5rem 1rem', marginBottom: '1rem' }}>
-                      <BsCheckCircle size={18} />
-                      <strong style={{ marginLeft: '0.5rem' }}>Connected</strong>
-                    </div>
+                    {device.status === 'connected' ? (
+                      <div className="alert" style={{ backgroundColor: '#d1fae5', color: '#065f46', border: '1px solid #10b981', padding: '0.5rem 1rem', marginBottom: '1rem' }}>
+                        <BsCheckCircle size={18} />
+                        <strong style={{ marginLeft: '0.5rem' }}>Connected via WhatsApp Cloud API</strong>
+                      </div>
+                    ) : (
+                      <div className="alert alert-warning" style={{ padding: '0.5rem 1rem', marginBottom: '1rem', alignItems: 'flex-start' }}>
+                        <BsExclamationTriangle size={18} style={{ flexShrink: 0, marginTop: '0.15rem' }} />
+                        <span style={{ marginLeft: '0.5rem' }}>
+                          <strong>Access token rejected.</strong> {device.error || ''} Reconnect this number.
+                        </span>
+                      </div>
+                    )}
                     <div style={styles.infoCard}>
-                      <div style={styles.infoRow}>
-                        <span className="text-muted">Pushname</span>
-                        <span style={{ fontWeight: 600 }}>{device.info?.pushname || '-'}</span>
-                      </div>
-                      <div style={{ ...styles.infoRow, borderBottom: 'none' }}>
-                        <span className="text-muted">Phone Number</span>
-                        <span style={{ fontWeight: 600 }}>+{device.info?.phone || '-'}</span>
-                      </div>
+                      {[
+                        ['Business name', device.info?.verifiedName],
+                        ['Phone number', device.info?.displayPhoneNumber],
+                        ['Quality rating', device.info?.qualityRating],
+                        ['Messaging limit', device.info?.messagingLimitTier],
+                        ['Display name status', device.info?.nameStatus],
+                        ['Phone Number ID', device.info?.phoneNumberId],
+                        ['WABA ID', device.info?.wabaId || 'not set (templates disabled)'],
+                        ['Connected through', device.info?.connectionType === 'embedded_signup' ? 'Embedded Signup' : 'Manual token']
+                      ].map(([label, value], index, rows) => (
+                        <div key={label} style={{ ...styles.infoRow, borderBottom: index === rows.length - 1 ? 'none' : styles.infoRow.borderBottom }}>
+                          <span className="text-muted">{label}</span>
+                          <span style={{ fontWeight: 600, textAlign: 'right', wordBreak: 'break-all' }}>{value || '-'}</span>
+                        </div>
+                      ))}
                     </div>
-                    <button
-                      className="btn btn-outline"
-                      onClick={() => handleDisconnect(device.id)}
-                      disabled={loading}
-                      style={{ marginTop: '1rem', width: '100%', borderColor: 'var(--danger)', color: 'var(--danger)' }}
-                    >
-                      Disconnect / Logout
-                    </button>
+                    {device.status === 'connected' && device.error && (
+                      <small style={styles.helpText}>{device.error}</small>
+                    )}
+                    <div style={{ display: 'flex', gap: '0.75rem', marginTop: '1rem' }}>
+                      <button className="btn btn-outline" onClick={() => handleRefreshDevice(device.id)} disabled={connectingId === device.id} style={{ flex: 1 }}>
+                        <BsArrowRepeat /> Refresh
+                      </button>
+                      <button
+                        className="btn btn-outline"
+                        onClick={() => handleDisconnect(device.id)}
+                        disabled={loading}
+                        style={{ flex: 1, borderColor: 'var(--danger)', color: 'var(--danger)' }}
+                      >
+                        Disconnect
+                      </button>
+                    </div>
                   </div>
-                ) : device.status === 'connecting' ? (
+                ) : device.status === 'connecting' || connectingId === device.id ? (
                   <div style={styles.emptyStateContainer}>
                     <div className="spinner" style={styles.spinner}></div>
-                    <h4>Initializing...</h4>
-                    <p className="text-muted" style={{ fontSize: '0.875rem' }}>Starting WhatsApp client, please wait...</p>
-                  </div>
-                ) : device.status === 'qr_pending' ? (
-                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-                    <div className="alert alert-warning" style={{ width: '100%', padding: '0.5rem 1rem', marginBottom: '1rem' }}>
-                      <BsExclamationTriangle size={18} />
-                      <span style={{ marginLeft: '0.5rem' }}>Scan the QR Code Below</span>
-                    </div>
-                    {device.qr ? (
-                      <QRCode qrUrl={device.qr} />
-                    ) : (
-                      <div style={styles.emptyStateContainer}>
-                        <div className="spinner" style={styles.spinner}></div>
-                        <p className="text-muted" style={{ fontSize: '0.875rem' }}>Generating QR Code...</p>
-                      </div>
-                    )}
-                    <button className="btn btn-outline" onClick={() => handleDisconnect(device.id)} disabled={loading} style={{ marginTop: '1rem', width: '100%' }}>
-                      Cancel Connection
-                    </button>
-                  </div>
-                ) : device.status === 'pair_pending' ? (
-                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-                    <div className="alert alert-warning" style={{ width: '100%', padding: '0.5rem 1rem', marginBottom: '1rem' }}>
-                      <BsExclamationTriangle size={18} />
-                      <span style={{ marginLeft: '0.5rem' }}>Enter this pair code on WhatsApp</span>
-                    </div>
-                    {device.pairCode ? (
-                      <div style={styles.pairCodeBox}>{device.pairCode}</div>
-                    ) : (
-                      <div style={styles.emptyStateContainer}>
-                        <div className="spinner" style={styles.spinner}></div>
-                        <p className="text-muted" style={{ fontSize: '0.875rem' }}>Generating pair code...</p>
-                      </div>
-                    )}
-                    <p className="text-muted" style={{ marginTop: '0.75rem', marginBottom: 0, fontSize: '0.875rem', textAlign: 'center' }}>
-                      WhatsApp mobile: Linked devices &gt; Link a device &gt; Link with phone number instead.
-                    </p>
-                    <button className="btn btn-outline" onClick={() => handleDisconnect(device.id)} disabled={loading} style={{ marginTop: '1rem', width: '100%' }}>
-                      Cancel Connection
-                    </button>
+                    <h4>Connecting to Meta...</h4>
+                    <p className="text-muted" style={{ fontSize: '0.875rem' }}>Checking the number with the WhatsApp Cloud API.</p>
                   </div>
                 ) : (
-                  <div style={{ textAlign: 'center', padding: '1rem 0' }}>
-                    <p className="text-muted" style={{ marginBottom: '1rem', fontSize: '0.875rem' }}>
-                      Device is disconnected. Choose QR code or pair code to connect.
-                    </p>
-                    <div style={styles.loginMethodRow}>
-                      <label style={styles.loginMethodOption}>
-                        <input
-                          type="radio"
-                          name={`login-method-${device.id}`}
-                          value="qr"
-                          checked={(loginMethods[device.id] || 'qr') === 'qr'}
-                          onChange={() => setLoginMethods((prev) => ({ ...prev, [device.id]: 'qr' }))}
-                        />
-                        QR Code
-                      </label>
-                      <label style={styles.loginMethodOption}>
-                        <input
-                          type="radio"
-                          name={`login-method-${device.id}`}
-                          value="pair"
-                          checked={loginMethods[device.id] === 'pair'}
-                          onChange={() => setLoginMethods((prev) => ({ ...prev, [device.id]: 'pair' }))}
-                        />
-                        Pair Code
-                      </label>
-                    </div>
-                    {loginMethods[device.id] === 'pair' && (
-                      <div className="input-group" style={{ textAlign: 'left', marginBottom: '1rem' }}>
-                        <label className="input-label">WhatsApp Phone Number</label>
-                        <input
-                          type="tel"
-                          className="input-field"
-                          placeholder="e.g. 6281234567890"
-                          value={pairPhones[device.id] || ''}
-                          onChange={(e) => setPairPhones((prev) => ({ ...prev, [device.id]: e.target.value }))}
-                        />
-                        <small style={styles.helpText}>Use international format without +. Indonesian 08 numbers are accepted.</small>
+                  (() => {
+                    const form = getConnectForm(device.id);
+                    return (
+                      <div style={{ padding: '0.5rem 0' }}>
+                        <div style={styles.loginMethodRow}>
+                          <label style={styles.loginMethodOption}>
+                            <input
+                              type="radio"
+                              name={`connect-mode-${device.id}`}
+                              checked={form.mode === 'signup'}
+                              onChange={() => updateConnectForm(device.id, { mode: 'signup' })}
+                            />
+                            Embedded Signup
+                          </label>
+                          <label style={styles.loginMethodOption}>
+                            <input
+                              type="radio"
+                              name={`connect-mode-${device.id}`}
+                              checked={form.mode === 'manual'}
+                              onChange={() => updateConnectForm(device.id, { mode: 'manual' })}
+                            />
+                            Manual token
+                          </label>
+                        </div>
+
+                        {form.mode === 'signup' ? (
+                          <div>
+                            {!waSettings.embeddedSignupReady && (
+                              <div className="alert alert-warning" style={{ padding: '0.5rem 1rem', marginBottom: '1rem', fontSize: '0.875rem' }}>
+                                <BsExclamationTriangle size={16} style={{ flexShrink: 0 }} />
+                                <span style={{ marginLeft: '0.5rem' }}>Fill App ID, App Secret and Configuration ID in the WhatsApp API tab first.</span>
+                              </div>
+                            )}
+                            <label style={styles.toggleRowForm}>
+                              <input
+                                type="checkbox"
+                                checked={form.coexistence}
+                                onChange={(e) => updateConnectForm(device.id, { coexistence: e.target.checked })}
+                              />
+                              Keep using the WhatsApp Business app on this number (coexistence)
+                            </label>
+                            {!form.coexistence && (
+                              <div className="input-group">
+                                <label className="input-label">Two-step verification PIN (6 digits)</label>
+                                <input
+                                  type="password"
+                                  inputMode="numeric"
+                                  maxLength={6}
+                                  className="input-field"
+                                  placeholder="Used to register a new number on Cloud API"
+                                  value={form.pin}
+                                  onChange={(e) => updateConnectForm(device.id, { pin: e.target.value.replace(/\D/g, '') })}
+                                />
+                                <small style={styles.helpText}>Choose a new PIN for a fresh number. Skip it if the number is already registered on Cloud API.</small>
+                              </div>
+                            )}
+                            <button
+                              className="btn btn-primary"
+                              onClick={() => handleEmbeddedSignup(device.id)}
+                              disabled={!waSettings.embeddedSignupReady || connectingId === device.id}
+                              style={{ width: '100%' }}
+                            >
+                              <BsMeta /> Connect with Facebook
+                            </button>
+                            <small style={styles.helpText}>Opens Meta's signup window. Your customer logs in, picks or creates their WhatsApp Business Account and verifies the number.</small>
+                          </div>
+                        ) : (
+                          <div>
+                            <div className="input-group">
+                              <label className="input-label">Phone Number ID</label>
+                              <input
+                                type="text"
+                                className="input-field"
+                                placeholder="e.g. 106540352242922"
+                                value={form.phoneNumberId}
+                                onChange={(e) => updateConnectForm(device.id, { phoneNumberId: e.target.value })}
+                              />
+                            </div>
+                            <div className="input-group">
+                              <label className="input-label">WhatsApp Business Account ID</label>
+                              <input
+                                type="text"
+                                className="input-field"
+                                placeholder="Needed for templates"
+                                value={form.wabaId}
+                                onChange={(e) => updateConnectForm(device.id, { wabaId: e.target.value })}
+                              />
+                            </div>
+                            <div className="input-group">
+                              <label className="input-label">Access token</label>
+                              <input
+                                type="password"
+                                className="input-field"
+                                placeholder="System user token (EAA...)"
+                                value={form.accessToken}
+                                onChange={(e) => updateConnectForm(device.id, { accessToken: e.target.value })}
+                              />
+                              <small style={styles.helpText}>Use a permanent system user token with whatsapp_business_messaging and whatsapp_business_management. Temporary tokens from API Setup expire after 24 hours.</small>
+                            </div>
+                            <button className="btn btn-primary" onClick={() => handleManualConnect(device.id)} disabled={connectingId === device.id} style={{ width: '100%' }}>
+                              Connect number
+                            </button>
+                          </div>
+                        )}
                       </div>
-                    )}
-                    <button className="btn btn-primary" onClick={() => handleConnect(device.id)} disabled={loading} style={{ width: '100%' }}>
-                      {(loginMethods[device.id] || 'qr') === 'pair' ? 'Generate Pair Code' : 'Generate QR Code'}
-                    </button>
-                  </div>
+                    );
+                  })()
                 )}
               </div>
             ))}
@@ -621,18 +762,130 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
       </div>
 
       <div className="card">
-        <h3 style={{ marginBottom: '1.5rem' }}>About Multi-Device</h3>
+        <h3 style={{ marginBottom: '1.5rem' }}>Official WhatsApp Cloud API</h3>
         <p className="text-muted" style={{ marginBottom: '1rem', lineHeight: '1.6' }}>
-          This CRM supports managing multiple WhatsApp accounts concurrently. Each device creates its own isolated browser session securely stored in the backend.
+          Each device is one WhatsApp Business phone number connected through Meta's official Cloud API. Messages arrive through the webhook; nothing runs a browser on this server.
         </p>
-        <div className="alert alert-warning" style={{ alignItems: 'flex-start' }}>
-          <BsExclamationTriangle size={20} style={{ marginTop: '0.25rem', flexShrink: 0 }} />
+        <div style={styles.tipBox}>
+          <strong>24-hour customer service window</strong>
+          <span>Free-form replies only work within 24 hours of the customer's last message. Outside it, send an approved template.</span>
+        </div>
+        <div style={styles.tipBox}>
+          <strong>Billing</strong>
+          <span>Meta charges per template message and, beyond the monthly free tier, for service messages. Add a payment method in WhatsApp Manager for each business account.</span>
+        </div>
+        <div style={styles.tipBox}>
+          <strong>Old chats</strong>
+          <span>History from the old QR connection stays readable. Group and @lid conversations from that era cannot be replied to through the Cloud API.</span>
+        </div>
+      </div>
+    </div>
+  );
+
+  const renderWaApiTab = () => (
+    <div style={{ ...styles.grid, gridTemplateColumns: isMobile ? '1fr' : 'repeat(auto-fit, minmax(360px, 1fr))' }}>
+      <div className="card">
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '1.5rem' }}>
+          <BsMeta color="var(--brand-primary)" size={20} />
           <div>
-            <strong style={{ display: 'block', marginBottom: '0.25rem' }}>Important Note on Memory</strong>
-            <p style={{ fontSize: '0.875rem', marginTop: 0, marginBottom: 0 }}>
-              Each active WhatsApp device instance consumes approximately 150-300MB of RAM. Running too many devices simultaneously on a low-end server may cause crashes.
+            <h3 style={{ margin: 0 }}>Meta App</h3>
+            <p className="text-muted" style={{ margin: '0.35rem 0 0 0', fontSize: '0.875rem' }}>
+              The Meta app that receives webhooks and runs Embedded Signup for your customers.
             </p>
           </div>
+        </div>
+
+        <form onSubmit={handleSaveWaSettings}>
+          <div className="input-group">
+            <label className="input-label">App ID</label>
+            <input
+              type="text"
+              className="input-field"
+              placeholder="From App Dashboard → App settings → Basic"
+              value={waSettings.appId}
+              onChange={(e) => setWaSettings((prev) => ({ ...prev, appId: e.target.value.trim() }))}
+            />
+          </div>
+
+          <div className="input-group">
+            <label className="input-label">App Secret</label>
+            <input
+              type="password"
+              className="input-field"
+              placeholder={waSettings.hasAppSecret ? 'Saved — leave empty to keep it' : 'Required to verify webhooks'}
+              value={waSettings.appSecret}
+              onChange={(e) => setWaSettings((prev) => ({ ...prev, appSecret: e.target.value }))}
+            />
+            <small style={styles.helpText}>Used to check the X-Hub-Signature-256 of every webhook and to exchange Embedded Signup codes. Webhooks are rejected until it is set.</small>
+          </div>
+
+          <div className="input-group">
+            <label className="input-label">Embedded Signup configuration ID</label>
+            <input
+              type="text"
+              className="input-field"
+              placeholder="Facebook Login for Business → Configurations"
+              value={waSettings.embeddedSignupConfigId}
+              onChange={(e) => setWaSettings((prev) => ({ ...prev, embeddedSignupConfigId: e.target.value.trim() }))}
+            />
+          </div>
+
+          <div className="input-group">
+            <label className="input-label">Graph API version</label>
+            <input
+              type="text"
+              className="input-field"
+              placeholder="v27.0"
+              value={waSettings.graphApiVersion}
+              onChange={(e) => setWaSettings((prev) => ({ ...prev, graphApiVersion: e.target.value.trim() }))}
+            />
+          </div>
+
+          <div className="input-group">
+            <label className="input-label">Webhook verify token</label>
+            <input
+              type="text"
+              className="input-field"
+              placeholder="Generated automatically when empty"
+              value={waSettings.webhookVerifyToken}
+              onChange={(e) => setWaSettings((prev) => ({ ...prev, webhookVerifyToken: e.target.value.trim() }))}
+            />
+          </div>
+
+          <button type="submit" className="btn btn-primary" disabled={savingWaSettings}>
+            {savingWaSettings ? 'Saving...' : 'Save WhatsApp API Settings'}
+          </button>
+        </form>
+      </div>
+
+      <div className="card">
+        <h3 style={{ marginBottom: '1rem' }}>Webhook setup</h3>
+        <p className="text-muted" style={{ fontSize: '0.875rem', lineHeight: 1.6, marginTop: 0 }}>
+          In the App Dashboard open WhatsApp → Configuration → Webhook, paste these two values, then subscribe to the <code>messages</code>, <code>account_update</code> and <code>message_template_status_update</code> fields. The URL must be public HTTPS.
+        </p>
+        <div style={styles.tipBox}>
+          <strong>Callback URL</strong>
+          <span style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', wordBreak: 'break-all' }}>
+            <code>{webhookUrl}</code>
+            <button type="button" className="btn btn-outline" style={{ padding: '0.2rem 0.45rem' }} onClick={() => copyText(webhookUrl)} title="Copy">
+              <BsClipboard size={14} />
+            </button>
+          </span>
+        </div>
+        <div style={styles.tipBox}>
+          <strong>Verify token</strong>
+          <span style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', wordBreak: 'break-all' }}>
+            <code>{waSettings.webhookVerifyToken || 'save the form to generate one'}</code>
+            {waSettings.webhookVerifyToken && (
+              <button type="button" className="btn btn-outline" style={{ padding: '0.2rem 0.45rem' }} onClick={() => copyText(waSettings.webhookVerifyToken)} title="Copy">
+                <BsClipboard size={14} />
+              </button>
+            )}
+          </span>
+        </div>
+        <div style={styles.tipBox}>
+          <strong>Embedded Signup</strong>
+          <span>{waSettings.embeddedSignupReady ? 'Ready. Add this site\'s domain to Allowed domains in Facebook Login for Business.' : 'Needs App ID, App Secret and a configuration ID.'}</span>
         </div>
       </div>
     </div>
@@ -1016,7 +1269,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
           )}
           <div>
             <h1 className="page-title">Settings</h1>
-            <p className="page-subtitle">Manage WhatsApp devices, AI provider credentials, and account.</p>
+            <p className="page-subtitle">Manage WhatsApp numbers, the Meta app, AI provider credentials, and account.</p>
           </div>
         </div>
       </div>
@@ -1025,6 +1278,9 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
         <div style={styles.tabRow}>
           <button className={`btn ${activeTab === 'devices' ? 'btn-primary' : 'btn-outline'}`} onClick={() => setActiveTab('devices')}>
             <BsPhone /> Devices
+          </button>
+          <button className={`btn ${activeTab === 'whatsapp' ? 'btn-primary' : 'btn-outline'}`} onClick={() => setActiveTab('whatsapp')}>
+            <BsMeta /> WhatsApp API
           </button>
           <button className={`btn ${activeTab === 'ai' ? 'btn-primary' : 'btn-outline'}`} onClick={() => setActiveTab('ai')}>
             <BsRobot /> AI Credentials
@@ -1038,6 +1294,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
         </div>
 
         {activeTab === 'devices' && renderDeviceTab()}
+        {activeTab === 'whatsapp' && renderWaApiTab()}
         {activeTab === 'ai' && renderAiSettingsTab()}
         {activeTab === 'backup' && renderBackupTab()}
         {activeTab === 'account' && renderAccountTab()}
@@ -1126,17 +1383,6 @@ const styles = {
   },
   spinner: {
     marginBottom: '1rem'
-  },
-  pairCodeBox: {
-    padding: '1rem 1.25rem',
-    borderRadius: '12px',
-    border: '1px solid var(--border-color)',
-    backgroundColor: '#f8fafc',
-    color: 'var(--text-primary)',
-    fontSize: '2rem',
-    fontWeight: 800,
-    letterSpacing: '0.2em',
-    textAlign: 'center'
   },
   loginMethodRow: {
     display: 'grid',

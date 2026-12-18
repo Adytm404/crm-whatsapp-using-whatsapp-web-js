@@ -1,35 +1,41 @@
 const express = require('express');
-const { 
-  getWhatsAppState, 
-  getAllDevicesState, 
-  createDevice, 
-  deleteDevice, 
-  connectClient, 
-  disconnectClient, 
-  getClient 
+const {
+  getWhatsAppState,
+  getAllDevicesState,
+  createDevice,
+  deleteDevice,
+  connectClient,
+  connectEmbeddedSignup,
+  disconnectClient,
+  verifyDevice
 } = require('../whatsapp');
 const { deleteAutoRespondersByDevice } = require('../autoResponder');
 const { removeDeviceFromChatTemplates } = require('../chatTemplates');
 const { deleteAiChatbotsByDevice } = require('../aiChatbots');
-const { normalizePhoneNumberCandidate, normalizeAnyPhoneCandidate } = require('../phoneNumbers');
 
 const router = express.Router();
 
-// GET /api/device/list - List all devices
+function sendError(res, error) {
+  const status = error.status || 500;
+  if (status >= 500) console.error('[device]', error);
+  res.status(status).json({ error: error.message, code: error.code || null });
+}
+
+// GET /api/device/list
 router.get('/list', (req, res) => {
   res.json(getAllDevicesState());
 });
 
-// POST /api/device/create - Create a new device
+// POST /api/device/create
 router.post('/create', (req, res) => {
-  const { name } = req.body;
+  const name = String(req.body?.name || '').trim();
   if (!name) return res.status(400).json({ error: 'Name is required' });
   const id = 'device_' + Date.now();
   const device = createDevice(id, name);
   res.json({ success: true, device: { id: device.id, name: device.name, status: device.status } });
 });
 
-// DELETE /api/device/:id - Delete a device
+// DELETE /api/device/:id
 router.delete('/:id', async (req, res) => {
   try {
     const { id } = req.params;
@@ -39,69 +45,57 @@ router.delete('/:id', async (req, res) => {
     await deleteDevice(id);
     res.json({ success: true, message: 'Device deleted' });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    sendError(res, error);
   }
 });
 
-// POST /api/device/:id/connect
+// POST /api/device/:id/connect — manual credentials from the Meta App Dashboard
+// body: { phoneNumberId, wabaId, accessToken }
 router.post('/:id/connect', async (req, res) => {
   try {
-    const { id } = req.params;
-    const state = getWhatsAppState(id);
-    if (!state) return res.status(404).json({ error: 'Device not found' });
-    if (state.status === 'connected') {
-      return res.json({ message: 'Already connected', status: state.status });
-    }
-    const authMethod = req.body?.authMethod === 'pair' ? 'pair' : 'qr';
-    const phoneNumber = authMethod === 'pair'
-      ? (normalizePhoneNumberCandidate(req.body?.phoneNumber) || normalizeAnyPhoneCandidate(req.body?.phoneNumber))
-      : null;
-
-    if (authMethod === 'pair' && !phoneNumber) {
-      return res.status(400).json({ error: 'Valid phone number is required for pair code login' });
-    }
-
-    await connectClient(id, { authMethod, phoneNumber });
-    res.json({
-      message: authMethod === 'pair' ? 'Connecting... Please enter pair code on WhatsApp' : 'Connecting... Please scan QR code',
-      status: 'connecting'
-    });
+    if (!getWhatsAppState(req.params.id)) return res.status(404).json({ error: 'Device not found' });
+    const state = await connectClient(req.params.id, req.body || {});
+    res.json({ success: true, state });
   } catch (error) {
-    console.error('Error connecting:', error);
-    res.status(500).json({ error: error.message });
+    sendError(res, error);
   }
 });
 
-// POST /api/device/:id/disconnect
+// POST /api/device/:id/embedded-signup — finish the Tech Provider onboarding
+// body: { code, phoneNumberId, wabaId, pin? }
+router.post('/:id/embedded-signup', async (req, res) => {
+  try {
+    if (!getWhatsAppState(req.params.id)) return res.status(404).json({ error: 'Device not found' });
+    const state = await connectEmbeddedSignup(req.params.id, req.body || {});
+    res.json({ success: true, state });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+// POST /api/device/:id/disconnect — forget the credentials, keep chat history
 router.post('/:id/disconnect', async (req, res) => {
   try {
-    const { id } = req.params;
-    await disconnectClient(id);
+    await disconnectClient(req.params.id, { keepHistory: true });
     res.json({ message: 'Disconnected successfully', status: 'disconnected' });
   } catch (error) {
-    console.error('Error disconnecting:', error);
-    res.status(500).json({ error: error.message });
+    sendError(res, error);
+  }
+});
+
+// POST /api/device/:id/refresh — re-read number info (quality, limits, name status)
+router.post('/:id/refresh', async (req, res) => {
+  try {
+    await verifyDevice(req.params.id);
+    res.json(getWhatsAppState(req.params.id));
+  } catch (error) {
+    sendError(res, error);
   }
 });
 
 // GET /api/device/:id/info
-router.get('/:id/info', async (req, res) => {
-  try {
-    const { id } = req.params;
-    const client = getClient(id);
-    if (!client || !client.info) {
-      return res.json(null);
-    }
-
-    const info = client.info;
-    res.json({
-      pushname: info.pushname,
-      phone: info.wid.user,
-      platform: info.platform
-    });
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
+router.get('/:id/info', (req, res) => {
+  res.json(getWhatsAppState(req.params.id)?.info || null);
 });
 
 module.exports = router;

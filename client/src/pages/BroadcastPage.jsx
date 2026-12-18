@@ -1,8 +1,9 @@
-import React, { useState, useRef, useEffect } from 'react';
-import { BsMegaphone, BsPaperclip, BsX, BsPlay, BsPauseFill, BsList, BsPhone, BsDownload } from 'react-icons/bs';
+import React, { useState, useEffect } from 'react';
+import { BsMegaphone, BsPlay, BsPauseFill, BsList, BsDownload } from 'react-icons/bs';
 import api from '../services/api';
 import socket from '../services/socket';
 import Modal from '../components/Modal';
+import TemplatePicker from '../components/TemplatePicker';
 
 const BROADCAST_IMPORT_STORAGE_KEY = 'broadcast_import_payload';
 
@@ -19,20 +20,25 @@ function mergeNumbers(existing, incoming) {
 
 const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggleSidebar }) => {
   const [numbers, setNumbers] = useState('');
-  const [message, setMessage] = useState('');
-  const [file, setFile] = useState(null);
-  const [delayMin, setDelayMin] = useState(3);
-  const [delayMax, setDelayMax] = useState(8);
-  const [enableTyping, setEnableTyping] = useState(true);
+  const [templateSelection, setTemplateSelection] = useState(null);
+  const [pickerKey, setPickerKey] = useState(0);
+  const [delayMin, setDelayMin] = useState(1);
+  const [delayMax, setDelayMax] = useState(2);
   const [isImportingSession, setIsImportingSession] = useState(false);
   
   const [activeBroadcast, setActiveBroadcast] = useState(null);
   const [isSending, setIsSending] = useState(false);
   const [modal, setModal] = useState({ isOpen: false, type: 'alert', title: '', message: '', onConfirm: null });
-  
-  const fileInputRef = useRef(null);
+
 
   const closeModal = () => setModal(prev => ({ ...prev, isOpen: false }));
+
+  // Pick the only connected number automatically, like the inbox does.
+  useEffect(() => {
+    if (activeDeviceId) return;
+    const connected = devices.filter((d) => d.status === 'connected');
+    if (connected.length === 1) setActiveDeviceId(connected[0].id);
+  }, [devices, activeDeviceId, setActiveDeviceId]);
 
   useEffect(() => {
     socket.on('broadcast_progress', (data) => {
@@ -80,12 +86,12 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
   const handleStartBroadcast = async (e) => {
     e.preventDefault();
     
-    if (!numbers.trim() || (!message.trim() && !file)) {
+    if (!numbers.trim() || !templateSelection?.ready) {
       setModal({
         isOpen: true,
         type: 'alert',
         title: 'Validation Error',
-        message: 'Please provide numbers and a message/file.',
+        message: 'Provide target numbers, choose an approved template and fill all of its variables.',
         onConfirm: closeModal
       });
       return;
@@ -111,13 +117,13 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
       setIsSending(true);
       const formData = new FormData();
       formData.append('numbers', JSON.stringify(numberList));
-      formData.append('message', message);
+      formData.append('templateName', templateSelection.name);
+      formData.append('language', templateSelection.language);
+      formData.append('params', JSON.stringify(templateSelection.params));
       formData.append('delayMin', delayMin);
       formData.append('delayMax', delayMax);
-      formData.append('enableTyping', enableTyping);
-      
-      if (file) {
-        formData.append('file', file);
+      if (templateSelection.headerFile) {
+        formData.append('headerFile', templateSelection.headerFile);
       }
 
       const res = await api.post(`/broadcast/send?deviceId=${activeDeviceId}`, formData, {
@@ -134,16 +140,16 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
         currentNumber: ''
       });
       
-      // Clear form except numbers
-      setMessage('');
-      setFile(null);
+      // Reset the template form, keep the numbers
+      setPickerKey((key) => key + 1);
+      setTemplateSelection(null);
     } catch (error) {
       console.error('Error starting broadcast:', error);
       setModal({
         isOpen: true,
         type: 'danger',
         title: 'Broadcast Error',
-        message: 'Failed to start broadcast. Please try again.',
+        message: error.response?.data?.error || 'Failed to start broadcast. Please try again.',
         onConfirm: closeModal
       });
       setIsSending(false);
@@ -214,12 +220,6 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
     }
   };
 
-  const handleFileChange = (e) => {
-    if (e.target.files && e.target.files[0]) {
-      setFile(e.target.files[0]);
-    }
-  };
-
   const activeDevice = devices.find(d => d.id === activeDeviceId);
 
   if (devices.length === 0 || activeDevice?.status !== 'connected') {
@@ -269,7 +269,7 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
           )}
           <div>
             <h1 className="page-title">Broadcast Messages</h1>
-            <p className="page-subtitle">Send bulk messages with delay and typing simulation</p>
+            <p className="page-subtitle">Send an approved WhatsApp template to many numbers</p>
           </div>
         </div>
       </div>
@@ -327,48 +327,11 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
                 </span>
               </div>
 
-              <div className="input-group">
-                <label className="input-label">Message Content</label>
-                <textarea 
-                  className="input-field" 
-                  rows="4" 
-                  placeholder="Hello, I would like to offer..."
-                  value={message}
-                  onChange={(e) => setMessage(e.target.value)}
-                  disabled={isSending}
-                ></textarea>
+              <div style={styles.templateNote}>
+                Broadcasts must use a template approved by Meta: most recipients haven't messaged you in the last 24 hours. Meta bills each delivered template (marketing rates are higher than utility).
               </div>
 
-              {file && (
-                <div style={styles.filePreview}>
-                  <div style={styles.fileInfo}>
-                    <BsPaperclip size={16} />
-                    <span>{file.name}</span>
-                  </div>
-                  {!isSending && (
-                    <button type="button" onClick={() => setFile(null)} style={styles.removeBtn}>
-                      <BsX size={20} />
-                    </button>
-                  )}
-                </div>
-              )}
-
-              <div style={{marginBottom: '1.5rem'}}>
-                <input 
-                  type="file" 
-                  ref={fileInputRef} 
-                  style={{display: 'none'}} 
-                  onChange={handleFileChange}
-                />
-                <button 
-                  type="button" 
-                  className="btn btn-outline" 
-                  onClick={() => fileInputRef.current?.click()}
-                  disabled={isSending}
-                >
-                  <BsPaperclip /> Attach Media
-                </button>
-              </div>
+              <TemplatePicker key={`${activeDeviceId}-${pickerKey}`} deviceId={activeDeviceId} onChange={setTemplateSelection} />
 
               <div style={styles.settingsGrid}>
                 <div className="input-group">
@@ -378,7 +341,8 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
                     className="input-field" 
                     value={delayMin}
                     onChange={(e) => setDelayMin(Number(e.target.value))}
-                    min="1"
+                    min="0"
+                    step="0.5"
                     disabled={isSending}
                   />
                 </div>
@@ -389,30 +353,18 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
                     className="input-field" 
                     value={delayMax}
                     onChange={(e) => setDelayMax(Number(e.target.value))}
-                    min="2"
+                    min="0"
+                    step="0.5"
                     disabled={isSending}
                   />
                 </div>
-              </div>
-
-              <div style={{marginBottom: '1.5rem'}}>
-                <label style={{display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer'}}>
-                  <input 
-                    type="checkbox" 
-                    checked={enableTyping} 
-                    onChange={(e) => setEnableTyping(e.target.checked)}
-                    disabled={isSending}
-                    style={{width: '16px', height: '16px', accentColor: 'var(--brand-primary)'}}
-                  />
-                  <span>Simulate "Typing..." state before sending</span>
-                </label>
               </div>
 
               <button 
                 type="submit" 
                 className="btn btn-primary" 
                 style={{width: '100%', padding: '0.75rem', fontSize: '1rem'}}
-                disabled={isSending || (!numbers.trim() || (!message.trim() && !file))}
+                disabled={isSending || !numbers.trim() || !templateSelection?.ready}
               >
                 {isSending ? (
                   <><BsPauseFill /> Sending Broadcast...</>
@@ -513,6 +465,16 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
 };
 
 const styles = {
+  templateNote: {
+    padding: '0.75rem 1rem',
+    borderRadius: '10px',
+    backgroundColor: '#f0f9ff',
+    border: '1px solid #bae6fd',
+    color: '#075985',
+    fontSize: '0.8rem',
+    lineHeight: 1.5,
+    marginBottom: '1rem'
+  },
   container: {
     display: 'flex',
     flexDirection: 'column',

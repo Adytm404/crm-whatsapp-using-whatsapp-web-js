@@ -4,8 +4,6 @@ server/node_modules/
 client/dist/
 client/dist-ssr/
 
-server/.wwebjs_auth/
-server/.wwebjs_cache/
 server/data/app.db
 server/data/app.db-shm
 server/data/app.db-wal

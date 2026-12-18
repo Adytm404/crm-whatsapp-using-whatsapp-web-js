@@ -1,41 +1,52 @@
-const { Client, LocalAuth, MessageMedia } = require('whatsapp-web.js');
-const qrcode = require('qrcode');
+// Core device + conversation state, backed by the official WhatsApp Cloud API.
+//
+// A "device" is one WhatsApp Business phone number (phone_number_id) inside a
+// WhatsApp Business Account (WABA), with its own access token. Inbound traffic
+// arrives through the Meta webhook (see routes/whatsappWebhook.js →
+// handleWebhookPayload); outbound goes through whatsappCloud.js. Chats and
+// messages are cached in per-device Maps and written through to SQLite.
 const path = require('path');
 const fs = require('fs');
 const { db, jsonStringify, jsonParse, toInt, fromInt } = require('./db');
 const { findMatchingAutoResponder, recordAutoResponse } = require('./autoResponder');
 const { findMatchingAiChatbot, generateAiReply } = require('./aiChatbots');
-const {
-  resolveWhatsAppContactNumber,
-  formatPhoneNumber,
-  normalizeAnyPhoneCandidate
-} = require('./phoneNumbers');
+const { extractDigits, formatPhoneNumber } = require('./phoneNumbers');
+const cloud = require('./whatsappCloud');
 
 let io = null;
 
-// Multi-device state structure
-// deviceId -> { id, name, client, status, info, qr, pairCode, messagesStore, chatsStore }
+// deviceId -> { id, name, status, info, credentials, messagesStore, chatsStore, dirtyChats, dirtyMessages }
 const devices = new Map();
 
-const DATA_DIR = path.join(__dirname, 'data');
-
+const SERVICE_WINDOW_SECONDS = 24 * 60 * 60;
+const MEDIA_DIR = path.join(__dirname, 'media');
+const UPLOADS_DIR = path.join(__dirname, 'uploads');
 const persistTimers = new Map();
 
-if (!fs.existsSync(DATA_DIR)) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
+for (const dir of [path.join(__dirname, 'data'), MEDIA_DIR, UPLOADS_DIR]) {
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
 }
 
-const selectDevicesStmt = db.prepare('SELECT id, name, created_at FROM devices ORDER BY created_at ASC');
+const selectDevicesStmt = db.prepare(`
+  SELECT id, name, created_at, phone_number_id, waba_id, access_token, connection_type, phone_info_json, connected_at
+  FROM devices ORDER BY created_at ASC
+`);
 const insertDeviceStmt = db.prepare('INSERT OR IGNORE INTO devices (id, name, created_at) VALUES (?, ?, ?)');
 const deleteDeviceStmt = db.prepare('DELETE FROM devices WHERE id = ?');
+const updateCredentialsStmt = db.prepare(`
+  UPDATE devices SET phone_number_id = ?, waba_id = ?, access_token = ?, connection_type = ?, phone_info_json = ?, connected_at = ?
+  WHERE id = ?
+`);
+const updatePhoneInfoStmt = db.prepare('UPDATE devices SET phone_info_json = ? WHERE id = ?');
+const findDeviceByPhoneNumberIdStmt = db.prepare('SELECT id FROM devices WHERE phone_number_id = ?');
 
 const selectChatsStmt = db.prepare('SELECT * FROM chats WHERE device_id = ?');
 const selectMessagesStmt = db.prepare('SELECT * FROM messages WHERE device_id = ? ORDER BY chat_id, timestamp ASC');
 const upsertChatStmt = db.prepare(`
   INSERT INTO chats (
     device_id, chat_id, name, is_group, phone_number, formatted_phone_number,
-    pipeline_json, unread_count, last_message_json, timestamp, profile_pic
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    pipeline_json, unread_count, last_message_json, timestamp, profile_pic, user_id
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   ON CONFLICT(device_id, chat_id) DO UPDATE SET
     name = excluded.name,
     is_group = excluded.is_group,
@@ -45,20 +56,34 @@ const upsertChatStmt = db.prepare(`
     unread_count = excluded.unread_count,
     last_message_json = excluded.last_message_json,
     timestamp = excluded.timestamp,
-    profile_pic = excluded.profile_pic
+    profile_pic = excluded.profile_pic,
+    user_id = COALESCE(excluded.user_id, chats.user_id)
 `);
 const upsertMessageStmt = db.prepare(`
   INSERT INTO messages (
     id, device_id, chat_id, msg_from, msg_to, from_me, body, timestamp,
-    type, has_media, media_json, ack, contact_name, quoted_message_json
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    type, has_media, media_json, ack, contact_name, quoted_message_json, error_json
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   ON CONFLICT(device_id, id) DO UPDATE SET
     ack = excluded.ack,
     body = excluded.body,
-    media_json = excluded.media_json
+    media_json = excluded.media_json,
+    error_json = excluded.error_json
 `);
 const deleteChatsForDeviceStmt = db.prepare('DELETE FROM chats WHERE device_id = ?');
 const deleteMessagesForDeviceStmt = db.prepare('DELETE FROM messages WHERE device_id = ?');
+
+// ---------- Errors ----------
+
+class WhatsAppError extends Error {
+  constructor(message, code, status = 400) {
+    super(message);
+    this.code = code;
+    this.status = status;
+  }
+}
+
+// ---------- Row mapping ----------
 
 function rowToChat(row) {
   return {
@@ -71,7 +96,9 @@ function rowToChat(row) {
     unreadCount: Number(row.unread_count) || 0,
     lastMessage: jsonParse(row.last_message_json, null),
     timestamp: Number(row.timestamp) || 0,
-    profilePic: row.profile_pic || null
+    profilePic: row.profile_pic || null,
+    userId: row.user_id || null,
+    lastInboundAt: 0
   };
 }
 
@@ -89,24 +116,20 @@ function rowToMessage(row) {
     media: jsonParse(row.media_json, null),
     ack: Number(row.ack) || 0,
     contactName: row.contact_name || '',
-    quotedMessage: jsonParse(row.quoted_message_json, null)
+    quotedMessage: jsonParse(row.quoted_message_json, null),
+    error: jsonParse(row.error_json, null)
   };
 }
 
-function loadConfiguredDevices() {
-  return selectDevicesStmt.all().map((row) => ({
-    id: row.id,
-    name: row.name,
-    createdAt: row.created_at
-  }));
-}
-
-function upsertDevice(id, name) {
-  insertDeviceStmt.run(id, name, Date.now());
-}
-
-function removeDeviceRow(id) {
-  deleteDeviceStmt.run(id);
+function rowToCredentials(row) {
+  if (!row?.phone_number_id || !row?.access_token) return null;
+  return {
+    phoneNumberId: row.phone_number_id,
+    wabaId: row.waba_id || null,
+    accessToken: row.access_token,
+    connectionType: row.connection_type || 'manual',
+    connectedAt: Number(row.connected_at) || null
+  };
 }
 
 function loadPersistedStores(id) {
@@ -120,195 +143,220 @@ function loadPersistedStores(id) {
 
   for (const row of selectMessagesStmt.all(id)) {
     const message = rowToMessage(row);
-    if (!messagesStore.has(message.chatId)) {
-      messagesStore.set(message.chatId, []);
-    }
+    if (!messagesStore.has(message.chatId)) messagesStore.set(message.chatId, []);
     messagesStore.get(message.chatId).push(message);
+    if (!message.fromMe) {
+      const chat = chatsStore.get(message.chatId);
+      if (chat && message.timestamp > chat.lastInboundAt) chat.lastInboundAt = message.timestamp;
+    }
   }
 
   return { chatsStore, messagesStore };
 }
 
+// ---------- Persistence ----------
+
+function writeChat(deviceId, chat) {
+  upsertChatStmt.run(
+    deviceId, chat.id, chat.name || '',
+    toInt(chat.isGroup),
+    chat.phoneNumber || null,
+    chat.formattedPhoneNumber || null,
+    jsonStringify(chat.pipeline || null),
+    Number(chat.unreadCount) || 0,
+    jsonStringify(chat.lastMessage || null),
+    Number(chat.timestamp) || 0,
+    chat.profilePic || null,
+    chat.userId || null
+  );
+}
+
+function writeMessage(deviceId, m) {
+  upsertMessageStmt.run(
+    m.id, deviceId, m.chatId,
+    m.from || null, m.to || null,
+    toInt(m.fromMe),
+    m.body || '',
+    Number(m.timestamp) || 0,
+    m.type || null,
+    toInt(m.hasMedia),
+    jsonStringify(m.media || null),
+    Number(m.ack) || 0,
+    m.contactName || '',
+    jsonStringify(m.quotedMessage || null),
+    jsonStringify(m.error || null)
+  );
+}
+
+// Full write of every chat + message. Used by routes that mutate chats in place
+// (pipelines, scheduler) — they don't know which rows changed.
 function persistDeviceStores(id) {
   const device = devices.get(id);
   if (!device) return;
-
   try {
-    const chats = Array.from(device.chatsStore.values());
-    const messageEntries = Array.from(device.messagesStore.entries());
-
-    const tx = db.transaction(() => {
-      for (const chat of chats) {
-        upsertChatStmt.run(
-          id, chat.id, chat.name || '',
-          toInt(chat.isGroup),
-          chat.phoneNumber || null,
-          chat.formattedPhoneNumber || null,
-          jsonStringify(chat.pipeline || null),
-          Number(chat.unreadCount) || 0,
-          jsonStringify(chat.lastMessage || null),
-          Number(chat.timestamp) || 0,
-          chat.profilePic || null
-        );
+    db.transaction(() => {
+      for (const chat of device.chatsStore.values()) writeChat(id, chat);
+      for (const items of device.messagesStore.values()) {
+        for (const m of items || []) if (m?.id) writeMessage(id, m);
       }
-
-      for (const [chatId, items] of messageEntries) {
-        if (!Array.isArray(items)) continue;
-        for (const m of items) {
-          if (!m?.id) continue;
-          upsertMessageStmt.run(
-            m.id, id, chatId,
-            m.from || null, m.to || null,
-            toInt(m.fromMe),
-            m.body || '',
-            Number(m.timestamp) || 0,
-            m.type || null,
-            toInt(m.hasMedia),
-            jsonStringify(m.media || null),
-            Number(m.ack) || 0,
-            m.contactName || '',
-            jsonStringify(m.quotedMessage || null)
-          );
-        }
-      }
-    });
-    tx();
+    })();
+    device.dirtyChats.clear();
+    device.dirtyMessages.clear();
   } catch (error) {
     console.error(`Error persisting chat cache for ${id}:`, error.message);
   }
 }
 
-function schedulePersistDeviceStores(id) {
-  const existingTimer = persistTimers.get(id);
-  if (existingTimer) {
-    clearTimeout(existingTimer);
+function flushDirty(id) {
+  const device = devices.get(id);
+  if (!device) return;
+  try {
+    db.transaction(() => {
+      for (const chatId of device.dirtyChats) {
+        const chat = device.chatsStore.get(chatId);
+        if (chat) writeChat(id, chat);
+      }
+      for (const m of device.dirtyMessages.values()) writeMessage(id, m);
+    })();
+  } catch (error) {
+    console.error(`Error persisting changes for ${id}:`, error.message);
   }
+  device.dirtyChats.clear();
+  device.dirtyMessages.clear();
+}
 
-  const nextTimer = setTimeout(() => {
-    persistTimers.delete(id);
-    persistDeviceStores(id);
-  }, 300);
-
-  persistTimers.set(id, nextTimer);
+function markDirty(device, { chatId, message } = {}) {
+  if (chatId) device.dirtyChats.add(chatId);
+  if (message?.id) device.dirtyMessages.set(message.id, message);
+  const existing = persistTimers.get(device.id);
+  if (existing) clearTimeout(existing);
+  persistTimers.set(device.id, setTimeout(() => {
+    persistTimers.delete(device.id);
+    flushDirty(device.id);
+  }, 300));
 }
 
 function clearPersistedStores(id) {
-  const existingTimer = persistTimers.get(id);
-  if (existingTimer) {
-    clearTimeout(existingTimer);
+  const timer = persistTimers.get(id);
+  if (timer) {
+    clearTimeout(timer);
     persistTimers.delete(id);
   }
-
-  const tx = db.transaction(() => {
+  db.transaction(() => {
     deleteMessagesForDeviceStmt.run(id);
     deleteChatsForDeviceStmt.run(id);
-  });
-  tx();
+  })();
+}
+
+// ---------- Device state ----------
+
+function publicState(d) {
+  return {
+    id: d.id,
+    name: d.name,
+    status: d.status,
+    info: d.info,
+    error: d.error || null,
+    connectionType: d.credentials?.connectionType || null
+  };
+}
+
+function describeMessagingLimit(phoneInfo) {
+  const limit = phoneInfo?.whatsapp_business_manager_messaging_limit ?? phoneInfo?.messaging_limit_tier;
+  if (!limit) return null;
+  if (typeof limit === 'string') return limit;
+  return limit.current_limit || limit.tier || limit.value || null;
+}
+
+function buildInfo(credentials, phoneInfo) {
+  if (!credentials) return null;
+  const display = phoneInfo?.display_phone_number || '';
+  return {
+    // `phone` / `pushname` kept for components written against the old shape.
+    phone: extractDigits(display) || null,
+    pushname: phoneInfo?.verified_name || null,
+    displayPhoneNumber: display || null,
+    verifiedName: phoneInfo?.verified_name || null,
+    qualityRating: phoneInfo?.quality_rating || null,
+    nameStatus: phoneInfo?.name_status || null,
+    codeVerificationStatus: phoneInfo?.code_verification_status || null,
+    messagingLimitTier: describeMessagingLimit(phoneInfo),
+    throughput: phoneInfo?.throughput?.level || null,
+    phoneNumberId: credentials.phoneNumberId,
+    wabaId: credentials.wabaId,
+    connectionType: credentials.connectionType,
+    connectedAt: credentials.connectedAt
+  };
+}
+
+function emitDeviceStatus(id) {
+  if (!io) return;
+  const d = devices.get(id);
+  if (d) io.emit('device_status', { deviceId: id, state: publicState(d) });
+  io.emit('device_list_updated', getAllDevicesState());
+}
+
+function createDeviceInstance(row) {
+  if (devices.has(row.id)) return devices.get(row.id);
+
+  const { chatsStore, messagesStore } = loadPersistedStores(row.id);
+  const credentials = rowToCredentials(row);
+  const device = {
+    id: row.id,
+    name: row.name,
+    // disconnected | connecting | connected | auth_failure
+    status: credentials ? 'connecting' : 'disconnected',
+    info: buildInfo(credentials, jsonParse(row.phone_info_json, null)),
+    error: null,
+    credentials,
+    messagesStore,
+    chatsStore,
+    dirtyChats: new Set(),
+    dirtyMessages: new Map()
+  };
+  devices.set(row.id, device);
+
+  if (credentials) verifyDevice(row.id).catch(() => {});
+  return device;
+}
+
+const AUTH_ERROR_CODES = new Set([190, 102, 10, 200, 100]);
+
+async function verifyDevice(id) {
+  const device = devices.get(id);
+  if (!device?.credentials) return;
+  try {
+    const info = await cloud.getPhoneNumberInfo(device.credentials.phoneNumberId, device.credentials.accessToken);
+    updatePhoneInfoStmt.run(jsonStringify(info), id);
+    device.info = buildInfo(device.credentials, info);
+    device.status = 'connected';
+    device.error = null;
+  } catch (error) {
+    console.error(`[whatsapp] device ${id}: verification failed — ${error.message}`);
+    if (error instanceof cloud.GraphApiError && AUTH_ERROR_CODES.has(error.code)) {
+      device.status = 'auth_failure';
+      device.error = error.message;
+    } else {
+      // Network hiccup / Meta outage: keep the stored credentials usable.
+      device.status = 'connected';
+      device.error = `Could not refresh number info: ${error.message}`;
+    }
+  }
+  emitDeviceStatus(id);
 }
 
 async function initWhatsApp(socketIO) {
   io = socketIO;
-  
-  const configured = loadConfiguredDevices();
-  for (const config of configured) {
-    createDeviceInstance(config.id, config.name);
-  }
-}
-
-function createDeviceInstance(id, name) {
-  if (devices.has(id)) {
-    return devices.get(id);
-  }
-
-  const persistedStores = loadPersistedStores(id);
-
-  const newDevice = {
-    id,
-    name,
-    client: null,
-    status: 'disconnected', // disconnected, qr_pending, pair_pending, connected, connecting, authenticated, auth_failure
-    info: null,
-    qr: null,
-    pairCode: null,
-    pairingPhone: null,
-    messagesStore: persistedStores.messagesStore, // chatId -> messages[]
-    chatsStore: persistedStores.chatsStore // chatId -> chat info
-  };
-
-  devices.set(id, newDevice);
-  
-  // Initialize client if we want it to automatically start (or we could wait for user to click connect)
-  // Let's connect automatically if it was previously authenticated
-  const authPath = path.join(__dirname, `.wwebjs_auth/session-${id}`);
-  if (fs.existsSync(authPath)) {
-    connectClient(id);
-  }
-  
-  return newDevice;
+  for (const row of selectDevicesStmt.all()) createDeviceInstance(row);
 }
 
 function getWhatsAppState(id) {
-  if (!devices.has(id)) return null;
   const d = devices.get(id);
-  return { id: d.id, name: d.name, status: d.status, info: d.info, qr: d.qr, pairCode: d.pairCode, pairingPhone: d.pairingPhone };
+  return d ? publicState(d) : null;
 }
 
 function getAllDevicesState() {
-  const result = [];
-  for (const [id, d] of devices.entries()) {
-    result.push({ id: d.id, name: d.name, status: d.status, info: d.info, qr: d.qr, pairCode: d.pairCode, pairingPhone: d.pairingPhone });
-  }
-  return result;
-}
-
-async function refreshDevicesFromDatabase() {
-  const configured = loadConfiguredDevices();
-  const configuredIds = new Set(configured.map((item) => item.id));
-
-  for (const [id, device] of Array.from(devices.entries())) {
-    if (configuredIds.has(id)) {
-      const next = configured.find((item) => item.id === id);
-      if (next) {
-        device.name = next.name;
-        const persisted = loadPersistedStores(id);
-        device.chatsStore = persisted.chatsStore;
-        device.messagesStore = persisted.messagesStore;
-        if (io) {
-          io.emit('chats_loaded', { deviceId: id, chats: Array.from(device.chatsStore.values()) });
-          emitDeviceStatus(id);
-        }
-      }
-      continue;
-    }
-
-    try {
-      if (device.client) {
-        await device.client.destroy();
-      }
-    } catch (error) {}
-
-    devices.delete(id);
-  }
-
-  for (const deviceConfig of configured) {
-    const device = createDeviceInstance(deviceConfig.id, deviceConfig.name);
-    device.name = deviceConfig.name;
-    const persisted = loadPersistedStores(deviceConfig.id);
-    device.chatsStore = persisted.chatsStore;
-    device.messagesStore = persisted.messagesStore;
-    if (io) {
-      io.emit('chats_loaded', { deviceId: deviceConfig.id, chats: Array.from(device.chatsStore.values()) });
-      emitDeviceStatus(deviceConfig.id);
-    }
-  }
-
-  if (io) {
-    io.emit('device_list_updated', getAllDevicesState());
-  }
-}
-
-function getClient(id) {
-  return devices.get(id)?.client || null;
+  return Array.from(devices.values()).map(publicState);
 }
 
 function getMessagesStore(id) {
@@ -319,581 +367,724 @@ function getChatsStore(id) {
   return devices.get(id)?.chatsStore || null;
 }
 
-// Best-effort fallback for @lid contacts: the WA Web internal Store often
-// keeps the real phone on the Contact model even when public APIs don't expose
-// it. This is fragile (depends on WA Web minor version) — wrapped in try/catch.
-async function resolveLidPhone(client, chatId) {
-  if (!client?.pupPage) return null;
-  try {
-    const raw = await client.pupPage.evaluate((id) => {
-      const store = window.Store || window.WWebJS?.Store;
-      if (!store) return null;
-      const wid = store.WidFactory?.createWid?.(id);
-      const contact = wid ? store.Contact?.get?.(wid) : store.Contact?.get?.(id);
-      if (!contact) return null;
-      const candidates = [
-        contact.phoneNumber,
-        contact.__x_phoneNumber,
-        contact.pn,
-        contact.id?.phoneNumber,
-        contact.id?.user,
-        contact.lid?.user
-      ];
-      for (const c of candidates) {
-        if (typeof c === 'string' && /\d{8,}/.test(c)) return c;
-      }
-      return null;
-    }, chatId);
-
-    if (!raw) return null;
-    return normalizeAnyPhoneCandidate(raw);
-  } catch {
-    return null;
-  }
+function isDeviceConnected(id) {
+  const d = devices.get(id);
+  return Boolean(d?.credentials && d.status === 'connected');
 }
 
-async function resolveChatPhoneNumber(client, chatId, contact, isGroup) {
-  if (isGroup) {
-    return { phoneNumber: null, formattedPhoneNumber: null };
+function getDeviceCredentials(id) {
+  return devices.get(id)?.credentials || null;
+}
+
+async function refreshDevicesFromDatabase() {
+  const rows = selectDevicesStmt.all();
+  const ids = new Set(rows.map((r) => r.id));
+
+  for (const id of Array.from(devices.keys())) {
+    if (!ids.has(id)) devices.delete(id);
   }
 
-  let formattedNumber = null;
-
-  if (contact?.getFormattedNumber) {
-    try {
-      formattedNumber = await contact.getFormattedNumber();
-    } catch (e) {}
+  for (const row of rows) {
+    const existing = devices.get(row.id);
+    if (existing) {
+      existing.name = row.name;
+      existing.credentials = rowToCredentials(row);
+      const { chatsStore, messagesStore } = loadPersistedStores(row.id);
+      existing.chatsStore = chatsStore;
+      existing.messagesStore = messagesStore;
+      existing.status = existing.credentials ? 'connecting' : 'disconnected';
+      existing.info = buildInfo(existing.credentials, jsonParse(row.phone_info_json, null));
+      if (existing.credentials) verifyDevice(row.id).catch(() => {});
+    } else {
+      createDeviceInstance(row);
+    }
+    if (io) {
+      const device = devices.get(row.id);
+      io.emit('chats_loaded', { deviceId: row.id, chats: Array.from(device.chatsStore.values()) });
+    }
   }
 
-  if (!formattedNumber) {
-    try {
-      formattedNumber = await client.getFormattedNumber(chatId);
-    } catch (e) {}
-  }
-
-  let phoneNumber = resolveWhatsAppContactNumber({
-    chatId,
-    contactNumber: contact?.number,
-    formattedNumber,
-    textValues: [contact?.pushname, contact?.name, contact?.shortName, contact?.verifiedName]
-  });
-
-  if (!phoneNumber) {
-    phoneNumber = normalizeAnyPhoneCandidate(contact?.number)
-      || normalizeAnyPhoneCandidate(formattedNumber)
-      || normalizeAnyPhoneCandidate(contact?.id?.user)
-      || normalizeAnyPhoneCandidate(chatId);
-  }
-
-  if (!phoneNumber && /@lid(\.us)?$/i.test(String(chatId || '')) && client?.getContactLidAndPhone) {
-    try {
-      const pairs = await client.getContactLidAndPhone([chatId]);
-      const pair = Array.isArray(pairs) ? pairs.find((item) => item?.pn || item?.phone) : null;
-      phoneNumber = normalizeAnyPhoneCandidate(pair?.pn || pair?.phone);
-    } catch (e) {}
-  }
-
-  if (!phoneNumber && /@lid(\.us)?$/i.test(String(chatId || ''))) {
-    phoneNumber = await resolveLidPhone(client, chatId);
-  }
-
-  if (!phoneNumber) {
-    return {
-      phoneNumber: null,
-      formattedPhoneNumber: null
-    };
-  }
-
-  return {
-    phoneNumber,
-    formattedPhoneNumber: formatPhoneNumber(phoneNumber)
-  };
+  if (io) io.emit('device_list_updated', getAllDevicesState());
 }
 
 function createDevice(id, name) {
-  upsertDevice(id, name);
-  const newDevice = createDeviceInstance(id, name);
-
-  if (io) {
-    io.emit('device_list_updated', getAllDevicesState());
-  }
-
-  return newDevice;
+  insertDeviceStmt.run(id, name, Date.now());
+  const row = selectDevicesStmt.all().find((r) => r.id === id);
+  const device = createDeviceInstance(row || { id, name });
+  if (io) io.emit('device_list_updated', getAllDevicesState());
+  return device;
 }
 
 async function deleteDevice(id) {
-  // disconnectClient may throw if Chrome is orphaned — swallow it so the
-  // in-memory + DB cleanup below always runs. User gets a clean delete on the
-  // server side even if the auth folder is locked.
   try {
-    await disconnectClient(id);
+    await disconnectClient(id, { keepHistory: false });
   } catch (e) {
-    console.warn(`[whatsapp] disconnectClient failed during delete for ${id}: ${e.message}`);
+    console.warn(`[whatsapp] disconnect during delete failed for ${id}: ${e.message}`);
   }
   devices.delete(id);
-
   clearPersistedStores(id);
-  removeDeviceRow(id);
+  deleteDeviceStmt.run(id);
+  if (io) io.emit('device_list_updated', getAllDevicesState());
+}
 
-  if (io) {
-    io.emit('device_list_updated', getAllDevicesState());
+// ---------- Connecting numbers ----------
+
+function assertPhoneNumberIdFree(phoneNumberId, deviceId) {
+  const owner = findDeviceByPhoneNumberIdStmt.get(phoneNumberId);
+  if (owner && owner.id !== deviceId) {
+    throw new WhatsAppError('This phone number is already connected to another device in this CRM', 'PHONE_IN_USE', 409);
   }
 }
 
-// Chrome writes `SingletonLock` / `SingletonCookie` / `SingletonSocket` into
-// the user-data-dir to prevent concurrent launches. When our Node process
-// dies without a chance to shut Chrome down (Ctrl+C, crash, --watch restart),
-// these files stay behind and the next init fails with
-// "The browser is already running for <path>". They're safe to remove when no
-// Chrome is actually using the dir — if one IS using it, the rm will fail and
-// Puppeteer will surface the same error as before.
-function cleanupStaleSingletonLocks(sessionPath) {
-  if (!sessionPath || !fs.existsSync(sessionPath)) return;
-  for (const name of ['SingletonLock', 'SingletonCookie', 'SingletonSocket']) {
-    const fp = path.join(sessionPath, name);
-    try {
-      const stat = fs.lstatSync(fp);
-      if (stat) fs.rmSync(fp, { force: true });
-    } catch (_) {
-      // ENOENT or Chrome still holding it — nothing useful we can do.
-    }
-  }
-}
-
-async function connectClient(id, options = {}) {
+async function saveCredentials(id, { phoneNumberId, wabaId, accessToken, connectionType }) {
   const device = devices.get(id);
-  if (!device) throw new Error('Device not found');
-
-  const authMethod = options.authMethod === 'pair' ? 'pair' : 'qr';
-  const phoneNumber = String(options.phoneNumber || '').replace(/[^0-9]/g, '');
-
-  if (authMethod === 'pair' && !/^\d{8,15}$/.test(phoneNumber)) {
-    throw new Error('Valid phone number is required for pair code login');
-  }
-
-  if (device.client) {
-    try { await device.client.destroy(); } catch (e) {}
-  }
-
-  cleanupStaleSingletonLocks(path.join(__dirname, `.wwebjs_auth/session-${id}`));
+  if (!device) throw new WhatsAppError('Device not found', 'NOT_FOUND', 404);
+  assertPhoneNumberIdFree(phoneNumberId, id);
 
   device.status = 'connecting';
-  device.info = null;
-  device.qr = null;
-  device.pairCode = null;
-  device.pairingPhone = authMethod === 'pair' ? phoneNumber : null;
+  device.error = null;
   emitDeviceStatus(id);
 
-  const client = new Client({
-    authStrategy: new LocalAuth({
-      clientId: id, // ISOLATE SESSION!
-      dataPath: path.join(__dirname, '.wwebjs_auth')
-    }),
-    puppeteer: {
-      headless: true,
-      args: [
-        '--no-sandbox',
-        '--disable-setuid-sandbox',
-        '--disable-dev-shm-usage',
-        '--disable-accelerated-2d-canvas',
-        '--no-first-run',
-        '--no-zygote',
-        '--disable-gpu'
-      ]
-    },
-    pairWithPhoneNumber: authMethod === 'pair'
-      ? { phoneNumber, showNotification: true, intervalMs: 180000 }
-      : undefined
-  });
-
-  device.client = client;
-
-  client.on('qr', async (qr) => {
-    try {
-      const qrDataUrl = await qrcode.toDataURL(qr, { width: 300, margin: 2 });
-      device.status = 'qr_pending';
-      device.qr = qrDataUrl;
-      device.pairCode = null;
-      device.pairingPhone = null;
-      if (io) io.emit('qr_code', { deviceId: id, qr: qrDataUrl });
-      emitDeviceStatus(id);
-    } catch (err) {
-      console.error('QR generation error:', err);
-    }
-  });
-
-  client.on('code', (code) => {
-    device.status = 'pair_pending';
-    device.qr = null;
-    device.pairCode = code;
-    if (io) io.emit('pair_code', { deviceId: id, code, phoneNumber });
+  let info;
+  try {
+    info = await cloud.getPhoneNumberInfo(phoneNumberId, accessToken);
+  } catch (error) {
+    device.status = device.credentials ? device.status : 'disconnected';
+    device.error = error.message;
     emitDeviceStatus(id);
-  });
-
-  client.on('ready', async () => {
-    const info = client.info;
-    device.status = 'connected';
-    device.info = {
-      pushname: info.pushname,
-      phone: info.wid.user,
-      platform: info.platform
-    };
-    device.qr = null;
-    device.pairCode = null;
-    device.pairingPhone = null;
-    emitDeviceStatus(id);
-    await loadChats(id);
-  });
-
-  client.on('authenticated', () => {
-    device.status = 'authenticated';
-    emitDeviceStatus(id);
-  });
-
-  client.on('auth_failure', (msg) => {
-    device.status = 'auth_failure';
-    device.pairCode = null;
-    emitDeviceStatus(id);
-  });
-
-  client.on('disconnected', (reason) => {
-    device.status = 'disconnected';
-    device.info = null;
-    device.qr = null;
-    device.pairCode = null;
-    device.pairingPhone = null;
-    emitDeviceStatus(id);
-  });
-
-  client.on('message', async (msg) => {
-    await handleIncomingMessage(id, msg);
-  });
-
-  client.on('message_create', async (msg) => {
-    if (msg.fromMe) {
-      await handleIncomingMessage(id, msg);
-    }
-  });
-
-  client.on('message_ack', (msg, ack) => {
-    const chatId = msg.fromMe ? msg.to : msg.from;
-    const existingMsg = device.messagesStore.get(chatId)?.find(m => m.id === msg.id._serialized);
-    if (existingMsg) {
-      existingMsg.ack = ack;
-      if (io) {
-        io.emit('message_ack', {
-          deviceId: id,
-          chatId,
-          messageId: msg.id._serialized,
-          ack
-        });
-      }
-    }
-  });
-
-  // Fires when the real device reads/unreads a chat — reset the CRM unread badge to match.
-  client.on('unread_count', (chat) => {
-    const chatId = chat?.id?._serialized;
-    if (!chatId) return;
-    const existingChat = device.chatsStore.get(chatId);
-    if (!existingChat) return;
-    const next = Number(chat.unreadCount) || 0;
-    if (existingChat.unreadCount === next) return;
-    existingChat.unreadCount = next;
-    schedulePersistDeviceStores(id);
-    if (io) {
-      io.emit('chat_updated', { deviceId: id, chat: existingChat });
-    }
-  });
-
-  client.initialize().catch(e => {
-    const msg = e?.message || String(e);
-    if (/browser is already running/i.test(msg)) {
-      console.error(`[whatsapp] device ${id}: Chrome lock held by another process. Kill stale chrome.exe/chromium processes in Task Manager and click "Connect" again. Original error: ${msg}`);
-    } else {
-      console.error(`[whatsapp] device ${id}: failed to init client — ${msg}`);
-    }
-    device.status = 'disconnected';
-    device.pairCode = null;
-    emitDeviceStatus(id);
-  });
-}
-
-function emitDeviceStatus(id) {
-  if (io) {
-    const state = getWhatsAppState(id);
-    io.emit('device_status', { deviceId: id, state });
-    io.emit('device_list_updated', getAllDevicesState());
-  }
-}
-
-async function disconnectClient(id) {
-  const device = devices.get(id);
-  if (!device) return;
-
-  clearPersistedStores(id);
-
-  if (device.client) {
-    try {
-      await device.client.logout();
-      await device.client.destroy();
-    } catch (e) {}
-    device.client = null;
+    throw new WhatsAppError(`Meta rejected these credentials: ${error.message}`, 'INVALID_CREDENTIALS', 400);
   }
 
-  device.status = 'disconnected';
-  device.info = null;
-  device.qr = null;
-  device.pairCode = null;
-  device.pairingPhone = null;
-  device.messagesStore.clear();
-  device.chatsStore.clear();
-
-  // Auth folder removal may fail on Windows if a zombie Chrome still holds
-  // the session dir. Retry a couple times after a short delay to give the
-  // process a chance to release handles — and if it still fails, log but
-  // don't throw so the delete flow can finish (DB row already gone).
-  const authPath = path.join(__dirname, `.wwebjs_auth/session-${id}`);
-  if (fs.existsSync(authPath)) {
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      try {
-        fs.rmSync(authPath, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
-        break;
-      } catch (e) {
-        if (attempt === 2) {
-          console.warn(`[whatsapp] could not remove ${authPath}: ${e.message}. Likely a stale Chrome process is holding it — kill it manually and delete the folder.`);
-        } else {
-          await new Promise((resolve) => setTimeout(resolve, 300));
-        }
-      }
-    }
-  }
-
+  const credentials = { phoneNumberId, wabaId: wabaId || null, accessToken, connectionType, connectedAt: Date.now() };
+  updateCredentialsStmt.run(
+    credentials.phoneNumberId, credentials.wabaId, credentials.accessToken,
+    credentials.connectionType, jsonStringify(info), credentials.connectedAt, id
+  );
+  device.credentials = credentials;
+  device.info = buildInfo(credentials, info);
+  device.status = 'connected';
+  device.error = null;
   emitDeviceStatus(id);
+  return getWhatsAppState(id);
 }
 
-async function handleIncomingMessage(deviceId, msg) {
-  const device = devices.get(deviceId);
-  if (!device || !device.client) return;
+// Manual connection: credentials copied from the Meta App Dashboard (a system
+// user token with whatsapp_business_messaging + whatsapp_business_management).
+async function connectClient(id, { phoneNumberId, wabaId, accessToken } = {}) {
+  const pnid = extractDigits(phoneNumberId);
+  const waba = extractDigits(wabaId);
+  const token = String(accessToken || '').trim();
+  if (!pnid) throw new WhatsAppError('Phone Number ID is required', 'VALIDATION');
+  if (!token) throw new WhatsAppError('Access token is required', 'VALIDATION');
 
-  const chatId = msg.fromMe ? msg.to : msg.from;
-  if (chatId === 'status@broadcast') return;
+  const state = await saveCredentials(id, { phoneNumberId: pnid, wabaId: waba, accessToken: token, connectionType: 'manual' });
 
-  const contact = await msg.getContact().catch(()=>null);
-  
-  let mediaData = null;
-  if (msg.hasMedia) {
-    try {
-      const media = await msg.downloadMedia();
-      if (media) {
-        const ext = media.mimetype?.split('/')[1]?.split(';')[0] || 'bin';
-        const filename = `${Date.now()}_${Math.random().toString(36).substr(2, 9)}.${ext}`;
-        const filepath = path.join(__dirname, 'media', filename);
-        fs.writeFileSync(filepath, Buffer.from(media.data, 'base64'));
-        mediaData = {
-          mimetype: media.mimetype || 'application/octet-stream',
-          filename: media.filename || filename,
-          url: `/media/${filename}`,
-          filesize: media.filesize
-        };
-      }
-    } catch (e) {}
-  }
-
-  let quotedMessage = null;
-  if (msg.hasQuotedMsg) {
-    try {
-      const quoted = await msg.getQuotedMessage();
-      if (quoted) {
-        quotedMessage = {
-          id: quoted.id._serialized,
-          body: quoted.body,
-          type: quoted.type,
-          hasMedia: quoted.hasMedia
-        };
-      }
-    } catch (e) {}
-  }
-
-  const contactName = contact ? (contact.pushname || contact.name || contact.number) : msg.author || msg.from;
-
-  const messageData = {
-    id: msg.id._serialized,
-    chatId,
-    from: msg.from,
-    to: msg.to,
-    fromMe: msg.fromMe,
-    body: msg.body,
-    timestamp: msg.timestamp,
-    type: msg.type,
-    hasMedia: msg.hasMedia,
-    media: mediaData,
-    ack: msg.ack,
-    contactName,
-    quotedMessage
-  };
-
-  if (!device.messagesStore.has(chatId)) {
-    device.messagesStore.set(chatId, []);
-  }
-  const messages = device.messagesStore.get(chatId);
-  
-  if (!messages.find(m => m.id === messageData.id)) {
-    messages.push(messageData);
-    if (messages.length > 50000) messages.shift();
-  }
-
-  const chat = await msg.getChat().catch(()=>null);
-  const profilePicUrl = contact ? await device.client.getProfilePicUrl(contact.id._serialized).catch(() => null) : null;
-  
-  if (chat) {
-    const existingChat = device.chatsStore.get(chatId) || null;
-    const { phoneNumber, formattedPhoneNumber } = await resolveChatPhoneNumber(device.client, chatId, contact, chat.isGroup);
-
-    device.chatsStore.set(chatId, {
-      id: chatId,
-      name: chat.name || contactName,
-      isGroup: chat.isGroup,
-      phoneNumber,
-      formattedPhoneNumber,
-      pipeline: existingChat?.pipeline || null,
-      unreadCount: chat.unreadCount,
-      lastMessage: messageData,
-      timestamp: msg.timestamp,
-      profilePic: profilePicUrl
+  if (waba) {
+    // Make sure this Meta app receives the WABA's webhooks. Harmless if already subscribed.
+    cloud.subscribeAppToWaba(waba, token).catch((error) => {
+      console.warn(`[whatsapp] subscribe app to WABA ${waba} failed: ${error.message}`);
     });
   }
+  return state;
+}
 
-  schedulePersistDeviceStores(deviceId);
+// Embedded Signup (Tech Provider flow): the browser hands us the code and the
+// ids reported by the signup popup; we trade the code for the client's business
+// token, subscribe our app to their WABA and register the number if needed.
+async function connectEmbeddedSignup(id, { code, phoneNumberId, wabaId, pin, coexistence = false } = {}) {
+  if (!code) throw new WhatsAppError('Missing authorization code from Embedded Signup', 'VALIDATION');
+  const waba = extractDigits(wabaId);
+  let pnid = extractDigits(phoneNumberId);
+  if (!waba) throw new WhatsAppError('Embedded Signup did not report a WABA id', 'VALIDATION');
 
-  if (io) {
-    io.emit('new_message', { deviceId, message: messageData });
-    io.emit('chat_updated', { deviceId, chat: device.chatsStore.get(chatId) });
+  const token = await cloud.exchangeCodeForToken(code);
+
+  if (!pnid) {
+    const numbers = await cloud.listWabaPhoneNumbers(waba, token);
+    if (numbers.length !== 1) {
+      throw new WhatsAppError('Could not determine which phone number was onboarded. Connect it manually with its Phone Number ID.', 'AMBIGUOUS_NUMBER');
+    }
+    pnid = numbers[0].id;
   }
 
-  if (!msg.fromMe) {
+  await cloud.subscribeAppToWaba(waba, token);
+
+  // Coexistence numbers (still on the WhatsApp Business app) are already registered.
+  if (!coexistence) {
+    if (/^\d{6}$/.test(String(pin || ''))) {
+      await cloud.registerPhoneNumber(pnid, token, String(pin)).catch((error) => {
+        // "Already registered" and similar are fine; anything else shows up when sending.
+        console.warn(`[whatsapp] register ${pnid} failed: ${error.message}`);
+      });
+    } else {
+      console.warn(`[whatsapp] phone ${pnid}: no 6-digit PIN supplied, skipped POST /${pnid}/register`);
+    }
+  }
+
+  return saveCredentials(id, { phoneNumberId: pnid, wabaId: waba, accessToken: token, connectionType: 'embedded_signup' });
+}
+
+async function disconnectClient(id, { keepHistory = true } = {}) {
+  const device = devices.get(id);
+  if (!device) return;
+  const previous = device.credentials;
+
+  updateCredentialsStmt.run(null, null, null, null, null, null, id);
+  device.credentials = null;
+  device.info = null;
+  device.error = null;
+  device.status = 'disconnected';
+
+  // Stop receiving this WABA's webhooks only when no other device still uses it.
+  if (previous?.wabaId && previous.connectionType === 'embedded_signup') {
+    const stillUsed = Array.from(devices.values()).some((d) => d.credentials?.wabaId === previous.wabaId);
+    if (!stillUsed) {
+      cloud.graphRequest(`${previous.wabaId}/subscribed_apps`, { method: 'DELETE', token: previous.accessToken })
+        .catch((error) => console.warn(`[whatsapp] unsubscribe from WABA ${previous.wabaId} failed: ${error.message}`));
+    }
+  }
+
+  if (!keepHistory) {
+    clearPersistedStores(id);
+    device.messagesStore.clear();
+    device.chatsStore.clear();
+  }
+  emitDeviceStatus(id);
+}
+
+// ---------- Chats ----------
+
+function chatIdForWaId(waId) {
+  return `${extractDigits(waId)}@c.us`;
+}
+
+// Users who adopted a WhatsApp username may arrive with only a business-scoped
+// user id (BSUID, e.g. "ID.12345…") and no phone number. Such chats are keyed
+// "<BSUID>@bsuid" until a phone number shows up.
+function chatIdForUserId(userId) {
+  return `${String(userId).trim()}@bsuid`;
+}
+
+function findChatByUserId(device, userId) {
+  if (!userId) return null;
+  for (const chat of device.chatsStore.values()) {
+    if (chat.userId === userId) return chat;
+  }
+  return null;
+}
+
+// Chat for a webhook peer: prefer the phone-number chat (keeps history from the
+// whatsapp-web.js era), fall back to the BSUID chat.
+function resolvePeerChatId(device, { waId, userId }) {
+  const known = findChatByUserId(device, userId);
+  if (waId) {
+    const phoneChatId = chatIdForWaId(waId);
+    if (device.chatsStore.has(phoneChatId) || !known) return phoneChatId;
+    return known.id;
+  }
+  if (known) return known.id;
+  return userId ? chatIdForUserId(userId) : null;
+}
+
+// Address object for the Cloud API: phone number when we have one, else BSUID.
+function recipientForChat(chatId, chat) {
+  const id = String(chatId);
+  if (/@(g\.us|lid)$/i.test(id)) {
+    throw new WhatsAppError('This conversation came from the old unofficial connection (group or @lid chat) and cannot be messaged through the Cloud API.', 'UNSENDABLE_CHAT');
+  }
+  const digits = extractDigits(chat?.phoneNumber) || (id.endsWith('@c.us') ? extractDigits(id.split('@')[0]) : '');
+  if (digits) return { to: digits };
+  const userId = chat?.userId || (id.endsWith('@bsuid') ? id.slice(0, -'@bsuid'.length) : null);
+  if (userId) return { recipient: userId };
+  throw new WhatsAppError('This conversation has no phone number or WhatsApp user id to send to.', 'UNSENDABLE_CHAT');
+}
+
+function ensureChat(device, chatId, { name, waId, userId } = {}) {
+  let chat = device.chatsStore.get(chatId);
+  const digits = extractDigits(waId) || (String(chatId).endsWith('@c.us') ? extractDigits(String(chatId).split('@')[0]) : '');
+  if (!chat) {
+    chat = {
+      id: chatId,
+      name: name || (digits ? `+${digits}` : 'WhatsApp user'),
+      isGroup: false,
+      phoneNumber: digits || null,
+      formattedPhoneNumber: formatPhoneNumber(digits),
+      pipeline: null,
+      unreadCount: 0,
+      lastMessage: null,
+      timestamp: 0,
+      profilePic: null,
+      userId: userId || null,
+      lastInboundAt: 0
+    };
+    device.chatsStore.set(chatId, chat);
+    device.messagesStore.set(chatId, device.messagesStore.get(chatId) || []);
+  } else if (name && (!chat.name || chat.name.startsWith('+') || chat.name === chatId || chat.name === 'WhatsApp user')) {
+    chat.name = name;
+  }
+  if (!chat.phoneNumber && digits) {
+    chat.phoneNumber = digits;
+    chat.formattedPhoneNumber = formatPhoneNumber(digits);
+  }
+  if (userId && !chat.userId) chat.userId = userId;
+  return chat;
+}
+
+function startChat(deviceId, number) {
+  const device = devices.get(deviceId);
+  if (!device) throw new WhatsAppError('Device not found', 'NOT_FOUND', 404);
+  const digits = extractDigits(number).replace(/^0/, '62');
+  if (!/^\d{8,15}$/.test(digits)) throw new WhatsAppError('Invalid WhatsApp number', 'VALIDATION');
+  const chat = ensureChat(device, chatIdForWaId(digits), { waId: digits });
+  markDirty(device, { chatId: chat.id });
+  return chat;
+}
+
+// Clears the CRM unread badge only — no read receipt is sent to the contact.
+function clearUnread(deviceId, chatId) {
+  const device = devices.get(deviceId);
+  const chat = device?.chatsStore.get(chatId);
+  if (!chat || !chat.unreadCount) return chat || null;
+  chat.unreadCount = 0;
+  markDirty(device, { chatId });
+  if (io) io.emit('chat_updated', { deviceId, chat });
+  return chat;
+}
+
+function serviceWindowOpen(chat, nowSec = Math.floor(Date.now() / 1000)) {
+  return Boolean(chat?.lastInboundAt && nowSec - chat.lastInboundAt < SERVICE_WINDOW_SECONDS);
+}
+
+function summarizeForChat(message) {
+  return {
+    id: message.id,
+    body: message.body,
+    timestamp: message.timestamp,
+    fromMe: message.fromMe,
+    type: message.type,
+    hasMedia: message.hasMedia
+  };
+}
+
+function storeMessage(device, message) {
+  if (!device.messagesStore.has(message.chatId)) device.messagesStore.set(message.chatId, []);
+  const list = device.messagesStore.get(message.chatId);
+  if (list.some((m) => m.id === message.id)) return false;
+  list.push(message);
+  if (list.length > 50000) list.shift();
+  return true;
+}
+
+function touchChat(device, chat, message) {
+  chat.lastMessage = summarizeForChat(message);
+  chat.timestamp = Math.max(Number(chat.timestamp) || 0, Number(message.timestamp) || 0);
+  if (!message.fromMe) {
+    chat.unreadCount = (Number(chat.unreadCount) || 0) + 1;
+    chat.lastInboundAt = Math.max(chat.lastInboundAt || 0, Number(message.timestamp) || 0);
+  } else {
+    chat.unreadCount = 0;
+  }
+  markDirty(device, { chatId: chat.id, message });
+  if (io) {
+    io.emit('new_message', { deviceId: device.id, message });
+    io.emit('chat_updated', { deviceId: device.id, chat });
+  }
+}
+
+// ---------- Outbound ----------
+
+function requireConnectedDevice(deviceId) {
+  const device = devices.get(deviceId);
+  if (!device) throw new WhatsAppError('Device not found', 'NOT_FOUND', 404);
+  if (!device.credentials || device.status !== 'connected') {
+    throw new WhatsAppError('WhatsApp number is not connected', 'NOT_CONNECTED');
+  }
+  return device;
+}
+
+function wrapGraphError(error) {
+  if (!(error instanceof cloud.GraphApiError)) return error;
+  if (error.code === 131047) {
+    return new WhatsAppError('The 24-hour customer service window is closed. Send an approved template instead.', 'WINDOW_CLOSED');
+  }
+  return new WhatsAppError(error.message, `META_${error.code || 'ERROR'}`, 502);
+}
+
+function recordOutgoing(device, chat, { id, body, type, media, quotedMessage }) {
+  const message = {
+    id,
+    chatId: chat.id,
+    from: device.info?.phone || null,
+    to: chat.id,
+    fromMe: true,
+    body: body || '',
+    timestamp: Math.floor(Date.now() / 1000),
+    type: type || 'chat',
+    hasMedia: Boolean(media),
+    media: media || null,
+    ack: 0,
+    contactName: device.info?.verifiedName || '',
+    quotedMessage: quotedMessage || null,
+    error: null
+  };
+  storeMessage(device, message);
+  touchChat(device, chat, message);
+  return message;
+}
+
+function findQuoted(device, chatId, messageId) {
+  if (!messageId) return null;
+  const quoted = (device.messagesStore.get(chatId) || []).find((m) => m.id === messageId);
+  return quoted ? { id: quoted.id, body: quoted.body, type: quoted.type, hasMedia: quoted.hasMedia } : { id: messageId };
+}
+
+// Replying counts as reading: mark the latest inbound message read, like the
+// official app does. Fire-and-forget.
+function markChatRead(device, chatId, { typing = false } = {}) {
+  const lastInbound = [...(device.messagesStore.get(chatId) || [])].reverse().find((m) => !m.fromMe);
+  if (!lastInbound) return Promise.resolve();
+  return cloud.markRead(device.credentials.phoneNumberId, device.credentials.accessToken, lastInbound.id, { typing })
+    .catch((error) => console.warn(`[whatsapp] mark read failed: ${error.message}`));
+}
+
+async function sendTextMessage(deviceId, chatId, text, { replyTo, enforceWindow = true } = {}) {
+  const device = requireConnectedDevice(deviceId);
+  const body = String(text || '').trim();
+  if (!body) throw new WhatsAppError('Message is empty', 'VALIDATION');
+  const chat = ensureChat(device, chatId);
+  if (enforceWindow && !serviceWindowOpen(chat)) {
+    throw new WhatsAppError('The 24-hour customer service window is closed. Send an approved template instead.', 'WINDOW_CLOSED');
+  }
+  const to = recipientForChat(chatId, chat);
+  try {
+    const { id } = await cloud.sendText(device.credentials.phoneNumberId, device.credentials.accessToken, to, body, { replyTo });
+    markChatRead(device, chatId);
+    return recordOutgoing(device, chat, { id, body, type: 'chat', quotedMessage: findQuoted(device, chatId, replyTo) });
+  } catch (error) {
+    throw wrapGraphError(error);
+  }
+}
+
+// `file` = { path, mimetype, originalname } (multer shape). The file must live
+// in uploads/ so the CRM can show it back from /uploads.
+async function sendMediaMessage(deviceId, chatId, file, { caption, replyTo, enforceWindow = true } = {}) {
+  const device = requireConnectedDevice(deviceId);
+  const chat = ensureChat(device, chatId);
+  if (enforceWindow && !serviceWindowOpen(chat)) {
+    throw new WhatsAppError('The 24-hour customer service window is closed. Send an approved template instead.', 'WINDOW_CLOSED');
+  }
+  const to = recipientForChat(chatId, chat);
+  const mimetype = file.mimetype || 'application/octet-stream';
+  const filename = file.originalname || path.basename(file.path);
+  const kind = cloud.mediaKindForMime(mimetype);
+  try {
+    const mediaId = await cloud.uploadMedia(device.credentials.phoneNumberId, device.credentials.accessToken, file.path, mimetype, filename);
+    const { id } = await cloud.sendMedia(device.credentials.phoneNumberId, device.credentials.accessToken, to, {
+      kind, mediaId, caption, filename, replyTo
+    });
+    markChatRead(device, chatId);
+    const relative = path.relative(UPLOADS_DIR, file.path);
+    const url = relative && !relative.startsWith('..') ? `/uploads/${relative.split(path.sep).map(encodeURIComponent).join('/')}` : null;
+    return recordOutgoing(device, chat, {
+      id,
+      body: caption || '',
+      type: kind,
+      media: { mimetype, filename, url },
+      quotedMessage: findQuoted(device, chatId, replyTo)
+    });
+  } catch (error) {
+    throw wrapGraphError(error);
+  }
+}
+
+// Template messages may be sent at any time (they open a new conversation).
+// `previewText` is the rendered body shown in the CRM's own history.
+async function sendTemplateMessage(deviceId, chatId, { name, language, components, previewText }) {
+  const device = requireConnectedDevice(deviceId);
+  if (!name || !language) throw new WhatsAppError('Template name and language are required', 'VALIDATION');
+  const chat = ensureChat(device, chatId);
+  const to = recipientForChat(chatId, chat);
+  try {
+    const { id } = await cloud.sendTemplate(device.credentials.phoneNumberId, device.credentials.accessToken, to, { name, language, components });
+    return recordOutgoing(device, chat, { id, body: previewText || `[Template: ${name}]`, type: 'template' });
+  } catch (error) {
+    throw wrapGraphError(error);
+  }
+}
+
+// ---------- Inbound (webhook) ----------
+
+async function saveInboundMedia(device, mediaObject) {
+  if (!mediaObject?.id) return null;
+  try {
+    const { buffer, mimetype } = await cloud.downloadMedia(mediaObject.id, device.credentials.accessToken);
+    const ext = (mimetype.split('/')[1] || 'bin').split(';')[0].replace(/[^a-z0-9]/gi, '') || 'bin';
+    const filename = `${Date.now()}_${Math.random().toString(36).slice(2, 11)}.${ext}`;
+    fs.writeFileSync(path.join(MEDIA_DIR, filename), buffer);
+    return {
+      mimetype,
+      filename: mediaObject.filename || filename,
+      url: `/media/${filename}`,
+      filesize: buffer.length
+    };
+  } catch (error) {
+    console.error(`[whatsapp] media ${mediaObject.id} download failed: ${error.message}`);
+    return { mimetype: mediaObject.mime_type || 'application/octet-stream', filename: mediaObject.filename || null, url: null };
+  }
+}
+
+const MEDIA_TYPES = new Set(['image', 'video', 'audio', 'document', 'sticker']);
+
+function describeInbound(msg) {
+  switch (msg.type) {
+    case 'text':
+      return { type: 'chat', body: msg.text?.body || '' };
+    case 'image':
+    case 'video':
+    case 'document':
+      return { type: msg.type, body: msg[msg.type]?.caption || '' };
+    case 'audio':
+      return { type: msg.audio?.voice ? 'ptt' : 'audio', body: '' };
+    case 'sticker':
+      return { type: 'sticker', body: '' };
+    case 'location': {
+      const loc = msg.location || {};
+      const label = [loc.name, loc.address].filter(Boolean).join(', ');
+      return { type: 'location', body: `📍 ${label ? `${label} ` : ''}https://maps.google.com/?q=${loc.latitude},${loc.longitude}` };
+    }
+    case 'contacts': {
+      const names = (msg.contacts || []).map((c) => {
+        const phone = c.phones?.[0]?.phone || c.phones?.[0]?.wa_id || '';
+        return [c.name?.formatted_name, phone].filter(Boolean).join(' ');
+      });
+      return { type: 'vcard', body: `👤 ${names.join('\n👤 ')}` };
+    }
+    case 'button':
+      return { type: 'chat', body: msg.button?.text || msg.button?.payload || '' };
+    case 'interactive': {
+      const reply = msg.interactive?.button_reply || msg.interactive?.list_reply || {};
+      return { type: 'chat', body: reply.title || reply.id || '[Interactive reply]' };
+    }
+    case 'reaction':
+      return { type: 'reaction', body: msg.reaction?.emoji ? `Reacted ${msg.reaction.emoji}` : 'Removed a reaction' };
+    case 'order':
+      return { type: 'order', body: `🛒 Order (${(msg.order?.product_items || []).length} item)` };
+    case 'system':
+      return { type: 'system', body: msg.system?.body || '' };
+    default:
+      return { type: msg.type || 'unknown', body: `[Unsupported message type: ${msg.type || 'unknown'}]` };
+  }
+}
+
+function findContact(contacts, { waId, userId }) {
+  return contacts.find((c) => (waId && extractDigits(c?.wa_id) === extractDigits(waId)) || (userId && c?.user_id === userId)) || null;
+}
+
+async function handleInboundMessage(device, msg, contacts, { fromMe = false } = {}) {
+  let waId = fromMe ? msg.to : msg.from;
+  let userId = fromMe ? (msg.to_user_id || null) : (msg.from_user_id || null);
+  const contact = findContact(contacts, { waId, userId }) || (contacts.length === 1 && !fromMe ? contacts[0] : null);
+  waId = waId || contact?.wa_id || null;
+  userId = userId || contact?.user_id || null;
+
+  const chatId = resolvePeerChatId(device, { waId, userId });
+  if (!chatId) return;
+  const existingList = device.messagesStore.get(chatId) || [];
+  if (existingList.some((m) => m.id === msg.id)) return; // Meta retries deliveries for up to 7 days.
+
+  const profileName = contact?.profile?.name || (contact?.profile?.username ? `@${contact.profile.username}` : null);
+  const chat = ensureChat(device, chatId, { name: profileName, waId, userId });
+
+  const { type, body } = describeInbound(msg);
+  const hasMedia = MEDIA_TYPES.has(msg.type);
+  const media = hasMedia ? await saveInboundMedia(device, msg[msg.type]) : null;
+
+  const quotedId = msg.context?.id || (msg.type === 'reaction' ? msg.reaction?.message_id : null);
+  const peerLabel = waId || userId;
+  const message = {
+    id: msg.id,
+    chatId,
+    from: fromMe ? device.info?.phone || null : peerLabel,
+    to: fromMe ? peerLabel : device.info?.phone || null,
+    fromMe,
+    body,
+    timestamp: Number(msg.timestamp) || Math.floor(Date.now() / 1000),
+    type,
+    hasMedia,
+    media,
+    ack: fromMe ? 1 : 0,
+    contactName: fromMe ? (device.info?.verifiedName || '') : (profileName || chat.name),
+    quotedMessage: findQuoted(device, chatId, quotedId),
+    error: null
+  };
+
+  storeMessage(device, message);
+  touchChat(device, chat, message);
+
+  if (!fromMe && type !== 'reaction' && type !== 'system') {
+    runAutomations(device, chat, message).catch((error) => {
+      console.error('Error processing automated reply:', error.message);
+    });
+  }
+}
+
+const ACK_BY_STATUS = { sent: 1, delivered: 2, read: 3, played: 4, failed: -1 };
+
+function handleStatus(device, status) {
+  const ack = ACK_BY_STATUS[status.status];
+  if (ack === undefined) return;
+  const chatId = resolvePeerChatId(device, { waId: status.recipient_id, userId: status.recipient_user_id });
+
+  let message = null;
+  let resolvedChatId = chatId;
+  const searchLists = chatId && device.messagesStore.has(chatId)
+    ? [[chatId, device.messagesStore.get(chatId)], ...Array.from(device.messagesStore.entries())]
+    : Array.from(device.messagesStore.entries());
+  for (const [cid, list] of searchLists) {
+    message = list.find((m) => m.id === status.id);
+    if (message) {
+      resolvedChatId = cid;
+      break;
+    }
+  }
+  if (!message) return;
+
+  // Statuses can arrive out of order: keep the furthest state reached. A failure always wins.
+  if (ack !== -1 && message.ack >= ack) return;
+  message.ack = ack;
+  if (ack === -1) {
+    const err = status.errors?.[0] || {};
+    message.error = { code: err.code || null, title: err.title || null, message: err.message || err.error_data?.details || null };
+  }
+  markDirty(device, { message });
+  if (io) {
+    io.emit('message_ack', { deviceId: device.id, chatId: resolvedChatId, messageId: message.id, ack, error: message.error || null });
+  }
+}
+
+async function handleMessagesChange(device, value, { echoes = false } = {}) {
+  const contacts = Array.isArray(value.contacts) ? value.contacts : [];
+  // Coexistence numbers echo messages sent from the WhatsApp Business app.
+  const inbound = echoes ? (value.message_echoes || value.messages || []) : (value.messages || []);
+  for (const msg of inbound) {
     try {
-      const autoResponder = findMatchingAutoResponder(deviceId, msg);
-      const aiChatbot = autoResponder ? null : findMatchingAiChatbot(deviceId, msg);
-      const responder = autoResponder || aiChatbot;
+      await handleInboundMessage(device, msg, contacts, { fromMe: echoes });
+    } catch (error) {
+      console.error(`[whatsapp] failed to process message ${msg?.id}: ${error.message}`);
+    }
+  }
+  for (const status of value.statuses || []) handleStatus(device, status);
+}
 
-      if (responder) {
-        if (responder.enableTyping !== false) {
-          try {
-            const chat = await device.client.getChatById(chatId);
-            await chat.sendStateTyping();
-            await new Promise((resolve) => setTimeout(resolve, 1200));
-            await chat.clearState();
-          } catch (typingError) {}
+function findDeviceByPhoneNumberId(phoneNumberId) {
+  if (!phoneNumberId) return null;
+  for (const device of devices.values()) {
+    if (device.credentials?.phoneNumberId === String(phoneNumberId)) return device;
+  }
+  return null;
+}
+
+async function handleWebhookPayload(payload) {
+  if (payload?.object !== 'whatsapp_business_account') return;
+
+  for (const entry of payload.entry || []) {
+    const wabaId = entry.id;
+    for (const change of entry.changes || []) {
+      const value = change.value || {};
+      const field = change.field;
+
+      if (field === 'messages' || field === 'smb_message_echoes') {
+        const device = findDeviceByPhoneNumberId(value.metadata?.phone_number_id);
+        if (!device) {
+          console.warn(`[webhook] no connected device for phone_number_id ${value.metadata?.phone_number_id}`);
+          continue;
         }
-
-        if (autoResponder?.media?.path) {
-          const media = MessageMedia.fromFilePath(autoResponder.media.path);
-          if (autoResponder.messageMode === 'separate') {
-            await msg.reply(media);
-            if (autoResponder.replyText) {
-              await msg.reply(autoResponder.replyText);
-            }
-          } else {
-            await msg.reply(media, undefined, {
-              caption: autoResponder.replyText || undefined
-            });
-          }
-        } else if (autoResponder?.replyText) {
-          await msg.reply(autoResponder.replyText);
-        }
-
-        if (autoResponder) {
-          recordAutoResponse(autoResponder.id, deviceId, msg.from);
-        } else if (aiChatbot) {
-          const chatHistory = (device.messagesStore.get(chatId) || []).filter((message) => message.id !== messageData.id);
-          const aiReply = await generateAiReply(aiChatbot, msg.body, chatHistory);
-          if (aiReply) {
-            await msg.reply(aiReply);
-          }
+        await handleMessagesChange(device, value, { echoes: field === 'smb_message_echoes' });
+      } else if (field === 'message_template_status_update' || field === 'message_template_quality_update') {
+        if (io) io.emit('wa_template_updated', { wabaId, event: value.event || null, name: value.message_template_name || null });
+      } else if (field === 'phone_number_quality_update' || field === 'phone_number_name_update' || field === 'account_update') {
+        for (const device of devices.values()) {
+          if (device.credentials?.wabaId === wabaId) verifyDevice(device.id).catch(() => {});
         }
       }
-    } catch (error) {
-      console.error('Error processing automated reply:', error.message);
     }
   }
 }
 
-async function loadChats(deviceId) {
-  const device = devices.get(deviceId);
-  if (!device || !device.client) return;
+// ---------- Automations (auto-responder → AI chatbot) ----------
 
-  try {
-    let chats = await device.client.getChats();
-    chats = chats.filter(c => c.id._serialized !== 'status@broadcast');
-    
-    let chatIndex = 0;
-    for (const chat of chats) {
-      const existingChat = device.chatsStore.get(chat.id._serialized) || null;
-      const contact = await chat.getContact().catch(()=>null);
-      const profilePicUrl = (contact && chatIndex < 100) ? await device.client.getProfilePicUrl(contact.id._serialized).catch(() => null) : null;
-      const { phoneNumber, formattedPhoneNumber } = await resolveChatPhoneNumber(device.client, chat.id._serialized, contact, chat.isGroup);
-      chatIndex++;
-      const lastMsg = chat.lastMessage;
+async function runAutomations(device, chat, message) {
+  // Matchers were written against whatsapp-web.js messages: body / from / fromMe.
+  const probe = { body: message.body, from: chat.id, fromMe: false };
+  const autoResponder = findMatchingAutoResponder(device.id, probe);
+  const aiChatbot = autoResponder ? null : findMatchingAiChatbot(device.id, probe);
+  const responder = autoResponder || aiChatbot;
+  if (!responder) return;
 
-      device.chatsStore.set(chat.id._serialized, {
-        id: chat.id._serialized,
-        name: chat.name || (contact ? (contact.pushname || contact.name) : null) || chat.id.user,
-        isGroup: chat.isGroup,
-        phoneNumber,
-        formattedPhoneNumber,
-        pipeline: existingChat?.pipeline || null,
-        unreadCount: chat.unreadCount,
-        lastMessage: lastMsg ? {
-          body: lastMsg.body,
-          timestamp: lastMsg.timestamp,
-          fromMe: lastMsg.fromMe,
-          type: lastMsg.type,
-          hasMedia: lastMsg.hasMedia
-        } : null,
-        timestamp: lastMsg ? lastMsg.timestamp : 0,
-        profilePic: profilePicUrl
+  if (responder.enableTyping !== false) {
+    // Marks the message read and shows "typing…" until our reply lands.
+    await cloud.markRead(device.credentials.phoneNumberId, device.credentials.accessToken, message.id, { typing: true })
+      .catch(() => {});
+    if (autoResponder) await new Promise((resolve) => setTimeout(resolve, 1200));
+  }
+
+  if (autoResponder) {
+    const media = autoResponder.media?.path && fs.existsSync(autoResponder.media.path) ? autoResponder.media : null;
+    if (media) {
+      const file = { path: media.path, mimetype: media.mimetype, originalname: media.originalname || media.filename };
+      const separate = autoResponder.messageMode === 'separate';
+      await sendMediaMessage(device.id, chat.id, file, {
+        caption: separate ? undefined : (autoResponder.replyText || undefined),
+        replyTo: message.id
       });
+      if (separate && autoResponder.replyText) {
+        await sendTextMessage(device.id, chat.id, autoResponder.replyText, { replyTo: message.id });
+      }
+    } else if (autoResponder.replyText) {
+      await sendTextMessage(device.id, chat.id, autoResponder.replyText, { replyTo: message.id });
     }
-
-    if (io) {
-      io.emit('chats_loaded', { deviceId, chats: Array.from(device.chatsStore.values()) });
-    }
-
-    schedulePersistDeviceStores(deviceId);
-  } catch (e) {
-    console.error('Error loading chats:', e.message);
+    recordAutoResponse(autoResponder.id, device.id, chat.id);
+    return;
   }
+
+  const history = (device.messagesStore.get(chat.id) || []).filter((m) => m.id !== message.id);
+  const reply = await generateAiReply(aiChatbot, message.body, history);
+  if (reply) await sendTextMessage(device.id, chat.id, reply, { replyTo: message.id });
 }
 
-// Destroy all live WhatsApp clients so their Chrome processes exit cleanly
-// and release the user-data-dir lock. Called on SIGINT/SIGTERM — without it,
-// Ctrl+C leaves orphaned chrome.exe on Windows which blocks the next boot.
+// Flush pending writes on shutdown.
 async function shutdownAll() {
-  const pending = [];
-  for (const [, device] of devices.entries()) {
-    if (!device.client) continue;
-    pending.push(
-      Promise.resolve()
-        .then(() => device.client.destroy())
-        .catch(() => {})
-    );
+  for (const [id, timer] of persistTimers.entries()) {
+    clearTimeout(timer);
+    persistTimers.delete(id);
+    flushDirty(id);
   }
-  await Promise.allSettled(pending);
 }
 
 module.exports = {
+  WhatsAppError,
+  SERVICE_WINDOW_SECONDS,
   initWhatsApp,
   createDevice,
   deleteDevice,
   connectClient,
+  connectEmbeddedSignup,
   disconnectClient,
+  verifyDevice,
   getWhatsAppState,
   getAllDevicesState,
-  getClient,
   getMessagesStore,
   getChatsStore,
+  getDeviceCredentials,
+  isDeviceConnected,
   refreshDevicesFromDatabase,
   persistDeviceStores,
+  startChat,
+  clearUnread,
+  serviceWindowOpen,
+  sendTextMessage,
+  sendMediaMessage,
+  sendTemplateMessage,
+  handleWebhookPayload,
   shutdownAll
 };

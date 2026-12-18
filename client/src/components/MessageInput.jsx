@@ -1,5 +1,5 @@
 import React, { useRef, useState, useEffect } from 'react';
-import { BsPaperclip, BsSend, BsX, BsReply, BsCardText } from 'react-icons/bs';
+import { BsPaperclip, BsSend, BsX, BsReply, BsCardText, BsFileEarmarkText, BsClock } from 'react-icons/bs';
 
 function extractTemplateQuery(value, cursorPosition) {
   const safeValue = String(value || '');
@@ -22,7 +22,9 @@ function extractTemplateQuery(value, cursorPosition) {
   };
 }
 
-const MessageInput = ({ onSendMessage, replyTo, onCancelReply, templates = [] }) => {
+// windowOpen: whether WhatsApp's 24-hour customer service window is open for
+// this chat. When it is closed only approved templates can be sent.
+const MessageInput = ({ onSendMessage, replyTo, onCancelReply, templates = [], windowOpen = true, windowClosesAt = null, windowClosingSoon = false, onOpenTemplatePicker, sendError = '' }) => {
   const [message, setMessage] = useState('');
   const [file, setFile] = useState(null);
   const [templateState, setTemplateState] = useState({ query: '', tokenStart: 0, tokenEnd: 0, selectedIndex: 0 });
@@ -56,11 +58,12 @@ const MessageInput = ({ onSendMessage, replyTo, onCancelReply, templates = [] })
     }, 1500);
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     if (!message.trim() && !file) return;
 
-    onSendMessage(message, file);
+    const ok = await onSendMessage(message, file);
+    if (ok === false) return; // keep the draft so the user can retry
     setMessage('');
     setFile(null);
     setIsTyping(false);
@@ -159,8 +162,34 @@ const MessageInput = ({ onSendMessage, replyTo, onCancelReply, templates = [] })
     }
   };
 
+  if (!windowOpen) {
+    return (
+      <div style={styles.container}>
+        <div style={styles.windowClosedBar}>
+          <BsClock size={18} color="#b45309" style={{ flexShrink: 0 }} />
+          <div style={{ flex: '1 1 220px', minWidth: 0 }}>
+            <div style={{ fontWeight: 600, fontSize: '0.875rem' }}>24-hour reply window is closed</div>
+            <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+              The customer hasn't messaged in the last 24 hours. Start the conversation with an approved template.
+            </div>
+          </div>
+          <button type="button" className="btn btn-primary" onClick={onOpenTemplatePicker} style={{ whiteSpace: 'nowrap' }}>
+            <BsFileEarmarkText /> Send template
+          </button>
+        </div>
+        {sendError && <div style={styles.sendError}>{sendError}</div>}
+      </div>
+    );
+  }
+
   return (
     <div style={styles.container}>
+      {sendError && <div style={styles.sendError}>{sendError}</div>}
+      {windowClosingSoon && windowClosesAt && (
+        <div style={styles.windowHint}>
+          <BsClock size={12} /> Reply window closes at {new Date(windowClosesAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+        </div>
+      )}
       {replyTo && (
         <div style={styles.replyPreview}>
           <div style={styles.replyHeader}>
@@ -244,6 +273,16 @@ const MessageInput = ({ onSendMessage, replyTo, onCancelReply, templates = [] })
         >
           <BsPaperclip size={20} />
         </button>
+        {onOpenTemplatePicker && (
+          <button
+            type="button"
+            style={styles.attachBtn}
+            onClick={onOpenTemplatePicker}
+            title="Send a WhatsApp template"
+          >
+            <BsFileEarmarkText size={19} />
+          </button>
+        )}
         
         <textarea
           ref={textInputRef}
@@ -296,6 +335,33 @@ const MessageInput = ({ onSendMessage, replyTo, onCancelReply, templates = [] })
 };
 
 const styles = {
+  windowClosedBar: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '0.75rem',
+    padding: '0.75rem 1rem',
+    borderRadius: '10px',
+    backgroundColor: '#fffbeb',
+    border: '1px solid #fcd34d',
+    flexWrap: 'wrap'
+  },
+  sendError: {
+    margin: '0 0 0.5rem 0',
+    padding: '0.5rem 0.75rem',
+    borderRadius: '8px',
+    backgroundColor: '#fef2f2',
+    border: '1px solid #fecaca',
+    color: '#b91c1c',
+    fontSize: '0.8rem'
+  },
+  windowHint: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '0.35rem',
+    marginBottom: '0.4rem',
+    fontSize: '0.75rem',
+    color: '#b45309'
+  },
   container: {
     backgroundColor: 'var(--bg-secondary)',
     padding: '1rem',

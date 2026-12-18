@@ -10,7 +10,10 @@
 # (karena compose ini pakai `build:` dari context repo).
 #
 # Sebelum first deploy — bikin folder data di host:
-#   mkdir -p /root/crm-whatsapp-using-whatssap-web-js-v2/{db,wwebjs_auth,uploads,media}
+#   mkdir -p /root/crm-whatsapp-using-whatssap-web-js-v2/{db,uploads,media}
+#
+# Webhook Meta butuh HTTPS publik: proxy domain kamu (NPM / Cloudflare) ke port
+# di bawah, lalu daftarkan https://<domain>/api/whatsapp/webhook di App Dashboard.
 #
 # Env var yang wajib di-set di tab "Environment variables" Portainer:
 #   JWT_SECRET  — generate: `openssl rand -hex 32`
@@ -48,15 +51,10 @@ services:
     volumes:
       # SQLite + cached JSON stores
       - /root/crm-whatsapp-using-whatssap-web-js-v2/db:/app/server/data
-      # WhatsApp LocalAuth — HILANG = scan QR ulang semua device
-      - /root/crm-whatsapp-using-whatssap-web-js-v2/wwebjs_auth:/app/server/.wwebjs_auth
       # Outgoing media uploads
       - /root/crm-whatsapp-using-whatssap-web-js-v2/uploads:/app/server/uploads
       # Incoming media from WhatsApp
       - /root/crm-whatsapp-using-whatssap-web-js-v2/media:/app/server/media
-    # Chromium butuh > default 64MB /dev/shm, tanpa ini WhatsApp Web suka crash
-    # setelah beberapa jam / banyak chat.
-    shm_size: 1gb
     labels:
       # Optional — biar gampang identified di Portainer dashboard
       com.portainer.stack: crm-whatsapp-v2

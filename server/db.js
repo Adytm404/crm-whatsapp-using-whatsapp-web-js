@@ -166,6 +166,15 @@ CREATE TABLE IF NOT EXISTS messages (
   FOREIGN KEY (device_id) REFERENCES devices(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_messages_chat ON messages(device_id, chat_id, timestamp);
+
+CREATE TABLE IF NOT EXISTS wa_platform_settings (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  app_id TEXT,
+  app_secret TEXT,
+  webhook_verify_token TEXT,
+  embedded_signup_config_id TEXT,
+  graph_api_version TEXT
+);
 `;
 
 function initSchema() {
@@ -181,6 +190,18 @@ function initSchema() {
   };
   addColumnIfMissing('ALTER TABLE pipelines ADD COLUMN max_chats INTEGER');
   addColumnIfMissing('ALTER TABLE ai_settings ADD COLUMN timezone TEXT');
+
+  // WhatsApp Cloud API credentials per device (one device = one business phone number).
+  addColumnIfMissing('ALTER TABLE devices ADD COLUMN phone_number_id TEXT');
+  addColumnIfMissing('ALTER TABLE devices ADD COLUMN waba_id TEXT');
+  addColumnIfMissing('ALTER TABLE devices ADD COLUMN access_token TEXT');
+  addColumnIfMissing('ALTER TABLE devices ADD COLUMN connection_type TEXT');
+  addColumnIfMissing('ALTER TABLE devices ADD COLUMN phone_info_json TEXT');
+  addColumnIfMissing('ALTER TABLE devices ADD COLUMN connected_at INTEGER');
+  addColumnIfMissing('ALTER TABLE messages ADD COLUMN error_json TEXT');
+  // Business-scoped user id (BSUID) — present even when a user hides their phone behind a username.
+  addColumnIfMissing('ALTER TABLE chats ADD COLUMN user_id TEXT');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_devices_phone_number_id ON devices(phone_number_id) WHERE phone_number_id IS NOT NULL');
 }
 
 function jsonStringify(value) {

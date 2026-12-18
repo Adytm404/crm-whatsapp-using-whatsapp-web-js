@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { BsCheckAll, BsCheck, BsReplyFill, BsArrowLeft, BsInfoCircle, BsX, BsFiles, BsCheckCircle } from 'react-icons/bs';
+import { BsCheckAll, BsCheck, BsReplyFill, BsArrowLeft, BsInfoCircle, BsX, BsFiles, BsCheckCircle, BsExclamationCircle } from 'react-icons/bs';
 
 const ChatWindow = ({ messages, chat, onReply, isMobile, onBack, pipelines = [], onAssignPipeline, isAssigningPipeline = false }) => {
   const scrollRef = useRef(null);
@@ -50,7 +50,12 @@ const ChatWindow = ({ messages, chat, onReply, isMobile, onBack, pipelines = [],
     return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   };
 
-  const getAckIcon = (ack) => {
+  const getAckIcon = (ack, error) => {
+    if (ack === -1) {
+      const reason = [error?.code, error?.title || error?.message].filter(Boolean).join(' — ') || 'Not delivered';
+      return <BsExclamationCircle color="var(--danger, #dc2626)" size={14} title={reason} />;
+    }
+    if (ack >= 4) return <BsCheckAll color="#3b82f6" size={16} />; // Played (voice)
     if (ack === 3) return <BsCheckAll color="#3b82f6" size={16} />; // Read
     if (ack === 2) return <BsCheckAll color="var(--text-muted)" size={16} />; // Delivered
     if (ack === 1) return <BsCheck color="var(--text-muted)" size={16} />; // Sent
@@ -109,7 +114,7 @@ const ChatWindow = ({ messages, chat, onReply, isMobile, onBack, pipelines = [],
           <div>
             <h3 style={styles.chatName}>{chat.name}</h3>
             <span style={styles.chatStatus}>
-              {chat.isGroup ? 'Group Conversation' : 'Direct Message'}
+              {chat.isGroup ? 'Group Conversation (read-only)' : 'Direct Message'}
             </span>
             {chat.pipeline?.pipelineName ? (
               <div style={{ ...styles.pipelineSummary, backgroundColor: chat.pipeline.stageColor || '#e2e8f0' }}>
@@ -202,9 +207,15 @@ const ChatWindow = ({ messages, chat, onReply, isMobile, onBack, pipelines = [],
                   />
                 )}
 
+                {isMe && msg.ack === -1 && (
+                  <div style={{ fontSize: '0.7rem', color: 'var(--danger, #dc2626)', marginTop: '0.25rem' }}>
+                    Failed: {msg.error?.title || msg.error?.message || 'not delivered'}{msg.error?.code ? ` (${msg.error.code})` : ''}
+                  </div>
+                )}
+
                 <div style={styles.messageMeta}>
                   <span style={styles.messageTime}>{formatTime(msg.timestamp)}</span>
-                  {isMe && <span style={styles.messageAck}>{getAckIcon(msg.ack)}</span>}
+                  {isMe && <span style={styles.messageAck}>{getAckIcon(msg.ack, msg.error)}</span>}
                 </div>
               </div>
 

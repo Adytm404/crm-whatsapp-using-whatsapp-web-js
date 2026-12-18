@@ -10,6 +10,7 @@ import PipelinePage from './pages/PipelinePage';
 import CustomersPage from './pages/CustomersPage';
 import AutoResponderPage from './pages/AutoResponderPage';
 import ChatTemplatesPage from './pages/ChatTemplatesPage';
+import WaTemplatesPage from './pages/WaTemplatesPage';
 import AiChatbotPage from './pages/AiChatbotPage';
 import LoginPage from './pages/LoginPage';
 import socket from './services/socket';
@@ -114,6 +115,7 @@ function AuthenticatedShell() {
           <Route path="/broadcast" element={<BroadcastPage devices={devices} activeDeviceId={activeDeviceId} setActiveDeviceId={setActiveDeviceId} isMobile={isMobile} toggleSidebar={toggleSidebar} />} />
           <Route path="/customers" element={<CustomersPage devices={devices} activeDeviceId={activeDeviceId} setActiveDeviceId={setActiveDeviceId} isMobile={isMobile} toggleSidebar={toggleSidebar} />} />
           <Route path="/pipelines" element={<PipelinePage devices={devices} activeDeviceId={activeDeviceId} setActiveDeviceId={setActiveDeviceId} isMobile={isMobile} toggleSidebar={toggleSidebar} />} />
+          <Route path="/wa-templates" element={<WaTemplatesPage devices={devices} activeDeviceId={activeDeviceId} setActiveDeviceId={setActiveDeviceId} isMobile={isMobile} toggleSidebar={toggleSidebar} />} />
           <Route path="/chat-templates" element={<ChatTemplatesPage devices={devices} isMobile={isMobile} toggleSidebar={toggleSidebar} />} />
           <Route path="/auto-responder" element={<AutoResponderPage devices={devices} isMobile={isMobile} toggleSidebar={toggleSidebar} />} />
           <Route path="/ai-chatbot" element={<AiChatbotPage devices={devices} isMobile={isMobile} toggleSidebar={toggleSidebar} />} />
