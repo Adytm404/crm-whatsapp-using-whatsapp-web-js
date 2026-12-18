@@ -144,6 +144,7 @@ router.get('/stats', (req, res) => {
             id: chat.id,
             deviceId: device.id,
             deviceName: device.name,
+            channel: device.channel || 'whatsapp',
             name: chat.name || chat.formattedPhoneNumber || chat.id,
             preview: chatPreview(last),
             unreadCount: Number(chat.unreadCount) || 0,
@@ -239,6 +240,7 @@ router.get('/stats', (req, res) => {
       deviceLogs: devices.map(d => ({
         id: d.id,
         name: d.name,
+        channel: d.channel || 'whatsapp',
         status: d.status,
         info: d.info
       }))

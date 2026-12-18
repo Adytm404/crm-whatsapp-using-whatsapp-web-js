@@ -120,8 +120,10 @@ app.use('/api/pipeline-scheduler', requireAuth, pipelineSchedulerRouter);
 app.use('/api/backups', requireAuth, requirePlatformRole('owner'), backupsRouter);
 // What the browser needs to run Embedded Signup — no secrets, any signed-in user.
 app.get('/api/wa-settings/public', requireAuth, (req, res) => {
-  const { appId, embeddedSignupConfigId, graphApiVersion, embeddedSignupReady } = getPublicWaSettings();
-  res.json({ appId, embeddedSignupConfigId, graphApiVersion, embeddedSignupReady });
+  const {
+    appId, embeddedSignupConfigId, graphApiVersion, embeddedSignupReady, pagesLoginConfigId, pagesLoginReady, humanAgentEnabled
+  } = getPublicWaSettings();
+  res.json({ appId, embeddedSignupConfigId, graphApiVersion, embeddedSignupReady, pagesLoginConfigId, pagesLoginReady, humanAgentEnabled });
 });
 app.use('/api/whatsapp-settings', requireAuth, requirePlatformRole('owner'), waSettingsRouter);
 app.use('/api/users', requireAuth, usersRouter);

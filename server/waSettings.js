@@ -7,18 +7,22 @@ const { db } = require('./db');
 const DEFAULT_GRAPH_API_VERSION = 'v27.0';
 
 const selectStmt = db.prepare(`
-  SELECT app_id, app_secret, webhook_verify_token, embedded_signup_config_id, graph_api_version
+  SELECT app_id, app_secret, webhook_verify_token, embedded_signup_config_id, graph_api_version,
+         pages_login_config_id, human_agent_enabled
   FROM wa_platform_settings WHERE id = 1
 `);
 const upsertStmt = db.prepare(`
-  INSERT INTO wa_platform_settings (id, app_id, app_secret, webhook_verify_token, embedded_signup_config_id, graph_api_version)
-  VALUES (1, ?, ?, ?, ?, ?)
+  INSERT INTO wa_platform_settings (id, app_id, app_secret, webhook_verify_token, embedded_signup_config_id, graph_api_version,
+    pages_login_config_id, human_agent_enabled)
+  VALUES (1, ?, ?, ?, ?, ?, ?, ?)
   ON CONFLICT(id) DO UPDATE SET
     app_id = excluded.app_id,
     app_secret = excluded.app_secret,
     webhook_verify_token = excluded.webhook_verify_token,
     embedded_signup_config_id = excluded.embedded_signup_config_id,
-    graph_api_version = excluded.graph_api_version
+    graph_api_version = excluded.graph_api_version,
+    pages_login_config_id = excluded.pages_login_config_id,
+    human_agent_enabled = excluded.human_agent_enabled
 `);
 
 function normalizeGraphVersion(value) {
@@ -36,7 +40,11 @@ function getWaSettings() {
     appSecret: String(row.app_secret || '').trim(),
     webhookVerifyToken: String(row.webhook_verify_token || '').trim(),
     embeddedSignupConfigId: String(row.embedded_signup_config_id || '').trim(),
-    graphApiVersion: normalizeGraphVersion(row.graph_api_version)
+    graphApiVersion: normalizeGraphVersion(row.graph_api_version),
+    // Facebook Login for Business configuration for Pages + Instagram (Messenger / IG DM channels).
+    pagesLoginConfigId: String(row.pages_login_config_id || '').trim(),
+    // Meta's Human Agent feature (manual replies up to 7 days on Messenger/Instagram) needs approval.
+    humanAgentEnabled: row.human_agent_enabled === 1
   };
 }
 
@@ -49,7 +57,10 @@ function getPublicWaSettings() {
     webhookVerifyToken: settings.webhookVerifyToken,
     embeddedSignupConfigId: settings.embeddedSignupConfigId,
     graphApiVersion: settings.graphApiVersion,
-    embeddedSignupReady: Boolean(settings.appId && settings.appSecret && settings.embeddedSignupConfigId)
+    embeddedSignupReady: Boolean(settings.appId && settings.appSecret && settings.embeddedSignupConfigId),
+    pagesLoginConfigId: settings.pagesLoginConfigId,
+    pagesLoginReady: Boolean(settings.appId && settings.appSecret && settings.pagesLoginConfigId),
+    humanAgentEnabled: settings.humanAgentEnabled
   };
 }
 
@@ -65,14 +76,24 @@ function updateWaSettings(input = {}) {
     embeddedSignupConfigId: input.embeddedSignupConfigId !== undefined
       ? String(input.embeddedSignupConfigId || '').trim()
       : current.embeddedSignupConfigId,
-    graphApiVersion: normalizeGraphVersion(input.graphApiVersion ?? current.graphApiVersion)
+    graphApiVersion: normalizeGraphVersion(input.graphApiVersion ?? current.graphApiVersion),
+    pagesLoginConfigId: input.pagesLoginConfigId !== undefined
+      ? String(input.pagesLoginConfigId || '').trim()
+      : current.pagesLoginConfigId,
+    humanAgentEnabled: input.humanAgentEnabled !== undefined
+      ? input.humanAgentEnabled === true || input.humanAgentEnabled === 'true' || input.humanAgentEnabled === 1
+      : current.humanAgentEnabled
   };
 
   if (input.clearAppSecret) next.appSecret = '';
   if (next.appId && !/^\d+$/.test(next.appId)) throw new Error('App ID must be numeric');
   if (!next.webhookVerifyToken) next.webhookVerifyToken = crypto.randomBytes(16).toString('hex');
 
-  upsertStmt.run(next.appId, next.appSecret, next.webhookVerifyToken, next.embeddedSignupConfigId, next.graphApiVersion);
+  if (next.pagesLoginConfigId && !/^\d+$/.test(next.pagesLoginConfigId)) throw new Error('Pages login configuration ID must be numeric');
+  upsertStmt.run(
+    next.appId, next.appSecret, next.webhookVerifyToken, next.embeddedSignupConfigId, next.graphApiVersion,
+    next.pagesLoginConfigId || null, next.humanAgentEnabled ? 1 : 0
+  );
   return getPublicWaSettings();
 }
 

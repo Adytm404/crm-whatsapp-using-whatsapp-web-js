@@ -9,6 +9,10 @@ import { getCurrentUser, initialsOf } from '../services/currentUser';
 import { notificationState, requestNotifications } from '../utils/desktopNotifications';
 import api from '../services/api';
 import socket from '../services/socket';
+import ChannelIcon from '../components/ChannelIcon';
+import { CHANNELS, channelOf, channelLabel, channelTypesOf } from '../utils/channels';
+
+const HUMAN_AGENT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggleSidebar }) => {
   const [chats, setChats] = useState([]);
@@ -29,6 +33,16 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
   const [isSendingTemplate, setIsSendingTemplate] = useState(false);
   const [templateError, setTemplateError] = useState('');
   const [nowTick, setNowTick] = useState(() => Date.now());
+  // Inbox picker filter when the workspace has more than one kind of channel.
+  const [channelFilter, setChannelFilter] = useState('all');
+  // Meta's Human Agent tag (manual Instagram/Facebook replies up to 7 days), set by the platform operator.
+  const [humanAgentEnabled, setHumanAgentEnabled] = useState(false);
+
+  useEffect(() => {
+    api.get('/wa-settings/public')
+      .then((res) => setHumanAgentEnabled(Boolean(res.data?.humanAgentEnabled)))
+      .catch(() => {});
+  }, []);
 
   // Re-evaluate the 24-hour window every minute.
   useEffect(() => {
@@ -135,16 +149,24 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
       }
     };
 
+    // Instagram/Facebook: a reaction or an unsend changed a stored message.
+    const handleMessageUpdated = (data) => {
+      if (data.deviceId !== activeDeviceId || data.chatId !== activeChatId) return;
+      setMessages(prev => prev.map(m => (m.id === data.message.id ? { ...m, ...data.message } : m)));
+    };
+
     socket.on('chats_loaded', handleChatsLoaded);
     socket.on('chat_updated', handleChatUpdated);
     socket.on('new_message', handleNewMessage);
     socket.on('message_ack', handleMessageAck);
+    socket.on('message_updated', handleMessageUpdated);
 
     return () => {
       socket.off('chats_loaded', handleChatsLoaded);
       socket.off('chat_updated', handleChatUpdated);
       socket.off('new_message', handleNewMessage);
       socket.off('message_ack', handleMessageAck);
+      socket.off('message_updated', handleMessageUpdated);
     };
   }, [activeDeviceId, activeChatId]);
 
@@ -269,7 +291,9 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
     } catch (error) {
       console.error('Error sending message:', error);
       setSendError(error.response?.data?.error || 'Message could not be sent');
-      if (error.response?.data?.code === 'WINDOW_CLOSED') setIsTemplateOpen(true);
+      // Only WhatsApp has templates to fall back on.
+      const device = devices.find((d) => d.id === activeDeviceId);
+      if (error.response?.data?.code === 'WINDOW_CLOSED' && channelOf(device) === 'whatsapp') setIsTemplateOpen(true);
       return false;
     }
   };
@@ -333,6 +357,11 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
     return lastInbound ? (lastInbound + 24 * 60 * 60) * 1000 : null;
   }, [messages, activeChat?.lastInboundAt]);
   const windowOpen = Boolean(windowClosesAt && windowClosesAt > nowTick);
+  const humanAgentUntil = humanAgentEnabled && windowClosesAt
+    ? windowClosesAt - 24 * 60 * 60 * 1000 + HUMAN_AGENT_WINDOW_MS
+    : null;
+  const channelTypes = channelTypesOf(devices);
+  const pickerDevices = channelFilter === 'all' ? devices : devices.filter((d) => channelOf(d) === channelFilter);
 
   // If no active device selected and there are multiple options, show selector
   if (!activeDeviceId && devices.length > 1) {
@@ -346,17 +375,34 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
           </div>
         )}
         <div style={styles.deviceSelectorBox}>
-          <h2 style={{ marginBottom: '0.5rem' }}>Select device</h2>
-          <p className="text-muted" style={{ marginBottom: '2rem' }}>Choose which WhatsApp inbox you want to manage</p>
+          <h2 style={{ marginBottom: '0.5rem' }}>Select inbox</h2>
+          <p className="text-muted" style={{ marginBottom: channelTypes.length > 1 ? '1rem' : '2rem' }}>Choose which channel's inbox you want to manage</p>
+          {channelTypes.length > 1 && (
+            <div className="seg" role="tablist" aria-label="Filter by channel" style={{ marginBottom: '1.5rem' }}>
+              {[{ id: 'all', label: 'All' }, ...CHANNELS.filter((c) => channelTypes.includes(c.id))].map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={channelFilter === c.id}
+                  className="seg-btn"
+                  onClick={() => setChannelFilter(c.id)}
+                >
+                  {c.id !== 'all' && <ChannelIcon channel={c.id} title="" />}
+                  {c.label}
+                </button>
+              ))}
+            </div>
+          )}
           <div style={styles.deviceGrid}>
-            {devices.map(device => (
+            {pickerDevices.map(device => (
               <button
                 key={device.id}
                 style={styles.deviceBtn}
                 onClick={() => setActiveDeviceId(device.id)}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.5rem' }}>
-                  <BsPhone size={20} color={device.status === 'connected' ? 'var(--brand-primary)' : 'var(--text-muted)'} />
+                  <ChannelIcon channel={channelOf(device)} size={20} />
                   <span style={{ fontWeight: 600, fontSize: '1rem' }}>{device.name}</span>
                 </div>
                 <div style={{ fontSize: '0.75rem', color: device.status === 'connected' ? 'var(--success)' : 'var(--text-muted)' }}>
@@ -386,9 +432,9 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
           <div style={styles.iconContainer}>
             <BsChatSquareDots size={48} color="var(--brand-primary)" />
           </div>
-          <h2 style={{ textAlign: 'center' }}>WhatsApp not connected</h2>
+          <h2 style={{ textAlign: 'center' }}>{channelLabel(channelOf(activeDevice))} not connected</h2>
           <p className="text-muted" style={{ textAlign: 'center', marginBottom: '1.5rem' }}>
-            Connect your device in the Settings page to view your inbox.
+            Connect this channel in Settings, Channels to view its inbox.
           </p>
           {devices.length > 1 && (
             <button className="btn btn-secondary" onClick={() => setActiveDeviceId(null)}>Switch device</button>
@@ -414,7 +460,7 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
           onSelectChat={setActiveChatId}
           isMobile={isMobile}
           toggleSidebar={toggleSidebar}
-          onStartChat={() => {
+          onStartChat={activeDevice.capabilities?.startChat === false ? undefined : () => {
             setStartChatError('');
             setIsStartChatOpen(true);
           }}
@@ -432,7 +478,8 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
                 <BsList size={24} />
               </button>
             )}
-            <span style={{ fontWeight: 600, fontSize: '0.9rem' }}>{activeDevice.info?.verifiedName || activeDevice.name}</span>
+            <ChannelIcon channel={channelOf(activeDevice)} size={16} style={{ marginRight: '0.5rem' }} />
+            <span style={{ fontWeight: 600, fontSize: '0.9rem' }}>{activeDevice.info?.verifiedName || activeDevice.info?.displayName || activeDevice.name}</span>
             {activeDevice.info?.displayPhoneNumber && (
               <span className="hide-on-mobile text-muted" style={{ marginLeft: '0.5rem', fontSize: '0.8rem' }}>{activeDevice.info.displayPhoneNumber}</span>
             )}
@@ -487,6 +534,9 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
               windowClosesAt={windowClosesAt}
               windowClosingSoon={windowOpen && windowClosesAt - nowTick < 3 * 60 * 60 * 1000}
               sendError={sendError}
+              channel={channelOf(activeDevice)}
+              channelName={channelLabel(channelOf(activeDevice))}
+              humanAgentUntil={humanAgentUntil}
               onOpenTemplatePicker={() => {
                 setTemplateError('');
                 setIsTemplateOpen(true);

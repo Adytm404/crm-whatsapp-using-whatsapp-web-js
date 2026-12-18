@@ -274,7 +274,7 @@ const AutoResponderPage = ({ devices, isMobile, toggleSidebar }) => {
                 <BsClockHistory size={40} color="var(--text-muted)" />
                 <h3 style={{ marginBottom: '0.5rem' }}>No device configured</h3>
                 <p className="text-muted" style={{ textAlign: 'center' }}>
-                  Add a WhatsApp device in Settings before creating auto responder rules.
+                  Add a channel in Settings before creating auto responder rules.
                 </p>
               </div>
             )}

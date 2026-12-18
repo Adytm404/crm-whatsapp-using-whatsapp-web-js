@@ -90,3 +90,23 @@ export async function launchEmbeddedSignup({ appId, configId, graphApiVersion, c
     });
   });
 }
+
+// Facebook Login for Business for Pages + Instagram (Messenger / Instagram DM
+// channels). Uses its own configuration (pagesLoginConfigId) and resolves with
+// the authorization code; the server trades it for the business token and
+// lists the Pages it can manage.
+export async function launchPagesLogin({ appId, configId, graphApiVersion }) {
+  if (!appId || !configId) throw new Error('Set the Meta App ID and the Pages login configuration ID first');
+  const FB = await loadSdk(appId, graphApiVersion);
+  return new Promise((resolve, reject) => {
+    FB.login((response) => {
+      const code = response?.authResponse?.code;
+      if (code) resolve({ code });
+      else reject(new Error('Facebook login was closed before finishing'));
+    }, {
+      config_id: configId,
+      response_type: 'code',
+      override_default_response_type: true
+    });
+  });
+}

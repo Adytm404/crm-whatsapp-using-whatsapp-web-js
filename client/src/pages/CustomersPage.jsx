@@ -3,6 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { BsArrowLeft, BsArrowRight, BsArrowUpRight, BsBroadcast, BsChatDots, BsInbox, BsList, BsPeople, BsPhone, BsSearch, BsX } from 'react-icons/bs';
 import api from '../services/api';
 import socket from '../services/socket';
+import ChannelIcon from '../components/ChannelIcon';
+import { channelOf, channelLabel } from '../utils/channels';
 
 const CUSTOMER_LIMIT = 20;
 const BROADCAST_IMPORT_STORAGE_KEY = 'broadcast_import_payload';
@@ -44,6 +46,8 @@ function isRawWaId(value) {
 }
 
 function displayPhone(customer) {
+  // Instagram and Facebook contacts have no phone number.
+  if (!customer?.phoneNumber && customer?.channel && customer.channel !== 'whatsapp') return channelLabel(customer.channel);
   return customer?.formattedPhoneNumber || (customer?.phoneNumber ? `+${customer.phoneNumber}` : '-');
 }
 
@@ -211,12 +215,12 @@ const CustomersPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
           </div>
         )}
         <div style={styles.emptyCard}>
-          <h2 style={{ marginTop: 0 }}>Select device</h2>
-          <p style={styles.helperText}>Choose a WhatsApp device to view saved customers.</p>
+          <h2 style={{ marginTop: 0 }}>Select channel</h2>
+          <p style={styles.helperText}>Choose a channel to view its customers.</p>
           <div style={styles.deviceGrid}>
             {devices.map((device) => (
               <button key={device.id} style={styles.deviceButton} onClick={() => handleSelectDevice(device.id)}>
-                <BsPhone size={18} color={device.status === 'connected' ? 'var(--brand-primary)' : 'var(--text-muted)'} />
+                <ChannelIcon channel={channelOf(device)} size={18} />
                 <div>
                   <div style={{ fontWeight: 600 }}>{device.name}</div>
                   <div style={styles.deviceMeta}>{DEVICE_STATUS_LABEL[device.status] || device.status}</div>
@@ -242,7 +246,7 @@ const CustomersPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
         <div style={styles.emptyCard}>
           <BsPeople size={40} color="var(--brand-primary)" />
           <h2>No device configured</h2>
-          <p style={styles.helperText}>Add a WhatsApp device in Settings before viewing customers.</p>
+          <p style={styles.helperText}>Add a channel in Settings before viewing customers.</p>
         </div>
       </div>
     );
@@ -259,7 +263,7 @@ const CustomersPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
           )}
           <div>
             <h1 className="page-title">Customers</h1>
-            <p className="page-subtitle">Saved customer list, separated by WhatsApp device</p>
+            <p className="page-subtitle">Saved customer list, separated by channel</p>
           </div>
         </div>
       </div>
@@ -276,7 +280,7 @@ const CustomersPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
             >
               <option value="">Select a device</option>
               {devices.map((device) => (
-                <option key={device.id} value={device.id}>{device.name}{device.status === 'connected' ? '' : ' (offline)'}</option>
+                <option key={device.id} value={device.id}>{device.name}{channelOf(device) === 'whatsapp' ? '' : ` (${channelLabel(channelOf(device))})`}{device.status === 'connected' ? '' : ' (offline)'}</option>
               ))}
             </select>
           </div>

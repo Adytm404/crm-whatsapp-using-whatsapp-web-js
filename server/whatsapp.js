@@ -1,10 +1,13 @@
-// Core device + conversation state, backed by the official WhatsApp Cloud API.
+// Core device + conversation state for every channel.
 //
-// A "device" is one WhatsApp Business phone number (phone_number_id) inside a
-// WhatsApp Business Account (WABA), with its own access token. Inbound traffic
-// arrives through the Meta webhook (see routes/whatsappWebhook.js →
-// handleWebhookPayload); outbound goes through whatsappCloud.js. Chats and
-// messages are cached in per-device Maps and written through to SQLite.
+// A "device" is one channel account: a WhatsApp Business phone number
+// (phone_number_id inside a WABA), a Facebook Page (Messenger) or an Instagram
+// professional account linked to a Page — see channels/index.js. Inbound
+// traffic arrives through the one Meta webhook (routes/whatsappWebhook.js →
+// handleWebhookPayload, dispatched on payload.object); outbound goes through the
+// device's channel adapter. Chats, the 24-hour window, automations and socket
+// events are channel-neutral. Chats and messages are cached in per-device Maps
+// and written through to SQLite.
 const path = require('path');
 const fs = require('fs');
 const { db, jsonStringify, jsonParse, toInt, fromInt, DATA_DIR } = require('./db');
@@ -13,14 +16,22 @@ const { findMatchingAiChatbot, generateAiReply } = require('./aiChatbots');
 const { extractDigits, formatPhoneNumber } = require('./phoneNumbers');
 const cloud = require('./whatsappCloud');
 const { emitToWorkspace, listWorkspaces } = require('./tenancy');
+const { getAdapter, normalizeChannel, adapterForWebhookObject, channelForChatId, PAGE_CHANNELS } = require('./channels');
+const pageMessaging = require('./channels/pageMessaging');
+const { getWaSettings } = require('./waSettings');
 
 let io = null;
 
-// deviceId -> { id, name, workspaceId, status, info, credentials, messagesStore, chatsStore, dirtyChats, dirtyMessages }
+// deviceId -> { id, name, workspaceId, channel, status, info, credentials, messagesStore, chatsStore, dirtyChats, dirtyMessages, sentIds }
 // Every socket event about a device goes only to its workspace's room (see tenancy.js).
 const devices = new Map();
 
 const SERVICE_WINDOW_SECONDS = 24 * 60 * 60;
+const HUMAN_AGENT_WINDOW_SECONDS = pageMessaging.HUMAN_AGENT_WINDOW_SECONDS;
+// Messenger/Instagram echo every message the Page sends, ours included, and an
+// echo can beat the Send API response. Echoes wait this long so our own send is
+// recorded first and the echo is recognised as a duplicate.
+const ECHO_DELAY_MS = Number(process.env.ECHO_DELAY_MS ?? 2500);
 const MEDIA_DIR = path.join(__dirname, 'media');
 const UPLOADS_DIR = path.join(__dirname, 'uploads');
 const persistTimers = new Map();
@@ -30,16 +41,22 @@ for (const dir of [DATA_DIR, MEDIA_DIR, UPLOADS_DIR]) {
 }
 
 const selectDevicesStmt = db.prepare(`
-  SELECT id, name, workspace_id, created_at, phone_number_id, waba_id, access_token, connection_type, phone_info_json, connected_at
+  SELECT id, name, workspace_id, created_at, phone_number_id, waba_id, access_token, connection_type, phone_info_json, connected_at,
+         channel, page_id, ig_user_id, channel_info_json, token_expires_at
   FROM devices ORDER BY created_at ASC
 `);
-const insertDeviceStmt = db.prepare('INSERT OR IGNORE INTO devices (id, name, created_at, workspace_id) VALUES (?, ?, ?, ?)');
+const insertDeviceStmt = db.prepare('INSERT OR IGNORE INTO devices (id, name, created_at, workspace_id, channel) VALUES (?, ?, ?, ?, ?)');
 const deleteDeviceStmt = db.prepare('DELETE FROM devices WHERE id = ?');
 const updateCredentialsStmt = db.prepare(`
   UPDATE devices SET phone_number_id = ?, waba_id = ?, access_token = ?, connection_type = ?, phone_info_json = ?, connected_at = ?
   WHERE id = ?
 `);
 const updatePhoneInfoStmt = db.prepare('UPDATE devices SET phone_info_json = ? WHERE id = ?');
+const updatePageCredentialsStmt = db.prepare(`
+  UPDATE devices SET page_id = ?, ig_user_id = ?, access_token = ?, connection_type = ?, channel_info_json = ?, connected_at = ?, token_expires_at = ?
+  WHERE id = ?
+`);
+const updateChannelInfoStmt = db.prepare('UPDATE devices SET channel_info_json = ? WHERE id = ?');
 const findDeviceByPhoneNumberIdStmt = db.prepare('SELECT id FROM devices WHERE phone_number_id = ?');
 
 const selectChatsStmt = db.prepare('SELECT * FROM chats WHERE device_id = ?');
@@ -48,8 +65,8 @@ const upsertChatStmt = db.prepare(`
   INSERT INTO chats (
     device_id, chat_id, name, is_group, phone_number, formatted_phone_number,
     pipeline_json, unread_count, last_message_json, timestamp, profile_pic, user_id,
-    assigned_user_id, bot_paused_until, opted_out, opted_out_at, custom_name, tags_json, notes
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    assigned_user_id, bot_paused_until, opted_out, opted_out_at, custom_name, tags_json, notes, channel
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   ON CONFLICT(device_id, chat_id) DO UPDATE SET
     name = excluded.name,
     is_group = excluded.is_group,
@@ -67,18 +84,20 @@ const upsertChatStmt = db.prepare(`
     opted_out_at = excluded.opted_out_at,
     custom_name = excluded.custom_name,
     tags_json = excluded.tags_json,
-    notes = excluded.notes
+    notes = excluded.notes,
+    channel = excluded.channel
 `);
 const upsertMessageStmt = db.prepare(`
   INSERT INTO messages (
     id, device_id, chat_id, msg_from, msg_to, from_me, body, timestamp,
-    type, has_media, media_json, ack, contact_name, quoted_message_json, error_json
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    type, has_media, media_json, ack, contact_name, quoted_message_json, error_json, meta_json
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   ON CONFLICT(device_id, id) DO UPDATE SET
     ack = excluded.ack,
     body = excluded.body,
     media_json = excluded.media_json,
-    error_json = excluded.error_json
+    error_json = excluded.error_json,
+    meta_json = excluded.meta_json
 `);
 const deleteChatsForDeviceStmt = db.prepare('DELETE FROM chats WHERE device_id = ?');
 const deleteMessagesForDeviceStmt = db.prepare('DELETE FROM messages WHERE device_id = ?');
@@ -115,6 +134,7 @@ function rowToChat(row) {
     customName: fromInt(row.custom_name),
     tags: jsonParse(row.tags_json, []) || [],
     notes: row.notes || '',
+    channel: row.channel || channelForChatId(row.chat_id),
     lastInboundAt: 0
   };
 }
@@ -134,11 +154,30 @@ function rowToMessage(row) {
     ack: Number(row.ack) || 0,
     contactName: row.contact_name || '',
     quotedMessage: jsonParse(row.quoted_message_json, null),
-    error: jsonParse(row.error_json, null)
+    error: jsonParse(row.error_json, null),
+    meta: jsonParse(row.meta_json, null)
   };
 }
 
+function rowChannel(row) {
+  return normalizeChannel(row?.channel) || 'whatsapp';
+}
+
 function rowToCredentials(row) {
+  const channel = rowChannel(row);
+  if (PAGE_CHANNELS.includes(channel)) {
+    if (!row?.page_id || !row?.access_token) return null;
+    if (channel === 'instagram' && !row.ig_user_id) return null;
+    return {
+      channel,
+      pageId: row.page_id,
+      igUserId: row.ig_user_id || null,
+      accessToken: row.access_token,
+      connectionType: row.connection_type || 'manual',
+      connectedAt: Number(row.connected_at) || null,
+      tokenExpiresAt: Number(row.token_expires_at) || null
+    };
+  }
   if (!row?.phone_number_id || !row?.access_token) return null;
   return {
     phoneNumberId: row.phone_number_id,
@@ -191,7 +230,8 @@ function writeChat(deviceId, chat) {
     chat.optedOutAt || null,
     toInt(chat.customName),
     jsonStringify(Array.isArray(chat.tags) ? chat.tags : []),
-    chat.notes || null
+    chat.notes || null,
+    chat.channel || channelForChatId(chat.id)
   );
 }
 
@@ -208,7 +248,8 @@ function writeMessage(deviceId, m) {
     Number(m.ack) || 0,
     m.contactName || '',
     jsonStringify(m.quotedMessage || null),
-    jsonStringify(m.error || null)
+    jsonStringify(m.error || null),
+    jsonStringify(m.meta || null)
   );
 }
 
@@ -279,6 +320,8 @@ function publicState(d) {
     id: d.id,
     name: d.name,
     workspaceId: d.workspaceId || null,
+    channel: d.channel || 'whatsapp',
+    capabilities: getAdapter(d.channel).capabilities,
     status: d.status,
     info: d.info,
     error: d.error || null,
@@ -293,8 +336,14 @@ function describeMessagingLimit(phoneInfo) {
   return limit.current_limit || limit.tier || limit.value || null;
 }
 
-function buildInfo(credentials, phoneInfo) {
+// `raw` = phone_info_json (WhatsApp) or channel_info_json (Messenger / Instagram).
+function buildInfo(credentials, raw, channel = 'whatsapp') {
   if (!credentials) return null;
+  if (channel !== 'whatsapp') return getAdapter(channel).buildInfo(credentials, raw);
+  return buildWhatsAppInfo(credentials, raw);
+}
+
+function buildWhatsAppInfo(credentials, phoneInfo) {
   const display = phoneInfo?.display_phone_number || '';
   return {
     // `phone` / `pushname` kept for components written against the old shape.
@@ -332,24 +381,32 @@ function emitDeviceStatus(id) {
   emitDeviceList(d.workspaceId);
 }
 
+function storedInfo(row) {
+  return rowChannel(row) === 'whatsapp' ? jsonParse(row.phone_info_json, null) : jsonParse(row.channel_info_json, null);
+}
+
 function createDeviceInstance(row) {
   if (devices.has(row.id)) return devices.get(row.id);
 
   const { chatsStore, messagesStore } = loadPersistedStores(row.id);
   const credentials = rowToCredentials(row);
+  const channel = rowChannel(row);
   const device = {
     id: row.id,
     name: row.name,
     workspaceId: row.workspace_id || null,
+    channel,
     // disconnected | connecting | connected | auth_failure
     status: credentials ? 'connecting' : 'disconnected',
-    info: buildInfo(credentials, jsonParse(row.phone_info_json, null)),
+    info: buildInfo(credentials, storedInfo(row), channel),
     error: null,
     credentials,
     messagesStore,
     chatsStore,
     dirtyChats: new Set(),
-    dirtyMessages: new Map()
+    dirtyMessages: new Map(),
+    // Ids of messages this CRM sent (incl. split parts), to drop their echoes.
+    sentIds: new Set()
   };
   devices.set(row.id, device);
 
@@ -363,9 +420,10 @@ async function verifyDevice(id) {
   const device = devices.get(id);
   if (!device?.credentials) return;
   try {
-    const info = await cloud.getPhoneNumberInfo(device.credentials.phoneNumberId, device.credentials.accessToken);
-    updatePhoneInfoStmt.run(jsonStringify(info), id);
-    device.info = buildInfo(device.credentials, info);
+    const info = await getAdapter(device.channel).verify(device.credentials);
+    if (device.channel === 'whatsapp') updatePhoneInfoStmt.run(jsonStringify(info), id);
+    else updateChannelInfoStmt.run(jsonStringify(info), id);
+    device.info = buildInfo(device.credentials, info, device.channel);
     device.status = 'connected';
     device.error = null;
   } catch (error) {
@@ -376,7 +434,7 @@ async function verifyDevice(id) {
     } else {
       // Network hiccup / Meta outage: keep the stored credentials usable.
       device.status = 'connected';
-      device.error = `Could not refresh number info: ${error.message}`;
+      device.error = `Could not refresh ${device.channel === 'whatsapp' ? 'number' : 'account'} info: ${error.message}`;
     }
   }
   emitDeviceStatus(id);
@@ -406,6 +464,11 @@ function getChatsStore(id) {
   return devices.get(id)?.chatsStore || null;
 }
 
+function getDeviceChannel(id) {
+  const d = devices.get(id);
+  return d ? (d.channel || 'whatsapp') : null;
+}
+
 function isDeviceConnected(id) {
   const d = devices.get(id);
   return Boolean(d?.credentials && d.status === 'connected');
@@ -428,12 +491,13 @@ async function refreshDevicesFromDatabase() {
     if (existing) {
       existing.name = row.name;
       existing.workspaceId = row.workspace_id || null;
+      existing.channel = rowChannel(row);
       existing.credentials = rowToCredentials(row);
       const { chatsStore, messagesStore } = loadPersistedStores(row.id);
       existing.chatsStore = chatsStore;
       existing.messagesStore = messagesStore;
       existing.status = existing.credentials ? 'connecting' : 'disconnected';
-      existing.info = buildInfo(existing.credentials, jsonParse(row.phone_info_json, null));
+      existing.info = buildInfo(existing.credentials, storedInfo(row), existing.channel);
       if (existing.credentials) verifyDevice(row.id).catch(() => {});
     } else {
       createDeviceInstance(row);
@@ -446,11 +510,13 @@ async function refreshDevicesFromDatabase() {
   for (const workspace of listWorkspaces()) emitDeviceList(workspace.id);
 }
 
-function createDevice(id, name, workspaceId) {
+function createDevice(id, name, workspaceId, channel = 'whatsapp') {
   if (!workspaceId) throw new WhatsAppError('workspaceId is required', 'VALIDATION');
-  insertDeviceStmt.run(id, name, Date.now(), workspaceId);
+  const normalized = normalizeChannel(channel);
+  if (!normalized) throw new WhatsAppError('Channel must be whatsapp, messenger or instagram', 'VALIDATION');
+  insertDeviceStmt.run(id, name, Date.now(), workspaceId, normalized);
   const row = selectDevicesStmt.all().find((r) => r.id === id);
-  const device = createDeviceInstance(row || { id, name, workspace_id: workspaceId });
+  const device = createDeviceInstance(row || { id, name, workspace_id: workspaceId, channel: normalized });
   emitDeviceList(workspaceId);
   return device;
 }
@@ -478,8 +544,7 @@ function assertPhoneNumberIdFree(phoneNumberId, deviceId) {
 }
 
 async function saveCredentials(id, { phoneNumberId, wabaId, accessToken, connectionType }) {
-  const device = devices.get(id);
-  if (!device) throw new WhatsAppError('Device not found', 'NOT_FOUND', 404);
+  const device = requireChannel(id, 'whatsapp');
   assertPhoneNumberIdFree(phoneNumberId, id);
 
   device.status = 'connecting';
@@ -502,11 +567,20 @@ async function saveCredentials(id, { phoneNumberId, wabaId, accessToken, connect
     credentials.connectionType, jsonStringify(info), credentials.connectedAt, id
   );
   device.credentials = credentials;
-  device.info = buildInfo(credentials, info);
+  device.info = buildInfo(credentials, info, 'whatsapp');
   device.status = 'connected';
   device.error = null;
   emitDeviceStatus(id);
   return getWhatsAppState(id);
+}
+
+function requireChannel(id, channel) {
+  const device = devices.get(id);
+  if (!device) throw new WhatsAppError('Device not found', 'NOT_FOUND', 404);
+  if ((device.channel || 'whatsapp') !== channel) {
+    throw new WhatsAppError(`This channel is ${device.channel}, not ${channel}`, 'CHANNEL_MISMATCH');
+  }
+  return device;
 }
 
 // Manual connection: credentials copied from the Meta App Dashboard (a system
@@ -515,6 +589,7 @@ async function connectClient(id, { phoneNumberId, wabaId, accessToken } = {}) {
   const pnid = extractDigits(phoneNumberId);
   const waba = extractDigits(wabaId);
   const token = String(accessToken || '').trim();
+  requireChannel(id, 'whatsapp');
   if (!pnid) throw new WhatsAppError('Phone Number ID is required', 'VALIDATION');
   if (!token) throw new WhatsAppError('Access token is required', 'VALIDATION');
 
@@ -533,6 +608,7 @@ async function connectClient(id, { phoneNumberId, wabaId, accessToken } = {}) {
 // ids reported by the signup popup; we trade the code for the client's business
 // token, subscribe our app to their WABA and register the number if needed.
 async function connectEmbeddedSignup(id, { code, phoneNumberId, wabaId, pin, coexistence = false } = {}) {
+  requireChannel(id, 'whatsapp');
   if (!code) throw new WhatsAppError('Missing authorization code from Embedded Signup', 'VALIDATION');
   const waba = extractDigits(wabaId);
   let pnid = extractDigits(phoneNumberId);
@@ -567,16 +643,188 @@ async function connectEmbeddedSignup(id, { code, phoneNumberId, wabaId, pin, coe
   return state;
 }
 
+// ---------- Connecting Facebook Pages (Messenger) and Instagram accounts ----------
+
+// After a Facebook Login code exchange, the Pages the person can pick from
+// (with their Page tokens) wait here; the tokens never reach the browser.
+const pendingPageLogins = new Map(); // deviceId -> { pages, expiresAt }
+const PAGE_LOGIN_TTL_MS = 15 * 60 * 1000;
+
+function publicPage(p) {
+  const ig = p.instagram_business_account || null;
+  return {
+    id: String(p.id),
+    name: p.name || null,
+    picture: p.picture?.data?.url || null,
+    instagram: ig?.id ? { id: String(ig.id), username: ig.username || null, name: ig.name || null, profilePicture: ig.profile_picture_url || null } : null
+  };
+}
+
+function getPendingPageLogin(id) {
+  const pending = pendingPageLogins.get(id);
+  if (pending && pending.expiresAt > Date.now()) return pending;
+  pendingPageLogins.delete(id);
+  return null;
+}
+
+function listMetaPages(id) {
+  const device = devices.get(id);
+  if (!device) throw new WhatsAppError('Device not found', 'NOT_FOUND', 404);
+  const pending = getPendingPageLogin(id);
+  if (!pending) throw new WhatsAppError('The Facebook login has expired. Connect with Facebook again.', 'PAGE_LOGIN_EXPIRED');
+  return pending.pages.map(publicPage);
+}
+
+function assertPageFree(device, credentials) {
+  for (const other of devices.values()) {
+    if (other.id === device.id || other.channel !== device.channel || !other.credentials) continue;
+    const taken = device.channel === 'instagram'
+      ? other.credentials.igUserId === credentials.igUserId
+      : other.credentials.pageId === credentials.pageId;
+    if (taken) {
+      throw new WhatsAppError(`This ${device.channel === 'instagram' ? 'Instagram account' : 'Facebook Page'} is already connected to another channel in this CRM`, 'PAGE_IN_USE', 409);
+    }
+  }
+}
+
+function restoreStatusAfterFailedConnect(device) {
+  device.status = device.credentials ? 'connected' : 'disconnected';
+  emitDeviceStatus(device.id);
+}
+
+// body: { channel, code?, pageId?, pageAccessToken?, igUserId? }
+//  (a) Facebook Login for Business: `code` -> business token -> the Pages it manages.
+//      With several Pages and no pageId, returns { needsPageSelection, pages };
+//      call again with { pageId } (no code) to finish.
+//  (b) Manual: a Page access token pasted by an admin (testing before App Review).
+async function connectMetaPage(id, { channel, code, pageId, pageAccessToken, igUserId } = {}) {
+  const device = devices.get(id);
+  if (!device) throw new WhatsAppError('Device not found', 'NOT_FOUND', 404);
+  if (!PAGE_CHANNELS.includes(device.channel)) {
+    throw new WhatsAppError('This is a WhatsApp channel. Connect it with Embedded Signup or a WhatsApp access token.', 'CHANNEL_MISMATCH');
+  }
+  if (channel && normalizeChannel(channel) !== device.channel) {
+    throw new WhatsAppError(`This channel is ${device.channel}, not ${channel}`, 'CHANNEL_MISMATCH');
+  }
+  const adapter = getAdapter(device.channel);
+  let token = String(pageAccessToken || '').trim();
+  let pid = extractDigits(pageId);
+  let igId = extractDigits(igUserId) || null;
+  let connectionType = 'manual';
+
+  if (code) {
+    let pages;
+    try {
+      const businessToken = await cloud.exchangeCodeForToken(code);
+      pages = await pageMessaging.listPages(businessToken);
+    } catch (error) {
+      throw new WhatsAppError(`Facebook login failed: ${error.message}`, 'LOGIN_FAILED');
+    }
+    pendingPageLogins.set(id, { pages, expiresAt: Date.now() + PAGE_LOGIN_TTL_MS });
+  }
+
+  if (!token) {
+    const pending = getPendingPageLogin(id);
+    if (!pending) throw new WhatsAppError('Paste a Page access token or connect with Facebook', 'VALIDATION');
+    connectionType = 'facebook_login';
+    if (pending.pages.length === 0) throw new WhatsAppError('This Facebook login gave access to no Pages', 'NO_PAGES');
+    const usable = pending.pages.filter((p) => device.channel !== 'instagram' || p.instagram_business_account?.id);
+    const chosen = pid ? pending.pages.find((p) => String(p.id) === pid) : (usable.length === 1 ? usable[0] : null);
+    if (!chosen) {
+      if (pid) throw new WhatsAppError('That Page was not part of this Facebook login', 'VALIDATION');
+      return { needsPageSelection: true, pages: pending.pages.map(publicPage) };
+    }
+    token = chosen.access_token;
+    pid = String(chosen.id);
+    if (device.channel === 'instagram' && !igId) igId = chosen.instagram_business_account?.id ? String(chosen.instagram_business_account.id) : null;
+    if (!token) throw new WhatsAppError('Meta returned no Page access token for this Page. Check the login configuration permissions.', 'NO_PAGE_TOKEN');
+  }
+
+  if (!pid) {
+    // A Page access token belongs to exactly one Page.
+    try {
+      const me = await cloud.graphRequest('me', { token, query: { fields: 'id,name' } });
+      pid = extractDigits(me?.id);
+    } catch (error) {
+      throw new WhatsAppError(`Meta rejected this token: ${error.message}`, 'INVALID_CREDENTIALS');
+    }
+    if (!pid) throw new WhatsAppError('Page ID is required', 'VALIDATION');
+  }
+
+  const credentials = {
+    channel: device.channel, pageId: pid, igUserId: igId, accessToken: token,
+    connectionType, connectedAt: Date.now(), tokenExpiresAt: null
+  };
+
+  device.status = 'connecting';
+  device.error = null;
+  emitDeviceStatus(id);
+
+  let info;
+  try {
+    info = await adapter.verify(credentials);
+  } catch (error) {
+    device.error = error.message;
+    restoreStatusAfterFailedConnect(device);
+    throw new WhatsAppError(`Meta rejected these credentials: ${error.message}`, 'INVALID_CREDENTIALS');
+  }
+  if (device.channel === 'instagram') {
+    if (!info.igUserId) {
+      restoreStatusAfterFailedConnect(device);
+      throw new WhatsAppError('This Page has no Instagram professional account linked to it. Link the account to the Page in Instagram or Meta Business Suite, then try again.', 'IG_NOT_LINKED');
+    }
+    credentials.igUserId = info.igUserId;
+  }
+  try {
+    assertPageFree(device, credentials);
+  } catch (error) {
+    restoreStatusAfterFailedConnect(device);
+    throw error;
+  }
+
+  updatePageCredentialsStmt.run(
+    credentials.pageId, credentials.igUserId, credentials.accessToken, credentials.connectionType,
+    jsonStringify(info), credentials.connectedAt, credentials.tokenExpiresAt, id
+  );
+  device.credentials = credentials;
+  device.info = buildInfo(credentials, info, device.channel);
+  device.status = 'connected';
+  device.error = null;
+  pendingPageLogins.delete(id);
+
+  try {
+    await adapter.subscribe(credentials);
+  } catch (error) {
+    console.warn(`[channels] subscribing Page ${credentials.pageId} to webhooks failed: ${error.message}`);
+    device.error = `Connected, but subscribing the Page to webhooks failed: ${error.message}`;
+  }
+  emitDeviceStatus(id);
+  return { state: getWhatsAppState(id) };
+}
+
 async function disconnectClient(id, { keepHistory = true } = {}) {
   const device = devices.get(id);
   if (!device) return;
   const previous = device.credentials;
 
-  updateCredentialsStmt.run(null, null, null, null, null, null, id);
+  if (PAGE_CHANNELS.includes(device.channel)) {
+    updatePageCredentialsStmt.run(null, null, null, null, null, null, null, id);
+  } else {
+    updateCredentialsStmt.run(null, null, null, null, null, null, id);
+  }
   device.credentials = null;
   device.info = null;
   device.error = null;
   device.status = 'disconnected';
+
+  // Stop the Page's webhooks only when no other channel still uses that Page.
+  if (previous?.pageId) {
+    const stillUsed = Array.from(devices.values()).some((d) => d.credentials?.pageId === previous.pageId);
+    if (!stillUsed) {
+      getAdapter(device.channel).unsubscribe(previous)
+        .catch((error) => console.warn(`[channels] unsubscribe from Page ${previous.pageId} failed: ${error.message}`));
+    }
+  }
 
   // Stop receiving this WABA's webhooks only when no other device still uses it.
   if (previous?.wabaId && previous.connectionType === 'embedded_signup') {
@@ -629,9 +877,16 @@ function resolvePeerChatId(device, { waId, userId }) {
   return userId ? chatIdForUserId(userId) : null;
 }
 
-// Address object for the Cloud API: phone number when we have one, else BSUID.
-function recipientForChat(chatId, chat) {
+// WhatsApp: address object for the Cloud API (phone number when we have one,
+// else BSUID). Messenger / Instagram: the PSID / IGSID string.
+function recipientForChat(chatId, chat, device) {
   const id = String(chatId);
+  if (device && device.channel !== 'whatsapp') {
+    const suffix = getAdapter(device.channel).chatSuffix;
+    const userId = chat?.userId || (id.endsWith(suffix) ? id.slice(0, -suffix.length) : null);
+    if (!userId) throw new WhatsAppError('This conversation has no user id to send to.', 'UNSENDABLE_CHAT');
+    return userId;
+  }
   if (/@(g\.us|lid)$/i.test(id)) {
     throw new WhatsAppError('This conversation came from the old unofficial connection (group or @lid chat) and cannot be messaged through the Cloud API.', 'UNSENDABLE_CHAT');
   }
@@ -644,11 +899,14 @@ function recipientForChat(chatId, chat) {
 
 function ensureChat(device, chatId, { name, waId, userId } = {}) {
   let chat = device.chatsStore.get(chatId);
-  const digits = extractDigits(waId) || (String(chatId).endsWith('@c.us') ? extractDigits(String(chatId).split('@')[0]) : '');
+  const channel = device.channel || channelForChatId(chatId);
+  const defaultName = getAdapter(channel).defaultContactName;
+  const digits = channel !== 'whatsapp' ? ''
+    : (extractDigits(waId) || (String(chatId).endsWith('@c.us') ? extractDigits(String(chatId).split('@')[0]) : ''));
   if (!chat) {
     chat = {
       id: chatId,
-      name: name || (digits ? `+${digits}` : 'WhatsApp user'),
+      name: name || (digits ? `+${digits}` : defaultName),
       isGroup: false,
       phoneNumber: digits || null,
       formattedPhoneNumber: formatPhoneNumber(digits),
@@ -665,11 +923,12 @@ function ensureChat(device, chatId, { name, waId, userId } = {}) {
       customName: false,
       tags: [],
       notes: '',
+      channel,
       lastInboundAt: 0
     };
     device.chatsStore.set(chatId, chat);
     device.messagesStore.set(chatId, device.messagesStore.get(chatId) || []);
-  } else if (name && !chat.customName && (!chat.name || chat.name.startsWith('+') || chat.name === chatId || chat.name === 'WhatsApp user')) {
+  } else if (name && !chat.customName && (!chat.name || chat.name.startsWith('+') || chat.name === chatId || chat.name === 'WhatsApp user' || chat.name === defaultName)) {
     chat.name = name;
   }
   if (!chat.phoneNumber && digits) {
@@ -683,6 +942,9 @@ function ensureChat(device, chatId, { name, waId, userId } = {}) {
 function startChat(deviceId, number) {
   const device = devices.get(deviceId);
   if (!device) throw new WhatsAppError('Device not found', 'NOT_FOUND', 404);
+  if (!getAdapter(device.channel).capabilities.startChat) {
+    throw new WhatsAppError('Instagram and Facebook conversations can only be started by the customer', 'CHANNEL_UNSUPPORTED');
+  }
   const digits = extractDigits(number).replace(/^0/, '62');
   if (!/^\d{8,15}$/.test(digits)) throw new WhatsAppError('Invalid WhatsApp number', 'VALIDATION');
   const chat = ensureChat(device, chatIdForWaId(digits), { waId: digits });
@@ -747,24 +1009,72 @@ function requireConnectedDevice(deviceId) {
   const device = devices.get(deviceId);
   if (!device) throw new WhatsAppError('Device not found', 'NOT_FOUND', 404);
   if (!device.credentials || device.status !== 'connected') {
-    throw new WhatsAppError('WhatsApp number is not connected', 'NOT_CONNECTED');
+    throw new WhatsAppError(device.channel === 'whatsapp' ? 'WhatsApp number is not connected' : 'This channel is not connected', 'NOT_CONNECTED');
   }
   return device;
 }
 
-function wrapGraphError(error) {
+function windowClosedError(device) {
+  if (!device || device.channel === 'whatsapp') {
+    return new WhatsAppError('The 24-hour customer service window is closed. Send an approved template instead.', 'WINDOW_CLOSED');
+  }
+  return new WhatsAppError(`The 24-hour messaging window is closed. ${getAdapter(device.channel).label} only allows a reply after the customer messages again.`, 'WINDOW_CLOSED');
+}
+
+// Decides how a free-form message may go out. Messenger/Instagram: inside 24 h a
+// normal reply; a person replying by hand (humanAgent) may use the HUMAN_AGENT
+// tag up to 7 days when the platform has Meta's approval for it; automated
+// messages outside the window are always refused.
+function sendPolicy(device, chat, { enforceWindow = true, humanAgent = false } = {}) {
+  const pageChannel = device.channel !== 'whatsapp';
+  if (!pageChannel && !enforceWindow) return {};
+  if (serviceWindowOpen(chat)) return {};
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (pageChannel && humanAgent && getWaSettings().humanAgentEnabled
+    && chat.lastInboundAt && nowSec - chat.lastInboundAt < HUMAN_AGENT_WINDOW_SECONDS) {
+    return { tag: 'HUMAN_AGENT' };
+  }
+  throw windowClosedError(device);
+}
+
+// Messenger 10/2018278 and Instagram 10/2534022: outside the allowed window.
+const PAGE_WINDOW_SUBCODES = new Set([2018278, 2534022]);
+
+function wrapGraphError(error, device) {
   if (!(error instanceof cloud.GraphApiError)) return error;
   if (error.code === 131047) {
-    return new WhatsAppError('The 24-hour customer service window is closed. Send an approved template instead.', 'WINDOW_CLOSED');
+    return windowClosedError(null);
+  }
+  if (device && device.channel !== 'whatsapp' && error.code === 10 && PAGE_WINDOW_SUBCODES.has(Number(error.subcode))) {
+    return windowClosedError(device);
   }
   return new WhatsAppError(error.message, `META_${error.code || 'ERROR'}`, 502);
 }
 
-function recordOutgoing(device, chat, { id, body, type, media, quotedMessage }) {
+// Our own id on the conversation: WhatsApp number digits, Page id or IG account id.
+function businessAddress(device) {
+  if (device.channel === 'instagram') return device.credentials?.igUserId || null;
+  if (device.channel === 'messenger') return device.credentials?.pageId || null;
+  return device.info?.phone || null;
+}
+
+function businessName(device) {
+  return device.info?.verifiedName || device.info?.displayName || '';
+}
+
+function rememberSent(device, ids) {
+  for (const id of ids) if (id) device.sentIds.add(id);
+  while (device.sentIds.size > 5000) device.sentIds.delete(device.sentIds.values().next().value);
+}
+
+function recordOutgoing(device, chat, { id, extraIds = [], body, type, media, quotedMessage, meta }) {
+  rememberSent(device, [id, ...extraIds]);
+  const already = (device.messagesStore.get(chat.id) || []).find((m) => m.id === id);
+  if (already) return already;
   const message = {
     id,
     chatId: chat.id,
-    from: device.info?.phone || null,
+    from: businessAddress(device),
     to: chat.id,
     fromMe: true,
     body: body || '',
@@ -772,10 +1082,12 @@ function recordOutgoing(device, chat, { id, body, type, media, quotedMessage }) 
     type: type || 'chat',
     hasMedia: Boolean(media),
     media: media || null,
-    ack: 0,
-    contactName: device.info?.verifiedName || '',
+    // Messenger/Instagram report no "sent" status: the Send API answer is it.
+    ack: device.channel === 'whatsapp' ? 0 : 1,
+    contactName: businessName(device),
     quotedMessage: quotedMessage || null,
-    error: null
+    error: null,
+    meta: meta || null
   };
   storeMessage(device, message);
   touchChat(device, chat, message);
@@ -793,72 +1105,93 @@ function findQuoted(device, chatId, messageId) {
 function markChatRead(device, chatId, { typing = false } = {}) {
   const lastInbound = [...(device.messagesStore.get(chatId) || [])].reverse().find((m) => !m.fromMe);
   if (!lastInbound) return Promise.resolve();
-  return cloud.markRead(device.credentials.phoneNumberId, device.credentials.accessToken, lastInbound.id, { typing })
-    .catch((error) => console.warn(`[whatsapp] mark read failed: ${error.message}`));
+  return markSeen(device, chatId, lastInbound.id, { typing })
+    .catch((error) => console.warn(`[${device.channel}] mark read failed: ${error.message}`));
 }
 
-async function sendTextMessage(deviceId, chatId, text, { replyTo, enforceWindow = true } = {}) {
+// WhatsApp marks a message read; Messenger/Instagram mark the person's thread seen.
+async function markSeen(device, chatId, messageId, { typing = false } = {}) {
+  const adapter = getAdapter(device.channel);
+  const target = device.channel === 'whatsapp'
+    ? messageId
+    : recipientForChat(chatId, device.chatsStore.get(chatId), device);
+  return adapter.markSeen(device.credentials, target, { typing });
+}
+
+// `humanAgent`: a staff member typed this in the inbox (see sendPolicy).
+async function sendTextMessage(deviceId, chatId, text, { replyTo, enforceWindow = true, humanAgent = false } = {}) {
   const device = requireConnectedDevice(deviceId);
   const body = String(text || '').trim();
   if (!body) throw new WhatsAppError('Message is empty', 'VALIDATION');
   const chat = ensureChat(device, chatId);
-  if (enforceWindow && !serviceWindowOpen(chat)) {
-    throw new WhatsAppError('The 24-hour customer service window is closed. Send an approved template instead.', 'WINDOW_CLOSED');
-  }
-  const to = recipientForChat(chatId, chat);
+  const policy = sendPolicy(device, chat, { enforceWindow, humanAgent });
+  const to = recipientForChat(chatId, chat, device);
   try {
-    const { id } = await cloud.sendText(device.credentials.phoneNumberId, device.credentials.accessToken, to, body, { replyTo });
+    const sent = await getAdapter(device.channel).sendText(device.credentials, to, body, { replyTo, tag: policy.tag });
     markChatRead(device, chatId);
-    return recordOutgoing(device, chat, { id, body, type: 'chat', quotedMessage: findQuoted(device, chatId, replyTo) });
+    return recordOutgoing(device, chat, {
+      id: sent.id,
+      extraIds: sent.extraIds,
+      body,
+      type: 'chat',
+      quotedMessage: findQuoted(device, chatId, replyTo),
+      meta: policy.tag ? { tag: policy.tag } : null
+    });
   } catch (error) {
-    throw wrapGraphError(error);
+    throw wrapGraphError(error, device);
   }
 }
 
 // `file` = { path, mimetype, originalname } (multer shape). The file must live
 // in uploads/ so the CRM can show it back from /uploads.
-async function sendMediaMessage(deviceId, chatId, file, { caption, replyTo, enforceWindow = true } = {}) {
+async function sendMediaMessage(deviceId, chatId, file, { caption, replyTo, enforceWindow = true, humanAgent = false } = {}) {
   const device = requireConnectedDevice(deviceId);
   const chat = ensureChat(device, chatId);
-  if (enforceWindow && !serviceWindowOpen(chat)) {
-    throw new WhatsAppError('The 24-hour customer service window is closed. Send an approved template instead.', 'WINDOW_CLOSED');
-  }
-  const to = recipientForChat(chatId, chat);
+  const policy = sendPolicy(device, chat, { enforceWindow, humanAgent });
+  const to = recipientForChat(chatId, chat, device);
   const mimetype = file.mimetype || 'application/octet-stream';
   const filename = file.originalname || path.basename(file.path);
-  const kind = cloud.mediaKindForMime(mimetype);
   try {
-    const mediaId = await cloud.uploadMedia(device.credentials.phoneNumberId, device.credentials.accessToken, file.path, mimetype, filename);
-    const { id } = await cloud.sendMedia(device.credentials.phoneNumberId, device.credentials.accessToken, to, {
-      kind, mediaId, caption, filename, replyTo
+    const sent = await getAdapter(device.channel).sendMedia(device.credentials, to, { ...file, mimetype, originalname: filename }, {
+      caption, replyTo, tag: policy.tag
     });
     markChatRead(device, chatId);
     const relative = path.relative(UPLOADS_DIR, file.path);
     const url = relative && !relative.startsWith('..') ? `/uploads/${relative.split(path.sep).map(encodeURIComponent).join('/')}` : null;
     return recordOutgoing(device, chat, {
-      id,
+      id: sent.id,
+      extraIds: sent.extraIds,
       body: caption || '',
-      type: kind,
+      type: sent.kind,
       media: { mimetype, filename, url },
-      quotedMessage: findQuoted(device, chatId, replyTo)
+      quotedMessage: findQuoted(device, chatId, replyTo),
+      meta: policy.tag ? { tag: policy.tag } : null
     });
   } catch (error) {
-    throw wrapGraphError(error);
+    throw wrapGraphError(error, device);
   }
 }
 
 // Template messages may be sent at any time (they open a new conversation).
 // `previewText` is the rendered body shown in the CRM's own history.
+function assertTemplatesSupported(deviceId) {
+  const device = devices.get(deviceId);
+  if (device && !getAdapter(device.channel).capabilities.templates) {
+    throw new WhatsAppError(`Message templates are WhatsApp only. ${getAdapter(device.channel).label} has no templates.`, 'CHANNEL_UNSUPPORTED');
+  }
+}
+
 async function sendTemplateMessage(deviceId, chatId, { name, language, components, previewText }) {
+  assertTemplatesSupported(deviceId);
   const device = requireConnectedDevice(deviceId);
   if (!name || !language) throw new WhatsAppError('Template name and language are required', 'VALIDATION');
   const chat = ensureChat(device, chatId);
-  const to = recipientForChat(chatId, chat);
+  const to = recipientForChat(chatId, chat, device);
   try {
-    const { id } = await cloud.sendTemplate(device.credentials.phoneNumberId, device.credentials.accessToken, to, { name, language, components });
+    const { id } = await getAdapter('whatsapp').sendTemplate(device.credentials, to, { name, language, components });
     return recordOutgoing(device, chat, { id, body: previewText || `[Template: ${name}]`, type: 'template' });
   } catch (error) {
-    throw wrapGraphError(error);
+    throw wrapGraphError(error, device);
   }
 }
 
@@ -1050,6 +1383,8 @@ function findDeviceByPhoneNumberId(phoneNumberId) {
 }
 
 async function handleWebhookPayload(payload) {
+  // One webhook URL for the whole Meta app: Messenger ("page") and Instagram DM ("instagram") too.
+  if (payload?.object === 'page' || payload?.object === 'instagram') return handlePageWebhook(payload);
   if (payload?.object !== 'whatsapp_business_account') return;
 
   for (const entry of payload.entry || []) {
@@ -1085,6 +1420,277 @@ async function handleWebhookPayload(payload) {
         }
       }
     }
+  }
+}
+
+// ---------- Inbound: Messenger / Instagram (webhook objects "page" / "instagram") ----------
+
+function findPageDevice({ channel, pageId, igUserId }, businessIds = []) {
+  const ids = new Set([pageId, igUserId, ...businessIds].filter(Boolean).map(String));
+  let byPage = null;
+  for (const device of devices.values()) {
+    if (device.channel !== channel || !device.credentials) continue;
+    const key = channel === 'instagram' ? device.credentials.igUserId : device.credentials.pageId;
+    if (key && ids.has(String(key))) return device;
+    if (channel === 'instagram' && device.credentials.pageId && ids.has(String(device.credentials.pageId))) byPage = device;
+  }
+  return byPage;
+}
+
+const PROFILE_REFRESH_MS = 24 * 60 * 60 * 1000;
+const profileFetchedAt = new Map(); // `${deviceId}|${chatId}` -> ms
+
+async function refreshPageProfile(device, chat) {
+  const key = `${device.id}|${chat.id}`;
+  if (Date.now() - (profileFetchedAt.get(key) || 0) < PROFILE_REFRESH_MS) return;
+  profileFetchedAt.set(key, Date.now());
+  try {
+    const profile = await getAdapter(device.channel).fetchProfile(device.credentials, chat.userId);
+    if (!profile) return;
+    const defaultName = getAdapter(device.channel).defaultContactName;
+    if (profile.name && !chat.customName && (!chat.name || chat.name === defaultName)) chat.name = profile.name;
+    if (profile.profilePic) chat.profilePic = profile.profilePic;
+    if (profile.username) chat.username = profile.username;
+    markDirty(device, { chatId: chat.id });
+  } catch (error) {
+    // Users can hide their profile from apps (or App Review is pending): keep the default name.
+    console.warn(`[${device.channel}] profile of ${chat.userId} unavailable: ${error.message}`);
+  }
+}
+
+function guessMime(attachmentType) {
+  return { image: 'image/jpeg', video: 'video/mp4', audio: 'audio/mpeg', story_mention: 'image/jpeg' }[attachmentType] || 'application/octet-stream';
+}
+
+// Attachment URLs from Meta's CDN expire: download now, keep the URL only as a fallback.
+async function saveRemoteAttachment(device, attachment) {
+  if (!attachment?.url) return null;
+  try {
+    const { buffer, mimetype } = await getAdapter(device.channel).downloadAttachment(attachment.url);
+    const ext = (mimetype.split('/')[1] || 'bin').split(';')[0].replace(/[^a-z0-9]/gi, '') || 'bin';
+    const filename = `${Date.now()}_${Math.random().toString(36).slice(2, 11)}.${ext}`;
+    fs.writeFileSync(path.join(MEDIA_DIR, filename), buffer);
+    return { mimetype, filename, url: `/media/${filename}`, filesize: buffer.length };
+  } catch (error) {
+    console.warn(`[${device.channel}] attachment download failed: ${error.message}`);
+    return { mimetype: guessMime(attachment.type), filename: null, url: attachment.url, remote: true };
+  }
+}
+
+const DOWNLOADABLE_ATTACHMENTS = new Set(['image', 'video', 'audio', 'file', 'story_mention']);
+const SHARE_ATTACHMENTS = new Set(['share', 'ig_reel', 'reel', 'ig_post', 'fallback']);
+
+// One webhook message -> one CRM message per attachment (a Messenger message can
+// carry several images under one mid); a plain text message -> one message.
+async function buildPageMessages(device, chat, msg, { fromMe }) {
+  const peer = msg.peerId;
+  const base = {
+    chatId: chat.id,
+    from: fromMe ? businessAddress(device) : peer,
+    to: fromMe ? peer : businessAddress(device),
+    fromMe,
+    timestamp: Number(msg.timestamp) || Math.floor(Date.now() / 1000),
+    ack: fromMe ? 1 : 0,
+    contactName: fromMe ? businessName(device) : chat.name,
+    quotedMessage: findQuoted(device, chat.id, msg.replyToMid),
+    error: null
+  };
+  const meta = {};
+  if (msg.story) meta.storyReply = msg.story;
+  if (msg.postback) meta.postback = msg.postback;
+  if (msg.referral) meta.referral = msg.referral;
+  if (msg.quickReplyPayload) meta.quickReply = msg.quickReplyPayload;
+  if (msg.isUnsupported) meta.unsupported = true;
+  if (fromMe && msg.appId) meta.appId = msg.appId;
+
+  const withMeta = (extra = {}) => {
+    const merged = { ...meta, ...extra };
+    return Object.keys(merged).length ? merged : null;
+  };
+
+  const attachments = msg.attachments || [];
+  if (attachments.length === 0) {
+    return [{
+      ...base,
+      id: msg.id,
+      type: 'chat',
+      body: msg.text || (msg.isUnsupported ? '[Unsupported message]' : ''),
+      hasMedia: false,
+      media: null,
+      meta: withMeta()
+    }];
+  }
+
+  const out = [];
+  for (let i = 0; i < attachments.length; i += 1) {
+    const a = attachments[i];
+    const id = i === 0 ? msg.id : `${msg.id}#${i}`;
+    const text = i === 0 ? (msg.text || '') : '';
+    if (DOWNLOADABLE_ATTACHMENTS.has(a.type)) {
+      const media = await saveRemoteAttachment(device, a);
+      let type = a.type === 'file' ? 'document' : a.type;
+      const extra = {};
+      if (a.type === 'story_mention') {
+        extra.storyMention = true;
+        type = String(media?.mimetype || '').startsWith('video/') ? 'video' : 'image';
+      }
+      out.push({
+        ...base, id, type,
+        body: text || (a.type === 'story_mention' ? 'Mentioned you in their story' : ''),
+        hasMedia: Boolean(media),
+        media,
+        meta: withMeta(extra)
+      });
+    } else if (SHARE_ATTACHMENTS.has(a.type)) {
+      out.push({
+        ...base, id, type: 'chat',
+        body: [text, a.title, a.url].filter(Boolean).join('\n') || '[Shared post]',
+        hasMedia: false,
+        media: null,
+        meta: withMeta({ share: { type: a.type, url: a.url || null, title: a.title || null } })
+      });
+    } else {
+      out.push({
+        ...base, id, type: 'chat',
+        body: text || a.title || a.url || `[${a.type}]`,
+        hasMedia: false,
+        media: null,
+        meta: withMeta()
+      });
+    }
+  }
+  return out;
+}
+
+function isKnownMessage(device, chatId, id) {
+  if (device.sentIds.has(id)) return true;
+  return (device.messagesStore.get(chatId) || []).some((m) => m.id === id);
+}
+
+async function handlePageMessage(device, msg, { fromMe = false } = {}) {
+  const adapter = getAdapter(device.channel);
+  const chatId = `${msg.peerId}${adapter.chatSuffix}`;
+  // Meta retries deliveries; our own sends come back as echoes.
+  if (isKnownMessage(device, chatId, msg.id)) return;
+
+  const chat = ensureChat(device, chatId, { userId: msg.peerId });
+  await refreshPageProfile(device, chat);
+  const items = await buildPageMessages(device, chat, msg, { fromMe });
+  if (isKnownMessage(device, chatId, msg.id)) return; // raced with a retry while downloading
+  for (const message of items) {
+    storeMessage(device, message);
+    touchChat(device, chat, message);
+  }
+  if (fromMe || items.length === 0) return;
+  // A late retry of an old message: Meta allows no automated reply outside 24 h.
+  if (!serviceWindowOpen(chat)) return;
+
+  // No STOP/MULAI keywords here: opt-out is a WhatsApp marketing concept.
+  const probe = { ...items[0], body: items.map((m) => m.body).filter(Boolean).join('\n') };
+  runAutomations(device, chat, probe).catch((error) => {
+    console.error(`[${device.channel}] automated reply failed:`, error.message);
+  });
+}
+
+// Echoes are handled a moment later so a send that is still waiting for its
+// Send API answer gets recorded first (and its echo dropped as a duplicate).
+function scheduleEcho(device, msg) {
+  const run = () => {
+    if (devices.get(device.id) !== device) return;
+    handlePageMessage(device, msg, { fromMe: true }).catch((error) => {
+      console.error(`[${device.channel}] echo ${msg.id} failed: ${error.message}`);
+    });
+  };
+  if (ECHO_DELAY_MS > 0) setTimeout(run, ECHO_DELAY_MS);
+  else run();
+}
+
+function setMessageAck(device, chatId, message, ack) {
+  message.ack = ack;
+  markDirty(device, { message });
+  emitForDevice(device, 'message_ack', { deviceId: device.id, chatId, messageId: message.id, ack, error: null });
+  for (const listener of statusListeners) {
+    try { listener({ deviceId: device.id, messageId: message.id, ack, error: null }); } catch (e) { console.warn('[channels] status listener failed:', e.message); }
+  }
+}
+
+// delivery { mids, watermark } and read { watermark } (Messenger) / read { mid } (Instagram):
+// everything we sent up to that point reached the state.
+function handlePageStatus(device, status) {
+  const chatId = `${status.peerId}${getAdapter(device.channel).chatSuffix}`;
+  const list = device.messagesStore.get(chatId) || [];
+  const ack = status.type === 'read' ? 3 : 2;
+  const mids = new Set(status.mids || []);
+  let limitSec = null;
+  if (status.mid) {
+    const anchor = list.find((m) => m.id === status.mid);
+    if (anchor) limitSec = Number(anchor.timestamp) || null;
+    else mids.add(status.mid);
+  }
+  if (status.watermark) limitSec = Math.max(limitSec || 0, Math.floor(status.watermark / 1000));
+  for (const message of list) {
+    if (!message.fromMe || message.ack === -1 || message.ack >= ack) continue;
+    if (mids.has(message.id) || (limitSec !== null && Number(message.timestamp) <= limitSec)) {
+      setMessageAck(device, chatId, message, ack);
+    }
+  }
+}
+
+const REACTION_EMOJI = { love: '\u2764\ufe0f', like: '\ud83d\udc4d', laugh: '\ud83d\ude06', wow: '\ud83d\ude2e', sad: '\ud83d\ude22', angry: '\ud83d\ude20', smile: '\ud83d\ude0a' };
+
+function updateMessageMeta(device, chatId, mid, mutate) {
+  const message = (device.messagesStore.get(chatId) || []).find((m) => m.id === mid);
+  if (!message) return null;
+  const meta = { ...(message.meta || {}) };
+  mutate(meta, message);
+  message.meta = Object.keys(meta).length ? meta : null;
+  markDirty(device, { message });
+  emitForDevice(device, 'message_updated', { deviceId: device.id, chatId, message });
+  return message;
+}
+
+// The customer reacted to a message: stored on that message (shown as a badge).
+function handlePageReaction(device, reaction) {
+  if (!reaction.mid) return;
+  const chatId = `${reaction.peerId}${getAdapter(device.channel).chatSuffix}`;
+  updateMessageMeta(device, chatId, reaction.mid, (meta) => {
+    if (reaction.action === 'unreact') delete meta.reaction;
+    else meta.reaction = { emoji: reaction.emoji || REACTION_EMOJI[reaction.reaction] || REACTION_EMOJI.like, reaction: reaction.reaction || null, at: reaction.timestamp };
+  });
+}
+
+// Instagram "unsend": the customer deleted their message.
+function handlePageDeletion(device, deletion) {
+  const chatId = `${deletion.peerId}${getAdapter(device.channel).chatSuffix}`;
+  updateMessageMeta(device, chatId, deletion.mid, (meta, message) => {
+    meta.deleted = true;
+    message.body = '';
+    message.media = null;
+    message.hasMedia = false;
+  });
+}
+
+async function handlePageWebhook(payload) {
+  const adapter = adapterForWebhookObject(payload.object);
+  if (!adapter) return;
+  for (const batch of adapter.parseWebhook(payload)) {
+    const businessIds = [...batch.messages, ...batch.echoes].map((m) => m.businessId).filter(Boolean);
+    const device = findPageDevice(batch.deviceLookup, businessIds);
+    if (!device) {
+      console.warn(`[webhook] no connected ${adapter.channel} channel for ${JSON.stringify(batch.deviceLookup)}`);
+      continue;
+    }
+    for (const msg of batch.messages) {
+      try {
+        await handlePageMessage(device, msg);
+      } catch (error) {
+        console.error(`[${adapter.channel}] failed to process message ${msg?.id}: ${error.message}`);
+      }
+    }
+    for (const msg of batch.echoes) scheduleEcho(device, msg);
+    for (const reaction of batch.reactions) handlePageReaction(device, reaction);
+    for (const deletion of batch.deletions) handlePageDeletion(device, deletion);
+    for (const status of batch.statuses) handlePageStatus(device, status);
   }
 }
 
@@ -1258,7 +1864,7 @@ async function runAutomations(device, chat, message) {
 
   if (responder.enableTyping !== false) {
     // Marks the message read and shows "typing…" until our reply lands.
-    await cloud.markRead(device.credentials.phoneNumberId, device.credentials.accessToken, message.id, { typing: true })
+    await markSeen(device, chat.id, message.id, { typing: true })
       .catch(() => {});
     if (autoResponder) await new Promise((resolve) => setTimeout(resolve, 1200));
   }
@@ -1299,6 +1905,11 @@ async function shutdownAll() {
 module.exports = {
   WhatsAppError,
   SERVICE_WINDOW_SECONDS,
+  HUMAN_AGENT_WINDOW_SECONDS,
+  connectMetaPage,
+  listMetaPages,
+  getDeviceChannel,
+  assertTemplatesSupported,
   initWhatsApp,
   createDevice,
   deleteDevice,

@@ -7,7 +7,7 @@ const express = require('express');
 const multer = require('multer');
 const path = require('path');
 const { db, jsonStringify, jsonParse } = require('../db');
-const { getChatsStore, isDeviceConnected, sendTemplateMessage, isOptedOut, onMessageStatus } = require('../whatsapp');
+const { getChatsStore, isDeviceConnected, sendTemplateMessage, isOptedOut, onMessageStatus, getDeviceChannel } = require('../whatsapp');
 const { prepareTemplate, parseParams, renderPreview } = require('../waTemplates');
 const { extractDigits } = require('../phoneNumbers');
 const { scopedDeviceId, isDeviceInWorkspace, emitToDevice } = require('../tenancy');
@@ -263,6 +263,7 @@ router.post('/send', requireActiveWorkspace, upload.single('headerFile'), async 
   try {
     const deviceId = scopedDeviceId(req, res, req.query.deviceId || req.body?.deviceId);
     if (!deviceId) return;
+    if (getDeviceChannel(deviceId) !== 'whatsapp') return res.status(400).json({ error: 'Broadcasts are WhatsApp only', code: 'CHANNEL_UNSUPPORTED' });
     if (!isDeviceConnected(deviceId)) return res.status(400).json({ error: 'WhatsApp number is not connected' });
 
     let numberList;

@@ -3,6 +3,9 @@ import { BsCheckAll, BsCheck, BsReplyFill, BsArrowLeft, BsInfoCircle, BsX, BsFil
 
 const formatClock = (ms) => new Date(ms).toLocaleString([], { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' });
 
+import ChannelIcon from './ChannelIcon';
+import { channelOf, channelLabel } from '../utils/channels';
+
 const ChatWindow = ({ messages, chat, onReply, isMobile, onBack, pipelines = [], onAssignPipeline, isAssigningPipeline = false, users = [], onUpdateChat }) => {
   const [profileDraft, setProfileDraft] = useState({ name: chat.name || '', tags: (chat.tags || []).join(', '), notes: chat.notes || '' });
   const [savingProfile, setSavingProfile] = useState(false);
@@ -111,6 +114,11 @@ const ChatWindow = ({ messages, chat, onReply, isMobile, onBack, pipelines = [],
   };
 
   const displayPhoneNumber = chat.formattedPhoneNumber || (chat.phoneNumber ? `+${chat.phoneNumber}` : '');
+  const channel = channelOf(chat);
+  // Instagram/Facebook contacts have no phone number: show the channel (and IG username).
+  const contactLine = channel === 'whatsapp'
+    ? (displayPhoneNumber || 'WhatsApp user')
+    : [channelLabel(channel), chat.username ? `@${chat.username}` : null].filter(Boolean).join(' · ');
 
   const handleSavePipeline = async () => {
     if (!onAssignPipeline) return;
@@ -130,9 +138,12 @@ const ChatWindow = ({ messages, chat, onReply, isMobile, onBack, pipelines = [],
             {chat.name.charAt(0).toUpperCase()}
           </div>
           <div style={{ minWidth: 0 }}>
-            <h3 style={styles.chatName}>{chat.name}</h3>
+            <h3 style={{ ...styles.chatName, display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+              <ChannelIcon channel={channel} size={14} />
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{chat.name}</span>
+            </h3>
             <span style={styles.chatStatus}>
-              {chat.isGroup ? 'Old group chat (read-only)' : displayPhoneNumber || 'WhatsApp user'}
+              {chat.isGroup ? 'Old group chat (read-only)' : contactLine}
             </span>
             {chat.pipeline?.pipelineName ? (
               <div style={{ ...styles.pipelineSummary, backgroundColor: chat.pipeline.stageColor || '#e2e8f0' }}>
@@ -231,6 +242,16 @@ const ChatWindow = ({ messages, chat, onReply, isMobile, onBack, pipelines = [],
                   <div style={styles.senderName}>{msg.contactName}</div>
                 )}
 
+                {msg.meta?.storyReply && (
+                  <div style={styles.metaNote}>
+                    Replied to your story
+                    {msg.meta.storyReply.url ? <> · <a href={msg.meta.storyReply.url} target="_blank" rel="noreferrer">view</a></> : null}
+                  </div>
+                )}
+                {msg.meta?.storyMention && <div style={styles.metaNote}>Mentioned you in their story</div>}
+                {msg.meta?.tag === 'HUMAN_AGENT' && <div style={styles.metaNote}>Sent with the Human Agent tag</div>}
+                {msg.meta?.deleted && <div style={{ ...styles.metaNote, fontStyle: 'italic' }}>The customer deleted this message</div>}
+
                 {msg.hasMedia && (
                   <div style={styles.mediaContainer}>
                     {msg.media ? (
@@ -267,6 +288,11 @@ const ChatWindow = ({ messages, chat, onReply, isMobile, onBack, pipelines = [],
                 )}
 
                 <div style={styles.messageMeta}>
+                  {msg.meta?.reaction?.emoji && (
+                    <span style={styles.reactionBadge} title="Customer reaction" aria-label={`Customer reacted ${msg.meta.reaction.emoji}`}>
+                      {msg.meta.reaction.emoji}
+                    </span>
+                  )}
                   <span style={styles.messageTime}>{formatTime(msg.timestamp)}</span>
                   {isMe && <span style={styles.messageAck}>{getAckIcon(msg.ack, msg.error)}</span>}
                 </div>
@@ -310,7 +336,7 @@ const ChatWindow = ({ messages, chat, onReply, isMobile, onBack, pipelines = [],
             </div>
             <h2 style={{ marginTop: '1rem', marginBottom: '0.25rem', fontSize: '1.25rem' }}>{chat.name}</h2>
             <p style={{ color: 'var(--text-secondary)', margin: 0 }}>
-              {chat.isGroup ? 'Old group chat' : displayPhoneNumber}
+              {chat.isGroup ? 'Old group chat' : (channel === 'whatsapp' ? displayPhoneNumber : contactLine)}
             </p>
           </div>
 
@@ -447,6 +473,8 @@ const ChatWindow = ({ messages, chat, onReply, isMobile, onBack, pipelines = [],
 };
 
 const styles = {
+  metaNote: { fontSize: '0.72rem', color: 'var(--text-secondary)', marginBottom: '0.25rem' },
+  reactionBadge: { fontSize: '0.85rem', marginRight: '0.35rem', lineHeight: 1 },
   headerActions: { display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', justifyContent: 'flex-end', minWidth: 0 },
   assignSelect: { width: 'auto', maxWidth: '150px', marginBottom: 0, padding: '0.3rem 0.5rem', fontSize: '0.8rem' },
   stopBadge: { display: 'flex', alignItems: 'center', gap: '0.25rem', fontSize: '0.7rem', fontWeight: 700, color: '#b91c1c', background: '#fee2e2', padding: '0.2rem 0.5rem', borderRadius: '6px' },

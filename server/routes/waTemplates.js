@@ -5,7 +5,7 @@ const path = require('path');
 const { getWaSettings } = require('../waSettings');
 
 const upload = multer({ dest: path.join(__dirname, '..', 'uploads'), limits: { fileSize: 100 * 1024 * 1024 } });
-const { getDeviceCredentials } = require('../whatsapp');
+const { getDeviceCredentials, getDeviceChannel } = require('../whatsapp');
 const { scopedDeviceId } = require('../tenancy');
 const cloud = require('../whatsappCloud');
 const { getTemplates, invalidateTemplates, buildCreatePayload } = require('../waTemplates');
@@ -16,6 +16,10 @@ const router = express.Router();
 function requireWaba(req, res) {
   const deviceId = scopedDeviceId(req, res, req.query.deviceId || req.body?.deviceId);
   if (!deviceId) return null;
+  if (getDeviceChannel(deviceId) !== 'whatsapp') {
+    res.status(400).json({ error: 'Message templates are WhatsApp only', code: 'CHANNEL_UNSUPPORTED' });
+    return null;
+  }
   const credentials = getDeviceCredentials(deviceId);
   if (!credentials) {
     res.status(400).json({ error: 'WhatsApp number is not connected', code: 'NOT_CONNECTED' });

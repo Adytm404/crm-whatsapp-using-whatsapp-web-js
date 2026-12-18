@@ -7,6 +7,8 @@ import {
 import socket from '../services/socket';
 import { getCurrentUser, initialsOf } from '../services/currentUser';
 import '../styles/app.css';
+import ChannelIcon from './ChannelIcon';
+import { channelOf } from '../utils/channels';
 
 const SECTIONS = [
   {
@@ -108,11 +110,12 @@ const Sidebar = ({ devices = [], isMobile, isOpen, onClose, isCollapsed, onToggl
       {!isCollapsed && devices.length > 0 && (
         <div className="z-side__numbers">
           <div className="z-side__numbers-head">
-            {connected} of {devices.length} {devices.length === 1 ? 'number' : 'numbers'} connected
+            {connected} of {devices.length} {devices.length === 1 ? 'channel' : 'channels'} connected
           </div>
           {devices.slice(0, 4).map((d) => (
             <div className="z-side__number" key={d.id} title={STATUS_LABEL[d.status] || d.status}>
               <span className={`z-dot z-dot--${d.status}`} aria-hidden="true" />
+              <ChannelIcon channel={channelOf(d)} size={12} title="" />
               <span>{d.name}</span>
             </div>
           ))}

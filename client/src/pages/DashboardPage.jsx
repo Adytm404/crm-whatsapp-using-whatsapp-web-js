@@ -6,6 +6,8 @@ import {
 import api from '../services/api';
 import socket from '../services/socket';
 import { isAdmin } from '../services/currentUser';
+import ChannelIcon from '../components/ChannelIcon';
+import { channelOf } from '../utils/channels';
 import '../styles/app.css';
 
 const RANGES = [
@@ -198,7 +200,10 @@ function WaitingQueue({ waiting, multipleNumbers, now }) {
               <Link to={`/inbox?deviceId=${encodeURIComponent(chat.deviceId)}&chatId=${encodeURIComponent(chat.id)}`}>
                 <Avatar name={chat.name} />
                 <span className="z-queue__name">
-                  {chat.name}
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                    <ChannelIcon channel={channelOf(chat)} size={12} />
+                    {chat.name}
+                  </span>
                   {multipleNumbers && <small>{chat.deviceName}</small>}
                 </span>
                 <span className={`z-queue__wait${late ? ' z-queue__wait--late' : ''}`} title="Waiting for a reply">
@@ -398,21 +403,30 @@ const DashboardPage = ({ devices = [], isMobile, toggleSidebar }) => {
 
         <section className="z-card z-numbers" aria-labelledby="z-numbers-title">
           <div className="z-panel__head">
-            <h2 className="z-panel__title" id="z-numbers-title">WhatsApp numbers</h2>
+            <h2 className="z-panel__title" id="z-numbers-title">Channels</h2>
             {admin && <Link to="/settings" className="z-panel__link">Manage <BsArrowRight aria-hidden="true" /></Link>}
           </div>
           <div className="z-table__wrap">
             <table className="z-table">
               <thead>
-                <tr><th>Name</th><th>Number</th><th>Status</th><th className="z-hide-sm">Quality</th><th className="z-hide-sm">Messaging limit</th></tr>
+                <tr><th>Name</th><th>Number or account</th><th>Status</th><th className="z-hide-sm">Quality</th><th className="z-hide-sm">Messaging limit</th></tr>
               </thead>
               <tbody>
                 {stats.deviceLogs.length === 0 ? (
-                  <tr><td colSpan="5" style={{ color: 'var(--z-muted)', fontWeight: 400 }}>No WhatsApp number connected yet.</td></tr>
+                  <tr><td colSpan="5" style={{ color: 'var(--z-muted)', fontWeight: 400 }}>No channel connected yet.</td></tr>
                 ) : stats.deviceLogs.map((d) => (
                   <tr key={d.id}>
-                    <td>{d.name}</td>
-                    <td>{d.info?.displayPhoneNumber || (d.info?.phone ? `+${d.info.phone}` : '—')}</td>
+                    <td>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+                        <ChannelIcon channel={channelOf(d)} size={14} />
+                        {d.name}
+                      </span>
+                    </td>
+                    <td>
+                      {channelOf(d) === 'whatsapp'
+                        ? (d.info?.displayPhoneNumber || (d.info?.phone ? `+${d.info.phone}` : '—'))
+                        : (d.info?.displayName || d.info?.pageName || '—')}
+                    </td>
                     <td><span className="z-status"><span className={`z-dot z-dot--${d.status}`} aria-hidden="true" />{STATUS_LABEL[d.status] || d.status}</span></td>
                     <td className="z-hide-sm">
                       {QUALITY_LABEL[d.info?.qualityRating]

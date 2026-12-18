@@ -6,9 +6,12 @@ const {
   deleteDevice,
   connectClient,
   connectEmbeddedSignup,
+  connectMetaPage,
+  listMetaPages,
   disconnectClient,
   verifyDevice
 } = require('../whatsapp');
+const { normalizeChannel } = require('../channels');
 const { deleteAutoRespondersByDevice } = require('../autoResponder');
 const { removeDeviceFromChatTemplates } = require('../chatTemplates');
 const { deleteAiChatbotsByDevice } = require('../aiChatbots');
@@ -36,14 +39,16 @@ router.get('/list', (req, res) => {
   res.json(getAllDevicesState(req.user.workspaceId));
 });
 
-// POST /api/device/create
+// POST /api/device/create — body: { name, channel?: 'whatsapp' | 'messenger' | 'instagram' }
 router.post('/create', requireAdmin, requireActiveWorkspace, (req, res) => {
   const name = String(req.body?.name || '').trim();
   if (!name) return res.status(400).json({ error: 'Name is required' });
+  const channel = normalizeChannel(req.body?.channel);
+  if (!channel) return res.status(400).json({ error: 'Channel must be whatsapp, messenger or instagram', code: 'VALIDATION' });
   // Random suffix: two workspaces may create a number in the same millisecond.
   const id = `device_${Date.now()}${Math.floor(Math.random() * 1000).toString().padStart(3, '0')}`;
-  const device = createDevice(id, name, req.user.workspaceId);
-  res.json({ success: true, device: { id: device.id, name: device.name, status: device.status } });
+  const device = createDevice(id, name, req.user.workspaceId, channel);
+  res.json({ success: true, device: { id: device.id, name: device.name, status: device.status, channel: device.channel } });
 });
 
 // DELETE /api/device/:id
@@ -79,6 +84,29 @@ router.post('/:id/embedded-signup', requireAdmin, requireActiveWorkspace, async 
     if (!getWhatsAppState(req.params.id)) return res.status(404).json({ error: 'Device not found' });
     const state = await connectEmbeddedSignup(req.params.id, req.body || {});
     res.json({ success: true, state });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+// POST /api/device/:id/connect-meta-page — Messenger / Instagram channels
+// body: { channel, code? } (Facebook Login for Business) or { channel, pageAccessToken, pageId?, igUserId? } (manual),
+//       then { channel, pageId } to pick a Page after a login that returned several.
+// → { success, state } or { success: false, needsPageSelection: true, pages: [...] }
+router.post('/:id/connect-meta-page', requireAdmin, requireActiveWorkspace, async (req, res) => {
+  try {
+    const result = await connectMetaPage(req.params.id, req.body || {});
+    if (result.needsPageSelection) return res.json({ success: false, needsPageSelection: true, pages: result.pages });
+    res.json({ success: true, state: result.state });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+// GET /api/device/:id/meta-pages — Pages from the last Facebook login (no tokens)
+router.get('/:id/meta-pages', requireAdmin, (req, res) => {
+  try {
+    res.json(listMetaPages(req.params.id));
   } catch (error) {
     sendError(res, error);
   }

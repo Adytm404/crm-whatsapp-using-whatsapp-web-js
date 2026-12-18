@@ -1,9 +1,10 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { BsMegaphone, BsPlay, BsPauseFill, BsList, BsDownload, BsFiletypeCsv, BsClock, BsXCircle } from 'react-icons/bs';
 import api from '../services/api';
 import socket from '../services/socket';
 import Modal from '../components/Modal';
 import TemplatePicker from '../components/TemplatePicker';
+import { channelOf } from '../utils/channels';
 
 const BROADCAST_IMPORT_STORAGE_KEY = 'broadcast_import_payload';
 
@@ -18,7 +19,9 @@ function mergeNumbers(existing, incoming) {
   return Array.from(new Set([...parseNumbers(existing), ...incoming.map((item) => String(item || '').trim()).filter(Boolean)]));
 }
 
-const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggleSidebar }) => {
+const BroadcastPage = ({ devices: allDevices, activeDeviceId, setActiveDeviceId, isMobile, toggleSidebar }) => {
+  // Broadcasts are template messages: WhatsApp only (Instagram and Facebook have no templates).
+  const devices = useMemo(() => allDevices.filter((d) => channelOf(d) === 'whatsapp'), [allDevices]);
   const [numbers, setNumbers] = useState('');
   const [templateSelection, setTemplateSelection] = useState(null);
   const [pickerKey, setPickerKey] = useState(0);
@@ -85,7 +88,7 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
 
   // Pick the only connected number automatically, like the inbox does.
   useEffect(() => {
-    if (activeDeviceId) return;
+    if (activeDeviceId && devices.some((d) => d.id === activeDeviceId)) return;
     const connected = devices.filter((d) => d.status === 'connected');
     if (connected.length === 1) setActiveDeviceId(connected[0].id);
   }, [devices, activeDeviceId, setActiveDeviceId]);
@@ -305,9 +308,9 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
           </div>
           <h2>WhatsApp not connected</h2>
           <p className="text-muted" style={{textAlign: 'center', marginBottom: '1.5rem'}}>
-            Select a connected device to send broadcast messages.
+            Select a connected WhatsApp number to send broadcast messages.
           </p>
-          {devices.length > 1 && (
+          {devices.length > 0 && (
             <select 
                className="input-field" 
                style={{maxWidth: '300px'}}

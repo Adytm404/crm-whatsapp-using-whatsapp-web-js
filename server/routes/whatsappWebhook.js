@@ -1,6 +1,8 @@
 // Public Meta webhook endpoint (no JWT). Configure it in the App Dashboard as
 //   https://<your-domain>/api/whatsapp/webhook
-// with the verify token from Settings → WhatsApp API.
+// with the verify token from Settings → WhatsApp API. The same URL serves the
+// WhatsApp Business Account, Page (Messenger) and Instagram webhook objects;
+// handleWebhookPayload dispatches on payload.object.
 const express = require('express');
 const { getWaSettings } = require('../waSettings');
 const { verifyWebhookSignature } = require('../whatsappCloud');

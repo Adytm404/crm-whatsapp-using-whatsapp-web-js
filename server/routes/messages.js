@@ -13,7 +13,8 @@ const {
   updateChatProfile,
   sendTextMessage,
   sendMediaMessage,
-  sendTemplateMessage
+  sendTemplateMessage,
+  assertTemplatesSupported
 } = require('../whatsapp');
 const { prepareTemplate, parseParams, renderPreview } = require('../waTemplates');
 const { findWorkspaceUser } = require('../auth');
@@ -134,7 +135,8 @@ router.post('/:chatId/send', requireActiveWorkspace, async (req, res) => {
     const deviceId = scopedDeviceId(req, res, deviceIdOf(req));
     if (!deviceId) return;
     const { message, quotedMessageId } = req.body || {};
-    const sent = await sendTextMessage(deviceId, req.params.chatId, message, { replyTo: quotedMessageId || undefined });
+    // humanAgent: typed by a person, so Messenger/Instagram may use the Human Agent tag (see sendPolicy).
+    const sent = await sendTextMessage(deviceId, req.params.chatId, message, { replyTo: quotedMessageId || undefined, humanAgent: true });
     noteHumanReply(deviceId, req.params.chatId, req.user?.id);
     res.json({ success: true, messageId: sent.id, message: sent });
   } catch (error) {
@@ -150,7 +152,8 @@ router.post('/:chatId/send-media', requireActiveWorkspace, upload.single('file')
     if (!req.file) return res.status(400).json({ error: 'No file provided' });
     const sent = await sendMediaMessage(deviceId, req.params.chatId, req.file, {
       caption: req.body?.caption || undefined,
-      replyTo: req.body?.quotedMessageId || undefined
+      replyTo: req.body?.quotedMessageId || undefined,
+      humanAgent: true
     });
     noteHumanReply(deviceId, req.params.chatId, req.user?.id);
     res.json({ success: true, messageId: sent.id, message: sent });
@@ -165,6 +168,7 @@ router.post('/:chatId/send-template', requireActiveWorkspace, upload.single('hea
   try {
     const deviceId = scopedDeviceId(req, res, deviceIdOf(req));
     if (!deviceId) return;
+    assertTemplatesSupported(deviceId);
     const { name, language } = req.body || {};
     const { template, components, input } = await prepareTemplate(deviceId, {
       name, language, params: parseParams(req.body?.params)

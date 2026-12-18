@@ -75,7 +75,13 @@ function buildFilterParams(deviceId, q) {
   return [deviceId, q, like, like, like, like, qDigits, digitLike, digitLike, digitLike];
 }
 
+// Messenger (@fb) and Instagram (@ig) chat ids are numeric user ids, not phone numbers.
+function isPageChat(row) {
+  return /@(fb|ig)$/.test(String(row.chat_id || ''));
+}
+
 function getPhoneFromStoredRow(row) {
+  if (isPageChat(row)) return null;
   return normalizeAnyPhoneCandidate(row.phone_number)
     || normalizeAnyPhoneCandidate(row.formatted_phone_number)
     || normalizeAnyPhoneCandidate(row.chat_id);
@@ -88,6 +94,7 @@ function rowToCustomer(row, resolvedPhone = null, resolvedFormattedPhone = null)
   return {
     id: row.chat_id,
     chatId: row.chat_id,
+    channel: row.channel || 'whatsapp',
     name: row.name || '',
     phoneNumber: phoneNumber || null,
     formattedPhoneNumber: formattedPhoneNumber || null,

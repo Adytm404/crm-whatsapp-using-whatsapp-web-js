@@ -264,6 +264,24 @@ function initSchema() {
   // chat_templates.shortcut (SQLite cannot drop it without a table rebuild).
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_chat_templates_ws_shortcut ON chat_templates(workspace_id, shortcut)');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_devices_phone_number_id ON devices(phone_number_id) WHERE phone_number_id IS NOT NULL');
+
+  // Channels: a device is a WhatsApp number, a Facebook Page (Messenger) or an
+  // Instagram professional account linked to a Page. Rows that predate channels
+  // are WhatsApp numbers.
+  addColumnIfMissing("ALTER TABLE devices ADD COLUMN channel TEXT NOT NULL DEFAULT 'whatsapp'");
+  addColumnIfMissing('ALTER TABLE devices ADD COLUMN page_id TEXT');
+  addColumnIfMissing('ALTER TABLE devices ADD COLUMN ig_user_id TEXT');
+  addColumnIfMissing('ALTER TABLE devices ADD COLUMN channel_info_json TEXT');
+  addColumnIfMissing('ALTER TABLE devices ADD COLUMN token_expires_at INTEGER');
+  addColumnIfMissing("ALTER TABLE chats ADD COLUMN channel TEXT NOT NULL DEFAULT 'whatsapp'");
+  // Channel-specific context of a message: IG story reply/mention, reaction, postback.
+  addColumnIfMissing('ALTER TABLE messages ADD COLUMN meta_json TEXT');
+  // One Page per Messenger device, one IG account per Instagram device (a Page
+  // may be connected once as Messenger and once through its linked Instagram).
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_devices_messenger_page ON devices(page_id) WHERE page_id IS NOT NULL AND channel = 'messenger'");
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_devices_ig_user ON devices(ig_user_id) WHERE ig_user_id IS NOT NULL AND channel = 'instagram'");
+  addColumnIfMissing('ALTER TABLE wa_platform_settings ADD COLUMN pages_login_config_id TEXT');
+  addColumnIfMissing('ALTER TABLE wa_platform_settings ADD COLUMN human_agent_enabled INTEGER');
 }
 
 function jsonStringify(value) {

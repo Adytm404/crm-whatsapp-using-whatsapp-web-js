@@ -481,8 +481,8 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
           </div>
         )}
         <div style={styles.emptyCard}>
-          <h2 style={{ marginTop: 0 }}>Select device</h2>
-          <p style={styles.helperText}>Choose the WhatsApp device you want to use to view the contact pipeline.</p>
+          <h2 style={{ marginTop: 0 }}>Select channel</h2>
+          <p style={styles.helperText}>Choose the channel whose contact pipeline you want to view.</p>
           <div style={styles.deviceGrid}>
             {devices.map((device) => (
               <button key={device.id} style={styles.deviceButton} onClick={() => handleSelectDevice(device.id)}>
@@ -512,7 +512,7 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
         <div style={styles.emptyCard}>
           <BsKanban size={40} color="var(--brand-primary)" />
           <h2>No device configured</h2>
-          <p style={styles.helperText}>Add a WhatsApp device in Settings before managing session-based pipelines.</p>
+          <p style={styles.helperText}>Add a channel in Settings before managing session-based pipelines.</p>
         </div>
       </div>
     );

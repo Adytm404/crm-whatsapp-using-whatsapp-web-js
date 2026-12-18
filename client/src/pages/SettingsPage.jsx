@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { BsPhone, BsExclamationTriangle, BsCheckCircle, BsList, BsPlus, BsTrash, BsRobot, BsDatabase, BsDownload, BsUpload, BsClockHistory, BsArrowRepeat, BsPersonCircle, BsShieldLock, BsMeta, BsClipboard } from 'react-icons/bs';
+import { BsPhone, BsExclamationTriangle, BsCheckCircle, BsCircle, BsList, BsPlus, BsTrash, BsRobot, BsDatabase, BsDownload, BsUpload, BsClockHistory, BsArrowRepeat, BsPersonCircle, BsShieldLock, BsMeta, BsClipboard, BsChatSquareDots } from 'react-icons/bs';
 import api from '../services/api';
 import Modal from '../components/Modal';
-import { launchEmbeddedSignup } from '../services/embeddedSignup';
+import { launchEmbeddedSignup, launchPagesLogin } from '../services/embeddedSignup';
+import { CHANNELS, channelOf, isPageChannel } from '../utils/channels';
+import ChannelIcon from '../components/ChannelIcon';
 import UsersPanel from '../components/UsersPanel';
 import { isAdmin as currentUserIsAdmin, isPlatformOwner as currentUserIsPlatformOwner } from '../services/currentUser';
 
@@ -53,8 +55,12 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
   const [runningLocalBackup, setRunningLocalBackup] = useState(false);
   const [downloadingBackupName, setDownloadingBackupName] = useState('');
   const [newDeviceName, setNewDeviceName] = useState('');
+  const [newDeviceChannel, setNewDeviceChannel] = useState('whatsapp');
   const [showAddForm, setShowAddForm] = useState(false);
   const [connectForms, setConnectForms] = useState({});
+  // Messenger / Instagram: manual Page token form, and the Page picker after a Facebook login.
+  const [pageForms, setPageForms] = useState({});
+  const [pagePickers, setPagePickers] = useState({});
   const [connectingId, setConnectingId] = useState(null);
   const [waSettings, setWaSettings] = useState({
     appId: '',
@@ -63,7 +69,10 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
     webhookVerifyToken: '',
     embeddedSignupConfigId: '',
     graphApiVersion: 'v27.0',
-    embeddedSignupReady: false
+    embeddedSignupReady: false,
+    pagesLoginConfigId: '',
+    pagesLoginReady: false,
+    humanAgentEnabled: false
   });
   const [savingWaSettings, setSavingWaSettings] = useState(false);
   // Embedded Signup config (no secrets) from /wa-settings/public, readable by any workspace admin.
@@ -71,7 +80,10 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
     appId: '',
     embeddedSignupConfigId: '',
     graphApiVersion: 'v27.0',
-    embeddedSignupReady: false
+    embeddedSignupReady: false,
+    pagesLoginConfigId: '',
+    pagesLoginReady: false,
+    humanAgentEnabled: false
   });
   const isAdmin = currentUserIsAdmin();
   // WhatsApp API, AI credentials and Backup are platform-wide: the platform owner only.
@@ -251,6 +263,72 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
     }
   };
 
+  const getPageForm = (id) => pageForms[id] || { pageAccessToken: '', pageId: '', showManual: false };
+
+  const updatePageForm = (id, patch) => {
+    setPageForms((prev) => ({ ...prev, [id]: { ...getPageForm(id), ...(prev[id] || {}), ...patch } }));
+  };
+
+  const applyPageConnectResult = (deviceId, data) => {
+    setPagePickers((prev) => {
+      const next = { ...prev };
+      if (data?.needsPageSelection) next[deviceId] = data.pages || [];
+      else delete next[deviceId];
+      return next;
+    });
+  };
+
+  const handlePagesLogin = async (device) => {
+    try {
+      setConnectingId(device.id);
+      const { code } = await launchPagesLogin({
+        appId: signupConfig.appId,
+        configId: signupConfig.pagesLoginConfigId,
+        graphApiVersion: signupConfig.graphApiVersion
+      });
+      const res = await api.post(`/device/${device.id}/connect-meta-page`, { channel: channelOf(device), code });
+      applyPageConnectResult(device.id, res.data);
+    } catch (error) {
+      showError('Facebook login failed', error, 'Could not connect this channel.');
+    } finally {
+      setConnectingId(null);
+    }
+  };
+
+  const handlePickPage = async (device, pageId) => {
+    try {
+      setConnectingId(device.id);
+      const res = await api.post(`/device/${device.id}/connect-meta-page`, { channel: channelOf(device), pageId });
+      applyPageConnectResult(device.id, res.data);
+    } catch (error) {
+      showError('Connection failed', error, 'Could not connect this Page.');
+    } finally {
+      setConnectingId(null);
+    }
+  };
+
+  const handlePageTokenConnect = async (device) => {
+    const form = getPageForm(device.id);
+    if (!form.pageAccessToken.trim()) {
+      showError('Missing details', null, 'Paste a Page access token first.');
+      return;
+    }
+    try {
+      setConnectingId(device.id);
+      const res = await api.post(`/device/${device.id}/connect-meta-page`, {
+        channel: channelOf(device),
+        pageAccessToken: form.pageAccessToken.trim(),
+        pageId: form.pageId.trim() || undefined
+      });
+      applyPageConnectResult(device.id, res.data);
+      updatePageForm(device.id, { pageAccessToken: '' });
+    } catch (error) {
+      showError('Connection failed', error, 'Meta rejected this Page access token.');
+    } finally {
+      setConnectingId(null);
+    }
+  };
+
   const handleRefreshDevice = async (id) => {
     try {
       setConnectingId(id);
@@ -271,14 +349,19 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
         appSecret: waSettings.appSecret || undefined,
         webhookVerifyToken: waSettings.webhookVerifyToken,
         embeddedSignupConfigId: waSettings.embeddedSignupConfigId,
-        graphApiVersion: waSettings.graphApiVersion
+        graphApiVersion: waSettings.graphApiVersion,
+        pagesLoginConfigId: waSettings.pagesLoginConfigId,
+        humanAgentEnabled: Boolean(waSettings.humanAgentEnabled)
       });
       setWaSettings((prev) => ({ ...prev, ...res.data, appSecret: '' }));
       setSignupConfig({
         appId: res.data?.appId || '',
         embeddedSignupConfigId: res.data?.embeddedSignupConfigId || '',
         graphApiVersion: res.data?.graphApiVersion || 'v27.0',
-        embeddedSignupReady: Boolean(res.data?.embeddedSignupReady)
+        embeddedSignupReady: Boolean(res.data?.embeddedSignupReady),
+        pagesLoginConfigId: res.data?.pagesLoginConfigId || '',
+        pagesLoginReady: Boolean(res.data?.pagesLoginReady),
+        humanAgentEnabled: Boolean(res.data?.humanAgentEnabled)
       });
       setModal({ isOpen: true, type: 'alert', title: 'Saved', message: 'WhatsApp API settings saved.', onConfirm: closeModal });
     } catch (error) {
@@ -298,8 +381,8 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
     setModal({
       isOpen: true,
       type: 'confirm',
-      title: 'Disconnect device',
-      message: 'Disconnect this number from the CRM? Chat history is kept. You will need to connect it again to send or receive messages.',
+      title: 'Disconnect channel',
+      message: 'Disconnect this channel from the CRM? Chat history is kept. You will need to connect it again to send or receive messages.',
       onConfirm: async () => {
         closeModal();
         try {
@@ -325,8 +408,8 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
     setModal({
       isOpen: true,
       type: 'danger',
-      title: 'Delete device',
-      message: 'Are you sure you want to permanently delete this device? This action cannot be undone.',
+      title: 'Delete channel',
+      message: 'Permanently delete this channel and its chat history? This cannot be undone.',
       onConfirm: async () => {
         closeModal();
         try {
@@ -354,8 +437,9 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
 
     try {
       setLoading(true);
-      await api.post('/device/create', { name: newDeviceName });
+      await api.post('/device/create', { name: newDeviceName, channel: newDeviceChannel });
       setNewDeviceName('');
+      setNewDeviceChannel('whatsapp');
       setShowAddForm(false);
     } catch (error) {
       console.error('Error adding device:', error);
@@ -363,7 +447,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
         isOpen: true,
         type: 'danger',
         title: 'Error',
-        message: 'Failed to add device.',
+        message: 'Failed to add channel.',
         onConfirm: closeModal
       });
     } finally {
@@ -569,29 +653,178 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
     });
   };
 
+  const renderInstagramChecklist = (connected) => (
+    <div style={{ ...styles.tipBox, marginTop: '1rem', marginBottom: 0 }}>
+      <strong>Instagram checklist</strong>
+      {[
+        ['Professional account (business or creator)', connected],
+        ['Linked to a Facebook Page', connected],
+        ['"Allow access to messages" is on in the Instagram app (Settings, Messages and story replies, Message controls, Connected tools)', false]
+      ].map(([label, done]) => (
+        <span key={label} style={{ display: 'flex', gap: '0.5rem', alignItems: 'flex-start', fontSize: '0.875rem' }}>
+          {done
+            ? <BsCheckCircle color="var(--success)" style={{ flexShrink: 0, marginTop: '0.2rem' }} aria-label="Done" />
+            : <BsCircle color="var(--text-muted)" style={{ flexShrink: 0, marginTop: '0.2rem' }} aria-label="Check this yourself" />}
+          {label}
+        </span>
+      ))}
+      {connected && <small style={styles.helpText}>If no DMs arrive within 10 minutes of a test message, turn on "Allow access to messages" first.</small>}
+    </div>
+  );
+
+  const renderPageConnect = (device) => {
+    const channel = channelOf(device);
+    const form = getPageForm(device.id);
+    const picker = pagePickers[device.id];
+    const isInstagram = channel === 'instagram';
+    return (
+      <div style={{ padding: '0.5rem 0' }}>
+        {picker ? (
+          <div>
+            <p style={{ marginTop: 0, fontWeight: 600 }}>{isInstagram ? 'Pick the Page linked to your Instagram account' : 'Pick a Facebook Page'}</p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+              {picker.map((page) => {
+                const disabled = isInstagram && !page.instagram;
+                return (
+                  <button
+                    key={page.id}
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ justifyContent: 'flex-start', textAlign: 'left', height: 'auto', padding: '0.6rem 0.75rem' }}
+                    disabled={disabled || connectingId === device.id}
+                    onClick={() => handlePickPage(device, page.id)}
+                  >
+                    <span style={{ display: 'flex', flexDirection: 'column' }}>
+                      <span style={{ fontWeight: 600 }}>{page.name || page.id}</span>
+                      <small className="text-muted">
+                        {page.instagram ? `Instagram @${page.instagram.username || page.instagram.id}` : isInstagram ? 'No Instagram account linked' : `Page ID ${page.id}`}
+                      </small>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            <button type="button" className="btn btn-ghost btn-sm" style={{ marginTop: '0.75rem' }} onClick={() => applyPageConnectResult(device.id, null)}>
+              Cancel
+            </button>
+          </div>
+        ) : (
+          <div>
+            {!signupConfig.pagesLoginReady && (
+              <div className="alert alert-warning" style={{ padding: '0.5rem 1rem', marginBottom: '1rem', fontSize: '0.875rem' }}>
+                <BsExclamationTriangle size={16} style={{ flexShrink: 0 }} />
+                <span style={{ marginLeft: '0.5rem' }}>
+                  {isPlatformOwner
+                    ? 'Add the Pages login configuration ID in the WhatsApp API tab to enable Facebook login. A Page access token works meanwhile.'
+                    : 'Facebook login is not set up on this server yet. Use a Page access token, or ask the platform operator.'}
+                </span>
+              </div>
+            )}
+            <button
+              type="button"
+              className="btn btn-primary btn-block"
+              onClick={() => handlePagesLogin(device)}
+              disabled={!signupConfig.pagesLoginReady || connectingId === device.id}
+            >
+              <BsMeta /> Connect with Facebook
+            </button>
+            <small style={styles.helpText}>
+              {isInstagram
+                ? 'Log in with the Facebook account that manages the Page linked to your Instagram professional account, then pick that Page.'
+                : 'Log in with Facebook and pick the Page whose inbox you want here.'}
+            </small>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              style={{ marginTop: '0.75rem' }}
+              aria-expanded={form.showManual}
+              onClick={() => updatePageForm(device.id, { showManual: !form.showManual })}
+            >
+              Use a Page access token
+            </button>
+            {form.showManual && (
+              <div style={{ marginTop: '0.75rem' }}>
+                <div className="input-group">
+                  <label className="input-label" htmlFor={`page-token-${device.id}`}>Page access token</label>
+                  <input
+                    id={`page-token-${device.id}`}
+                    type="password"
+                    className="input-field"
+                    placeholder="EAA..."
+                    value={form.pageAccessToken}
+                    onChange={(e) => updatePageForm(device.id, { pageAccessToken: e.target.value })}
+                  />
+                  <small style={styles.helpText}>
+                    A Page token with pages_messaging{isInstagram ? ', instagram_basic and instagram_manage_messages' : ''} and pages_manage_metadata. Tokens from a system user do not expire.
+                  </small>
+                </div>
+                <div className="input-group">
+                  <label className="input-label" htmlFor={`page-id-${device.id}`}>Page ID (optional)</label>
+                  <input
+                    id={`page-id-${device.id}`}
+                    type="text"
+                    inputMode="numeric"
+                    className="input-field"
+                    placeholder="Read from the token when empty"
+                    value={form.pageId}
+                    onChange={(e) => updatePageForm(device.id, { pageId: e.target.value.replace(/\D/g, '') })}
+                  />
+                </div>
+                <button type="button" className="btn btn-secondary btn-block" onClick={() => handlePageTokenConnect(device)} disabled={connectingId === device.id}>
+                  Connect {isInstagram ? 'Instagram account' : 'Page'}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+        {isInstagram && renderInstagramChecklist(false)}
+      </div>
+    );
+  };
+
   const renderDeviceTab = () => (
     <div style={{ ...styles.grid, gridTemplateColumns: isMobile ? '1fr' : 'repeat(auto-fit, minmax(400px, 1fr))' }}>
       <div className="card">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
           <h3 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', margin: 0 }}>
-            <BsPhone color="var(--brand-primary)" /> WhatsApp devices
+            <BsChatSquareDots color="var(--brand-primary)" /> Channels
           </h3>
           {!showAddForm && (
             <button type="button" className="btn btn-primary btn-sm" onClick={() => setShowAddForm(true)}>
-              <BsPlus /> Add device
+              <BsPlus /> Add channel
             </button>
           )}
         </div>
 
         {showAddForm && (
           <form onSubmit={handleAddDevice} style={{ marginBottom: '2rem', padding: '1rem', backgroundColor: 'var(--bg-tertiary)', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
-            <h4 style={{ marginTop: 0, marginBottom: '1rem', fontSize: '1rem' }}>Add new device</h4>
+            <h4 style={{ marginTop: 0, marginBottom: '1rem', fontSize: '1rem' }}>Add a channel</h4>
             <div className="input-group">
-              <label className="input-label">Device tag/name</label>
+              <span className="input-label" id="new-channel-type">Channel</span>
+              <div className="seg" role="radiogroup" aria-labelledby="new-channel-type" style={{ display: 'flex', width: '100%' }}>
+                {CHANNELS.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={newDeviceChannel === c.id}
+                    aria-pressed={newDeviceChannel === c.id}
+                    className="seg-btn"
+                    style={{ flex: 1 }}
+                    onClick={() => setNewDeviceChannel(c.id)}
+                  >
+                    <ChannelIcon channel={c.id} title="" /> {c.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="input-group">
+              <label className="input-label" htmlFor="new-channel-name">Name</label>
               <input
+                id="new-channel-name"
                 type="text"
                 className="input-field"
-                placeholder="e.g. Office WhatsApp"
+                placeholder={newDeviceChannel === 'whatsapp' ? 'e.g. Office WhatsApp' : newDeviceChannel === 'instagram' ? 'e.g. Store Instagram' : 'e.g. Store Facebook Page'}
                 value={newDeviceName}
                 onChange={(e) => setNewDeviceName(e.target.value)}
                 autoFocus
@@ -609,12 +842,12 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
             <div style={styles.iconContainer}>
               <BsPhone size={48} color="var(--text-muted)" />
             </div>
-            <h3>No devices configured</h3>
+            <h3>No channels yet</h3>
             <p className="text-muted" style={{ textAlign: 'center', marginBottom: '1.5rem' }}>
-              Add your first WhatsApp device tag to get started.
+              Add a WhatsApp number, an Instagram account or a Facebook Page to get started.
             </p>
             <button type="button" className="btn btn-primary" onClick={() => setShowAddForm(true)}>
-              Configure device
+              Add channel
             </button>
           </div>
         ) : (
@@ -622,8 +855,11 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
             {devices.map((device) => (
               <div key={device.id} style={{ border: '1px solid var(--border-color)', borderRadius: '12px', padding: '1.5rem', backgroundColor: device.status === 'connected' ? '#f0fdf4' : 'white' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-                  <h4 style={{ margin: 0, fontSize: '1.125rem' }}>{device.name}</h4>
-                  <button type="button" className="btn btn-danger-ghost btn-icon btn-sm" onClick={() => handleDelete(device.id)} title="Delete device" aria-label={`Delete ${device.name}`}>
+                  <h4 style={{ margin: 0, fontSize: '1.125rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                    <ChannelIcon channel={channelOf(device)} size={18} />
+                    {device.name}
+                  </h4>
+                  <button type="button" className="btn btn-danger-ghost btn-icon btn-sm" onClick={() => handleDelete(device.id)} title="Delete channel" aria-label={`Delete ${device.name}`}>
                     <BsTrash />
                   </button>
                 </div>
@@ -633,18 +869,28 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
                     {device.status === 'connected' ? (
                       <div className="alert" style={{ backgroundColor: '#d1fae5', color: '#065f46', border: '1px solid #10b981', padding: '0.5rem 1rem', marginBottom: '1rem' }}>
                         <BsCheckCircle size={18} />
-                        <strong style={{ marginLeft: '0.5rem' }}>Connected via WhatsApp Cloud API</strong>
+                        <strong style={{ marginLeft: '0.5rem' }}>
+                          {{ whatsapp: 'Connected via WhatsApp Cloud API', instagram: 'Connected through the linked Facebook Page', messenger: 'Connected to the Facebook Page' }[channelOf(device)]}
+                        </strong>
                       </div>
                     ) : (
                       <div className="alert alert-warning" style={{ padding: '0.5rem 1rem', marginBottom: '1rem', alignItems: 'flex-start' }}>
                         <BsExclamationTriangle size={18} style={{ flexShrink: 0, marginTop: '0.15rem' }} />
                         <span style={{ marginLeft: '0.5rem' }}>
-                          <strong>Access token rejected.</strong> {device.error || ''} Reconnect this number.
+                          <strong>Access token rejected.</strong> {device.error || ''} Reconnect this {channelOf(device) === 'whatsapp' ? 'number' : 'channel'}.
                         </span>
                       </div>
                     )}
                     <div style={styles.infoCard}>
-                      {[
+                      {(isPageChannel(channelOf(device)) ? [
+                        ...(channelOf(device) === 'instagram' ? [
+                          ['Instagram account', device.info?.igUsername ? `@${device.info.igUsername}` : device.info?.igName],
+                          ['Instagram account ID', device.info?.igUserId]
+                        ] : []),
+                        ['Facebook Page', device.info?.pageName],
+                        ['Page ID', device.info?.pageId],
+                        ['Connected through', device.info?.connectionType === 'facebook_login' ? 'Facebook login' : 'Page access token']
+                      ] : [
                         ['Business name', device.info?.verifiedName],
                         ['Phone number', device.info?.displayPhoneNumber],
                         ['Quality rating', formatStatusCode(device.info?.qualityRating)],
@@ -653,7 +899,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
                         ['Phone number ID', device.info?.phoneNumberId],
                         ['WABA ID', device.info?.wabaId || 'not set (templates disabled)'],
                         ['Connected through', device.info?.connectionType === 'embedded_signup' ? 'Embedded Signup' : 'Manual token']
-                      ].map(([label, value], index, rows) => (
+                      ]).map(([label, value], index, rows) => (
                         <div key={label} style={{ ...styles.infoRow, borderBottom: index === rows.length - 1 ? 'none' : styles.infoRow.borderBottom }}>
                           <span className="text-muted">{label}</span>
                           <span style={{ fontWeight: 600, textAlign: 'right', wordBreak: 'break-all' }}>{value || '-'}</span>
@@ -663,6 +909,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
                     {device.status === 'connected' && device.error && (
                       <small style={styles.helpText}>{device.error}</small>
                     )}
+                    {channelOf(device) === 'instagram' && renderInstagramChecklist(true)}
                     <div style={{ display: 'flex', gap: '0.75rem', marginTop: '1rem' }}>
                       <button type="button" className="btn btn-secondary" onClick={() => handleRefreshDevice(device.id)} disabled={connectingId === device.id} style={{ flex: 1 }}>
                         <BsArrowRepeat /> Refresh
@@ -682,8 +929,12 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
                   <div style={styles.emptyStateContainer}>
                     <div className="spinner" style={styles.spinner}></div>
                     <h4>Connecting to Meta...</h4>
-                    <p className="text-muted" style={{ fontSize: '0.875rem' }}>Checking the number with the WhatsApp Cloud API.</p>
+                    <p className="text-muted" style={{ fontSize: '0.875rem' }}>
+                      {channelOf(device) === 'whatsapp' ? 'Checking the number with the WhatsApp Cloud API.' : 'Checking the Page and subscribing it to webhooks.'}
+                    </p>
                   </div>
+                ) : isPageChannel(channelOf(device)) ? (
+                  renderPageConnect(device)
                 ) : (
                   (() => {
                     const form = getConnectForm(device.id);
@@ -804,13 +1055,20 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
       </div>
 
       <div className="card">
-        <h3 style={{ marginBottom: '1.5rem' }}>Official WhatsApp Cloud API</h3>
+        <h3 style={{ marginBottom: '1.5rem' }}>How channels work</h3>
         <p className="text-muted" style={{ marginBottom: '1rem', lineHeight: '1.6' }}>
-          Each device is one WhatsApp Business phone number connected through Meta's official Cloud API. Messages arrive through the webhook; nothing runs a browser on this server.
+          Each channel is one WhatsApp Business number, one Facebook Page or one Instagram professional account, connected through Meta's official APIs. Messages arrive through the webhook; nothing runs a browser on this server.
         </p>
         <div style={styles.tipBox}>
           <strong>24-hour customer service window</strong>
-          <span>Free-form replies only work within 24 hours of the customer's last message. Outside it, send an approved template.</span>
+          <span>Free-form replies only work within 24 hours of the customer's last message. On WhatsApp you can send an approved template after that.</span>
+        </div>
+        <div style={styles.tipBox}>
+          <strong>Instagram and Facebook</strong>
+          <span>
+            No templates or broadcasts. Outside 24 hours you cannot reply
+            {signupConfig.humanAgentEnabled ? ', except by hand within 7 days (Human Agent tag).' : ' until the customer writes again.'} The AI assistant and auto responders work the same as on WhatsApp.
+          </span>
         </div>
         <div style={styles.tipBox}>
           <strong>Billing</strong>
@@ -873,6 +1131,28 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
           </div>
 
           <div className="input-group">
+            <label className="input-label" htmlFor="pages-login-config">Pages login configuration ID</label>
+            <input
+              id="pages-login-config"
+              type="text"
+              className="input-field"
+              placeholder="Facebook Login for Business configuration for Pages and Instagram"
+              value={waSettings.pagesLoginConfigId || ''}
+              onChange={(e) => setWaSettings((prev) => ({ ...prev, pagesLoginConfigId: e.target.value.trim() }))}
+            />
+            <small style={styles.helpText}>A separate configuration from Embedded Signup, with Page and Instagram assets and a system user token that never expires. Used by Instagram and Facebook channels.</small>
+          </div>
+
+          <label style={styles.toggleRowForm}>
+            <input
+              type="checkbox"
+              checked={Boolean(waSettings.humanAgentEnabled)}
+              onChange={(e) => setWaSettings((prev) => ({ ...prev, humanAgentEnabled: e.target.checked }))}
+            />
+            Meta approved the Human Agent feature for this app (manual Instagram and Facebook replies up to 7 days)
+          </label>
+
+          <div className="input-group">
             <label className="input-label">Graph API version</label>
             <input
               type="text"
@@ -904,6 +1184,9 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
         <h3 style={{ marginBottom: '1rem' }}>Webhook setup</h3>
         <p className="text-muted" style={{ fontSize: '0.875rem', lineHeight: 1.6, marginTop: 0 }}>
           In the App Dashboard open WhatsApp → Configuration → Webhook, paste these two values, then subscribe to the <code>messages</code>, <code>account_update</code> and <code>message_template_status_update</code> fields. The URL must be public HTTPS.
+        </p>
+        <p className="text-muted" style={{ fontSize: '0.875rem', lineHeight: 1.6 }}>
+          Use the same URL and token for the <strong>Page</strong> webhook (<code>messages</code>, <code>messaging_postbacks</code>, <code>message_deliveries</code>, <code>message_reads</code>, <code>message_reactions</code>, <code>message_echoes</code>) and the <strong>Instagram</strong> webhook (<code>messages</code>, <code>messaging_seen</code>, <code>message_reactions</code>, <code>messaging_postbacks</code>).
         </p>
         <div style={styles.tipBox}>
           <strong>Callback URL</strong>
@@ -1311,7 +1594,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
           )}
           <div>
             <h1 className="page-title">Settings</h1>
-            <p className="page-subtitle">Manage WhatsApp numbers, the Meta app, AI provider credentials, and account.</p>
+            <p className="page-subtitle">Manage channels, the Meta app, AI provider credentials, and account.</p>
           </div>
         </div>
       </div>
@@ -1321,7 +1604,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
           {isAdmin && (
             <>
               <button type="button" role="tab" className="tab" aria-selected={activeTab === 'devices'} onClick={() => setActiveTab('devices')}>
-                <BsPhone /> Devices
+                <BsChatSquareDots /> Channels
               </button>
             </>
           )}

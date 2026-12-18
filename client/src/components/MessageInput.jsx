@@ -22,9 +22,14 @@ function extractTemplateQuery(value, cursorPosition) {
   };
 }
 
-// windowOpen: whether WhatsApp's 24-hour customer service window is open for
-// this chat. When it is closed only approved templates can be sent.
-const MessageInput = ({ onSendMessage, replyTo, onCancelReply, templates = [], windowOpen = true, windowClosesAt = null, windowClosingSoon = false, onOpenTemplatePicker, sendError = '' }) => {
+// windowOpen: whether the 24-hour customer service window is open for this
+// chat. When it is closed, WhatsApp chats can only get an approved template;
+// Instagram/Facebook chats can get a manual reply until humanAgentUntil (Meta's
+// Human Agent tag, when enabled) and nothing after that.
+const MessageInput = ({
+  onSendMessage, replyTo, onCancelReply, templates = [], windowOpen = true, windowClosesAt = null, windowClosingSoon = false,
+  onOpenTemplatePicker, sendError = '', channel = 'whatsapp', channelName = 'WhatsApp', humanAgentUntil = null
+}) => {
   const [message, setMessage] = useState('');
   const [file, setFile] = useState(null);
   const [templateState, setTemplateState] = useState({ query: '', tokenStart: 0, tokenEnd: 0, selectedIndex: 0 });
@@ -175,7 +180,27 @@ const MessageInput = ({ onSendMessage, replyTo, onCancelReply, templates = [], w
     }
   };
 
-  if (!windowOpen) {
+  const pageChannel = channel !== 'whatsapp';
+  const humanAgentOpen = Boolean(pageChannel && !windowOpen && humanAgentUntil && humanAgentUntil > Date.now());
+
+  if (!windowOpen && pageChannel && !humanAgentOpen) {
+    return (
+      <div style={styles.container}>
+        <div style={styles.windowClosedBar}>
+          <BsClock size={18} color="#b45309" style={{ flexShrink: 0 }} />
+          <div style={{ flex: '1 1 220px', minWidth: 0 }}>
+            <div style={{ fontWeight: 600, fontSize: '0.875rem' }}>24-hour reply window is closed</div>
+            <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+              {channelName} only allows replies within 24 hours of the customer's last message, and has no templates. You can reply again after they message you.
+            </div>
+          </div>
+        </div>
+        {sendError && <div style={styles.sendError}>{sendError}</div>}
+      </div>
+    );
+  }
+
+  if (!windowOpen && !pageChannel) {
     return (
       <div style={styles.container}>
         <div style={styles.windowClosedBar}>
@@ -198,6 +223,11 @@ const MessageInput = ({ onSendMessage, replyTo, onCancelReply, templates = [], w
   return (
     <div style={styles.container}>
       {sendError && <div style={styles.sendError}>{sendError}</div>}
+      {humanAgentOpen && (
+        <div style={styles.windowHint}>
+          <BsClock size={12} /> Outside the 24-hour window. You can reply by hand until {new Date(humanAgentUntil).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} (Human Agent). Bots stay quiet.
+        </div>
+      )}
       {windowClosingSoon && windowClosesAt && (
         <div style={styles.windowHint}>
           <BsClock size={12} /> Reply window closes at {new Date(windowClosesAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}

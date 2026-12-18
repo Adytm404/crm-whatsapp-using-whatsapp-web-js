@@ -50,6 +50,7 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS:-}
       # true = halaman /register boleh membuat akun baru (semua user melihat semua chat)
       ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-false}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-https://crm.zenhosta.com}
       # Halaman publik /privacy dan /data-deletion (wajib untuk Meta App Review)
       LEGAL_ENTITY_NAME: ${LEGAL_ENTITY_NAME:-}
       LEGAL_CONTACT_EMAIL: ${LEGAL_CONTACT_EMAIL:-}

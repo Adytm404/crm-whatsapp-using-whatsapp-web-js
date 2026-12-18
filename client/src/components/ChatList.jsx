@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { BsEnvelope, BsList, BsPlus } from 'react-icons/bs';
 import api from '../services/api';
 import { getCurrentUser, initialsOf } from '../services/currentUser';
+import ChannelIcon from './ChannelIcon';
+import { channelOf } from '../utils/channels';
 
 const VIEWS = [
   { id: 'all', label: 'All' },
@@ -36,6 +38,7 @@ const renderHighlightedText = (text, query) => {
   });
 };
 
+// onStartChat is omitted for channels where only the customer can open a conversation (Instagram, Facebook).
 const ChatList = ({ chats, activeChat, activeDeviceId, onSelectChat, isMobile, toggleSidebar, onStartChat, users = [] }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [historySearchChats, setHistorySearchChats] = useState(null);
@@ -129,11 +132,13 @@ const ChatList = ({ chats, activeChat, activeDeviceId, onSelectChat, isMobile, t
       </div>
 
       <div style={styles.searchContainer}>
-        <div style={styles.actionsRow}>
-          <button type="button" className="btn btn-secondary btn-icon btn-sm" onClick={onStartChat} title="New chat" aria-label="New chat">
-            <BsPlus size={18} />
-          </button>
-        </div>
+        {onStartChat && (
+          <div style={styles.actionsRow}>
+            <button type="button" className="btn btn-secondary btn-icon btn-sm" onClick={onStartChat} title="New chat" aria-label="New chat">
+              <BsPlus size={18} />
+            </button>
+          </div>
+        )}
         <div style={styles.searchInputWrapper}>
           <input
             type="text"
@@ -167,7 +172,7 @@ const ChatList = ({ chats, activeChat, activeDeviceId, onSelectChat, isMobile, t
               <BsEnvelope color="var(--brand-primary)" size={24} />
             </div>
             <h4 style={styles.emptyTitle}>No conversations yet</h4>
-            <p style={styles.emptyText}>Messages from WhatsApp will appear here</p>
+            <p style={styles.emptyText}>New messages will appear here</p>
           </div>
         ) : displayedChats.length === 0 ? (
           <div style={styles.empty}>
@@ -189,6 +194,9 @@ const ChatList = ({ chats, activeChat, activeDeviceId, onSelectChat, isMobile, t
                 <div style={styles.avatarPlaceholder}>
                   {chat.name.charAt(0).toUpperCase()}
                 </div>
+                <span style={styles.channelBadge}>
+                  <ChannelIcon channel={channelOf(chat)} size={11} />
+                </span>
                 {chat.assignedUserId && (
                   <span
                     style={styles.assignee}
@@ -245,6 +253,7 @@ const styles = {
   // Full width, and scrolls sideways instead of overflowing when the counts get long.
   views: { display: 'flex', width: '100%', marginTop: '0.6rem', overflowX: 'auto', scrollbarWidth: 'none' },
   viewBtn: { flex: '1 0 auto' },
+  channelBadge: { position: 'absolute', left: '-3px', bottom: '-3px', width: '18px', height: '18px', borderRadius: '50%', background: 'white', display: 'grid', placeItems: 'center', boxShadow: '0 0 0 1px var(--border-color)' },
   assignee: { position: 'absolute', right: '-4px', bottom: '-4px', width: '20px', height: '20px', borderRadius: '50%', background: '#334155', color: 'white', fontSize: '0.55rem', fontWeight: 700, display: 'grid', placeItems: 'center', border: '2px solid white' },
   tagRow: { display: 'flex', gap: '0.25rem', flexWrap: 'wrap', marginTop: '0.2rem' },
   tag: { fontSize: '0.6rem', padding: '0.05rem 0.4rem', borderRadius: '6px', background: '#eef2ff', color: '#3730a3', fontWeight: 600 },
