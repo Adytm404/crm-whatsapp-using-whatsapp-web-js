@@ -1,7 +1,7 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import {
-  BsWhatsapp, BsChatDotsFill, BsCheck, BsRobot, BsCalendarCheck, BsPeople, BsShop, BsBriefcase, BsBuilding,
+  BsWhatsapp, BsChatDotsFill, BsCheck, BsCheckAll, BsChevronLeft, BsCameraVideo, BsTelephone, BsPlusLg, BsCamera, BsMicFill, BsReception4, BsWifi, BsBatteryFull, BsStickies, BsRobot, BsCalendarCheck, BsPeople, BsShop, BsBriefcase, BsBuilding,
   BsMegaphone, BsKanban, BsShieldCheck, BsLightningCharge, BsBook, BsArrowRight, BsInboxes, BsPatchCheck
 } from 'react-icons/bs';
 import '../styles/marketing.css';
@@ -38,34 +38,72 @@ function Nav() {
   );
 }
 
+// Customer's phone: their own messages sit on the right (green), the shop's
+// instant replies arrive on the left. Purely decorative, hidden from screen readers.
+function Msg({ side, time, read, tail, delay, children }) {
+  return (
+    <div
+      className={`mk-msg mk-msg--${side}${tail ? ' mk-msg--tail' : ''}`}
+      style={{ animationDelay: `${delay}s` }}
+    >
+      {children}
+      <span className="mk-msg__spacer" />
+      <span className="mk-msg__meta">
+        {time}
+        {side === 'out' && <BsCheckAll className={read ? 'mk-msg__read' : ''} />}
+      </span>
+    </div>
+  );
+}
+
 function HeroPhone() {
   return (
     <div className="mk-hero__visual">
-      <div className="mk-phone" aria-hidden="true">
-        <div className="mk-phone__screen">
-          <div className="mk-phone__bar">
-            <span className="mk-phone__avatar">TK</span>
-            <div>
-              <div className="mk-phone__name">Toko Kirana</div>
-              <div className="mk-phone__status">Akun bisnis resmi</div>
-            </div>
+      <div className="mk-device" aria-hidden="true">
+        <span className="mk-device__btn mk-device__btn--action" />
+        <span className="mk-device__btn mk-device__btn--vol-up" />
+        <span className="mk-device__btn mk-device__btn--vol-down" />
+        <span className="mk-device__btn mk-device__btn--power" />
+        <div className="mk-device__screen">
+          <div className="mk-device__island" />
+          <div className="mk-device__status">
+            <span>09.41</span>
+            <span className="mk-device__status-icons"><BsReception4 /><BsWifi /><BsBatteryFull /></span>
           </div>
-          <div className="mk-phone__body">
-            <div className="mk-bubble mk-bubble--in">Halo kak, gamis ukuran L masih ada?<small>09.12</small></div>
-            <div className="mk-bubble mk-bubble--out">
-              <span className="mk-bubble__tag">AI Assistant</span><br />
-              Masih ada kak, tersedia 3 warna: navy, sage, dan maroon. Mau saya kirimkan fotonya?<small>09.12 ✓✓</small>
-            </div>
-            <div className="mk-bubble mk-bubble--in">Boleh, yang sage ya 🙏<small>09.13</small></div>
-            <div className="mk-typing"><span /><span /><span /></div>
+
+          <div className="mk-chat__head">
+            <span className="mk-chat__back"><BsChevronLeft /><b>3</b></span>
+            <span className="mk-chat__avatar">TK</span>
+            <span className="mk-chat__who">
+              <span className="mk-chat__name">Toko Kirana</span>
+              <span className="mk-chat__state">mengetik…</span>
+            </span>
+            <span className="mk-chat__actions"><BsCameraVideo /><BsTelephone /></span>
           </div>
+
+          <div className="mk-chat__body">
+            <span className="mk-chat__day">Hari ini</span>
+            <Msg side="out" time="09.12" read tail delay={0.2}>Halo kak, gamis ukuran L masih ada?</Msg>
+            <Msg side="in" time="09.12" tail delay={0.9}>Masih ada kak 😊 Ukuran L tersedia 3 warna: navy, sage, dan maroon.</Msg>
+            <Msg side="in" time="09.12" delay={1.3}>Mau saya kirimkan foto warnanya?</Msg>
+            <Msg side="out" time="09.13" read tail delay={2.1}>Boleh, yang sage ya 🙏</Msg>
+            <div className="mk-chat__typing" style={{ animationDelay: '2.7s' }}><span /><span /><span /></div>
+          </div>
+
+          <div className="mk-chat__composer">
+            <BsPlusLg className="mk-chat__icon" />
+            <span className="mk-chat__input">Ketik pesan<BsStickies /></span>
+            <BsCamera className="mk-chat__icon" />
+            <span className="mk-chat__mic"><BsMicFill /></span>
+          </div>
+          <span className="mk-device__home" />
         </div>
       </div>
-      <div className="mk-float" style={{ left: '0%', top: '4%' }}>
+      <div className="mk-float" style={{ left: '-2%', top: '38%' }}>
         <span className="mk-float__icon" style={{ background: '#e7f6ee', color: '#0e6b47' }}><BsLightningCharge /></span>
-        Dibalas dalam 4 detik
+        Dibalas AI dalam 4 detik
       </div>
-      <div className="mk-float" style={{ right: '0%', bottom: '14%' }}>
+      <div className="mk-float" style={{ right: '-4%', top: '22%' }}>
         <span className="mk-float__icon" style={{ background: '#fff4d6', color: '#a16207' }}><BsKanban /></span>
         Lead masuk tahap “Tertarik”
       </div>
