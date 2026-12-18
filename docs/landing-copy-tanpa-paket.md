@@ -201,3 +201,48 @@ Tagline baru (lihat bagian 3). Kolom Produk tambah `Harga`.
 4. Halaman login/register: panel samping cukup ganti poin ketiga menjadi "Semua fitur terbuka, tanpa paket".
 
 Kalau P1–P6 belum diputuskan tapi ingin pasang sekarang, versi aman yang tetap benar adalah: hero, strip pembeda, statement, dan FAQ "Beneran nggak ada paket?", **tanpa** section harga berangka dan tanpa klaim tentang saldo atau biaya Meta.
+
+---
+
+## 7. Tambahan: trial 7 hari
+
+Aturan lengkapnya ada di `docs/plan-model-bisnis.md` bagian 4A:
+- trial 7 hari, semua fitur, tanpa deposit;
+- dimulai saat nomor pertama tersambung;
+- setelah itu fitur yang memakan biaya terkunci sampai ada saldo.
+
+Copy di bawah menyesuaikan landing yang sekarang. Pesan utamanya tetap "tanpa paket, semua fitur terbuka", ditambah satu janji: **coba dulu, bayar belakangan**.
+
+**Hero**
+- **Eyebrow:** `✓✓ Coba 7 hari · semua fitur terbuka` (menggantikan "Tanpa paket · semua fitur terbuka")
+- **H1 (tetap):** Semua fitur terbuka. Cukup satu deposit
+- **Sub (ubah kalimat terakhir):** "… Coba dulu 7 hari tanpa deposit. Kalau cocok, isi deposit sekali dan semuanya lanjut jalan."
+- **CTA utama:**
+  - saat pendaftaran mandiri sudah dibuka: **Coba 7 hari**;
+  - selama pendaftaran masih tertutup: **Minta trial 7 hari**, ke WhatsApp dengan pesan "Halo, saya ingin mencoba Zenhosta CRM 7 hari untuk bisnis saya."
+- **Baris kecil di bawah CTA:** `Tanpa kartu, tanpa deposit untuk mulai. Biaya pesan WhatsApp tetap ditagih Meta ke akun bisnismu.`
+
+**Strip pembeda** (ganti item pertama):
+
+| Teks |
+|---|
+| Coba 7 hari, semua fitur |
+| AI Assistant sudah termasuk |
+| Broadcast resmi sudah termasuk |
+| Tanpa paket Basic/Pro |
+
+**Cara kerja** (langkah baru di depan):
+1. **Coba 7 hari**: daftar, sambungkan nomor, dan trial langsung jalan dengan semua fitur.
+2. **Ajari AI**: unggah katalog atau isi knowledge, lalu nyalakan AI Assistant.
+3. **Lihat hasilnya**: AI menjawab pelanggan sungguhan selama trial.
+4. **Isi deposit kalau cocok**: semua fitur lanjut jalan, tanpa memilih paket.
+
+**FAQ** (tambahkan setelah "Beneran nggak ada paket?"):
+- **Trial-nya beneran semua fitur?** Beneran: AI Assistant, broadcast, auto-responder, pipeline, dan knowledge. Ada kuota wajar selama trial supaya nggak dipakai untuk spam, dan sisa kuotanya kelihatan di dashboard.
+- **Setelah 7 hari gimana?** Kalau sudah isi deposit, semuanya lanjut tanpa jeda. Kalau belum, AI, broadcast, dan otomasi berhenti dulu, tapi inbox tetap bisa dipakai membalas manual selama 14 hari, dan datamu nggak dihapus.
+- **Perlu kartu kredit untuk trial?** Nggak, untuk Zenhosta. Tapi WhatsApp mewajibkan metode pembayaran di akun Meta bisnismu, karena pesan template dan balasan di atas kuota gratis Meta ditagih langsung oleh Meta.
+- **Kalau deposit di tengah trial, sisa trial hangus?** Nggak. Trial tetap jalan sampai hari ke-7, dan saldo baru mulai terpakai setelahnya.
+
+**Kata yang dihindari untuk trial:** "gratis selamanya", "gratis tanpa biaya apa pun". Biaya Meta tetap ada. Pakai **"coba 7 hari tanpa deposit"**.
+
+**Kapan dipasang:** copy trial boleh live begitu operator siap menjalankan trial secara manual (fase "Sekarang" di plan model bisnis). Kunci fitur otomatisnya (B11–B12) menyusul di fase beta billing.

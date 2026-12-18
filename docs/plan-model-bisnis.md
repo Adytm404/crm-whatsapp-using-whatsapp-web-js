@@ -14,6 +14,7 @@ Angka rupiah di dokumen ini adalah **usulan awal untuk dihitung ulang**, bukan h
 | Yang didapat | Semua fitur untuk semua akun: inbox multi-nomor, multi-admin, AI Assistant, auto-responder, broadcast, pipeline, backup, dan nanti MCP serta Knowledge Importer |
 | Yang dibayar | (1) **Biaya nomor aktif per hari**, (2) **biaya AI per balasan**. Hanya dua meteran, mudah dipahami |
 | Biaya Meta | **Ditagih Meta langsung ke business portfolio milik pelanggan** (metode pembayaran di Billing Hub/WhatsApp Manager mereka sendiri). Ini aturan Meta untuk Tech Provider, bukan pilihan kita. Tidak lewat deposit |
+| **Trial** | **7 hari, semua fitur, tanpa deposit**, dengan kuota wajar. Dimulai saat nomor pertama tersambung. Setelah trial, fitur yang memakan biaya (AI, otomasi, broadcast, nomor tambahan) **terkunci sampai workspace punya saldo** |
 | Deposit minimal | Rp100.000 *(usulan)* |
 | Saldo hangus? | Tidak hangus selama akun aktif. Akun tanpa aktivitas dan tanpa top-up 12 bulan masuk proses penutupan dengan pemberitahuan *(usulan)* |
 | Saat saldo habis | **Inbox tetap jalan** (lihat dan balas manual). Yang berhenti hanya AI, auto-responder, dan broadcast terjadwal. Pelanggan bisnis tidak pernah terputus dari chat pelanggannya |
@@ -147,6 +148,57 @@ Pelajaran dari tabel:
 
 ---
 
+## 4A. Trial 7 hari dan fitur yang terkunci
+
+Tujuannya: calon pelanggan bisa merasakan semua fitur, termasuk momen AI menjawab pelanggannya, sebelum mengeluarkan uang. Setelah itu, deposit menjadi syarat untuk fitur yang memakan biaya.
+
+### Aturan trial
+
+| Aturan | Usulan | Alasan |
+|---|---|---|
+| Durasi | 7 hari kalender | Cukup untuk menyambung nomor, mengisi knowledge, dan melihat AI bekerja di chat sungguhan |
+| Mulai | **Saat nomor WhatsApp pertama tersambung**, bukan saat daftar. Kalau 7 hari setelah daftar belum ada nomor tersambung, trial tetap dimulai | Waktu menunggu verifikasi atau pembayaran di Meta tidak memakan jatah trial, tapi akun juga tidak menggantung selamanya |
+| Syarat mulai | Tanpa deposit, tanpa kartu. Email terverifikasi | Hambatan sekecil mungkin |
+| Fitur | **Semua fitur terbuka** | Sesuai janji landing |
+| Kuota wajar selama trial *(usulan)* | 1 nomor · 300 balasan AI · impor knowledge 30 halaman · broadcast total 100 penerima | Membatasi biaya AI kita dan mencegah trial dipakai untuk spam yang merusak reputasi nomor. Kuota terlihat di Billing ("AI: 120 dari 300") |
+| Biaya Meta selama trial | **Tetap ditagih Meta ke akun pelanggan** (template; service message di atas 1.000 per nomor per bulan) | Trial hanya untuk biaya Zenhosta. Wajib disebut supaya "trial" tidak terbaca "gratis semuanya" |
+| Satu trial per bisnis | Dicek dari Meta business ID, WABA ID, nomor telepon, dan email. Nomor atau WABA yang pernah trial tidak dapat trial lagi | Mencegah trial berulang dengan akun baru |
+| Deposit di tengah trial | Boleh kapan saja. **Sisa hari trial tetap berjalan, dan saldo baru mulai terpotong setelah trial selesai.** Kuota trial langsung dicabut, karena saldo yang menanggung | Mendorong deposit lebih awal tanpa membuat pelanggan merasa rugi |
+| Pengingat | Banner hitung mundur di dashboard ("Trial: 3 hari lagi"), lalu email/WhatsApp ke admin workspace di hari ke-5, ke-6, dan ke-7 | Tidak ada kejutan saat fitur terkunci |
+| Setelah trial tanpa deposit | Fitur berbayar terkunci (tabel di bawah). **Inbox tetap jalan 14 hari masa tenggang** (lihat dan balas manual), lalu menjadi hanya-baca. Pesan masuk tetap tersimpan, dan data tidak dihapus | Bisnis tidak terputus mendadak dari pelanggannya, dan data tetap aman untuk saat mereka kembali |
+
+### Fitur per status
+
+✓ = terbuka, 🔒 = terkunci dengan label "Perlu deposit".
+
+| Fitur | Selama trial | Trial selesai, belum ada saldo | Ada saldo |
+|---|---|---|---|
+| Login, dashboard, settings, halaman Billing | ✓ | ✓ | ✓ |
+| Inbox: lihat chat dan balas manual | ✓ | ✓ selama 14 hari masa tenggang, lalu hanya-baca | ✓ |
+| Kirim satu template ke satu chat dari inbox (di luar 24 jam) | ✓ | ✓ selama masa tenggang | ✓ |
+| Customers, pipeline (lihat dan edit manual), tag, catatan, assign | ✓ | ✓ | ✓ |
+| Quick replies, kelola WA templates, edit knowledge manual | ✓ | ✓ | ✓ |
+| Undang admin dan agent | ✓ | ✓ | ✓ |
+| Ekspor dan backup data | ✓ | ✓ (**tidak pernah dikunci**, karena data milik pelanggan) | ✓ |
+| AI Assistant membalas pelanggan | ✓ (kuota 300) | 🔒 | ✓ (meteran AI) |
+| Tanya AI dan draf balasan AI | ✓ (dari kuota yang sama) | 🔒 | ✓ (meteran AI) |
+| Knowledge Importer (proses AI) | ✓ (30 halaman) | 🔒 | ✓ (meteran impor) |
+| Klasifikasi pipeline otomatis oleh AI | ✓ | 🔒 | ✓ |
+| Auto-responder kata kunci | ✓ | 🔒 | ✓ |
+| Broadcast | ✓ (100 penerima) | 🔒 | ✓ |
+| Integrasi MCP (saat rilis) | ✓ | 🔒 | ✓ |
+| Nomor kedua dan seterusnya | — (trial 1 nomor) | 🔒 | ✓ (meteran nomor) |
+
+Aturan yang sama berlaku saat **saldo habis setelah pernah deposit** (bagian 4), bedanya meteran nomor menumpuk sebagai saldo minus selama masa tenggang.
+
+### Tampilan fitur yang terkunci
+
+- Fitur terkunci **tetap terlihat**, tidak disembunyikan. Tombolnya memakai ikon gembok dan label "Perlu deposit". Halaman dan data di baliknya tetap bisa dibuka untuk dilihat.
+- Klik fitur terkunci membuka dialog singkat: *"AI Assistant aktif lagi setelah kamu punya saldo. Deposit mulai Rp100.000, semua fitur langsung terbuka."* dengan tombol **Isi deposit**.
+- Agent (staf) yang menekan fitur terkunci melihat *"Minta admin workspace mengisi deposit"*, tanpa tombol bayar.
+- Saklar AI per agent menampilkan status "Dijeda: perlu deposit". Chat masuk tetap masuk ke "Needs a reply" sehingga staf tahu harus membalas manual.
+- Begitu deposit masuk (webhook payment gateway atau konfirmasi operator), semua kunci terbuka **otomatis** tanpa perlu reload (event socket).
+
 ## 5. Sistem yang perlu dibangun
 
 Saat ini aplikasi **belum punya** saldo, meteran, pembayaran, maupun pendaftaran mandiri. Ini daftar minimal agar model di atas berjalan.
@@ -159,13 +211,15 @@ Saat ini aplikasi **belum punya** saldo, meteran, pembayaran, maupun pendaftaran
 | B3 | Meteran | Hook di titik pemakaian: tiap tengah malam memotong biaya nomor aktif; setiap balasan AI terkirim memotong biaya AI (dicatat di `agent_runs`); setiap impor knowledge memotong biaya per halaman | B2, plan AI A6 |
 | B4 | Harga | Tabel `prices` (meteran, harga, berlaku sejak) supaya harga bisa berubah tanpa deploy dan riwayat potongan tetap benar | B2 |
 | B5 | Top-up | Integrasi payment gateway: buat tagihan → webhook lunas → entri ledger → saldo bertambah. Sementara gateway belum ada: tombol "Konfirmasi transfer manual" khusus admin Zenhosta | B2 |
-| B6 | Penegakan saldo | Fungsi `canSpend(workspace, meter)` dipanggil sebelum AI membalas, broadcast jalan, atau impor diproses. Kalau saldo tidak cukup: jeda dengan alasan yang terlihat di inbox | B2, B3 |
+| B6 | Penegakan saldo dan hak fitur | Satu fungsi `entitlement(workspace, feature)` yang mengembalikan `{ allowed, reason }` dengan reason `trial`, `trial_quota`, `balance`, `grace`, atau `needs_deposit`. Dipanggil **di server** sebelum AI membalas, auto-responder jalan, broadcast mulai, impor diproses, Tanya AI menjawab, dan nomor kedua ditambahkan. Kalau ditolak: jeda dengan alasan yang terlihat di inbox | B2, B3, B11 |
 | B7 | Halaman Billing | Saldo, estimasi hari tersisa, grafik pemakaian per meteran, riwayat transaksi, tombol top-up, unduh invoice | B2–B5 |
 | B8 | Notifikasi saldo | Socket event `wallet_updated`, banner di dashboard, email/WhatsApp ke admin workspace | B2 |
 | B9 | Panel operator (internal) | Untuk tim Zenhosta: daftar workspace, saldo, pemakaian, top-up manual, refund, suspend | B2 |
+| B11 | Trial | Kolom di workspace: `trial_started_at`, `trial_ends_at`, penghitung kuota trial; daftar "sudah pernah trial" per Meta business ID / WABA / nomor; scheduler harian untuk transisi trial → masa tenggang → hanya-baca, dan pengiriman pengingat hari ke-5/6/7 | B1 |
+| B12 | Kunci di UI | Endpoint `GET /api/billing/status` (saldo, status trial, sisa kuota, peta hak fitur) + event socket `entitlements_updated`; komponen gembok "Perlu deposit", dialog isi deposit, dan banner hitung mundur trial | B6, B11 |
 | B10 | Dokumen legal | Syarat layanan, kebijakan refund, rincian harga meteran di halaman Harga; Privasi diperbarui (data pembayaran) | — |
 
-Urutan yang disarankan: B0 → B1 → B2 → B4 → B3 → B6 → B5 (manual dulu) → B7 → B8 → B9 → B5 (gateway) → B10 sebelum pendaftaran dibuka untuk umum.
+Urutan yang disarankan: B0 → B1 → B11 → B2 → B4 → B3 → B6 → B12 → B5 (manual dulu) → B7 → B8 → B9 → B5 (gateway) → B10 sebelum pendaftaran dibuka untuk umum.
 
 ---
 
@@ -185,17 +239,19 @@ Urutan yang disarankan: B0 → B1 → B2 → B4 → B3 → B6 → B5 (manual dul
 |---|---|---|---|---|---|
 | **1. Tahu** | Melihat konten atau iklan, atau direkomendasikan teman | Pesan "Tanpa paket, semua fitur terbuka" | — | Mengira gratis → copy selalu menyebut "deposit" | Kunjungan landing |
 | **2. Menilai** | Membaca landing, FAQ, section Harga | Satu kartu harga, dua meteran, contoh biaya per bulan, catatan biaya Meta | — | Bingung biaya Meta → kotak "Yang perlu kamu tahu" | Klik "Daftar" / "Minta akses" |
-| **3. Daftar** | Isi nama, email, password, nama bisnis | Akun dan workspace jadi dalam 1 menit | B1 membuat workspace, user jadi admin | Spam akun → wajib deposit sebelum nomor bisa disambungkan | Daftar → deposit (%) |
-| **4. Deposit pertama** | Pilih nominal (Rp100.000 / 250.000 / 500.000 / bebas), bayar QRIS/VA | "Saldo Rp100.000 · cukup untuk ±1 bulan pemakaian kecil" | B5 webhook lunas → ledger → saldo | Gagal bayar → tagihan bisa dibayar ulang, ada bantuan WhatsApp | Waktu daftar → deposit |
-| **5. Sambungkan nomor** | Settings → Add device → Connect with Facebook (Embedded Signup) | Pilih WABA dan nomor, nomor tersambung | `connectEmbeddedSignup`; meteran nomor mulai besok | Nomor masih dipakai di WhatsApp Business App → jelaskan opsi coexistence. **Belum pasang metode bayar di Meta → langkah wajib berikutnya** (tanpa itu, pesan berbayar termasuk balasan di atas 1.000/bulan tidak terkirim); tampilkan status "Metode pembayaran Meta: belum ada" di Settings | Nomor tersambung + metode bayar Meta terpasang dalam 24 jam (%) |
-| **6. Ajari AI** | Unggah katalog/PDF di Knowledge Importer, cek tabel, jawab pertanyaan kelengkapan, setujui | Tabel entri + "Perlu dijawab"; biaya impor ditampilkan sebelum proses | Importer → staging → knowledge; meteran impor | Takut AI salah → konsol uji sebelum aktif | Knowledge disetujui (%) |
-| **7. Uji dan nyalakan** | Coba chat di konsol uji, lalu aktifkan agent | Simulasi jawaban dengan chip sumber | Agent aktif untuk nomor itu | AI terlalu bebas → aturan handoff default aktif | Agent aktif (%) = **aktivasi** |
-| **8. Momen "aha"** | Pelanggan bertanya malam hari, AI menjawab benar, pesanan masuk | Dashboard: "Ditangani AI: 34 chat" | `agent_runs`, pipeline bergeser | — | Balasan AI pertama dalam 7 hari |
-| **9. Pakai harian** | Pantau "Needs a reply", ambil alih chat, broadcast promo | Inbox, dashboard, chip tindakan AI | Meteran AI dan nomor berjalan | Biaya terasa naik → grafik pemakaian per meteran di Billing | Chat aktif/minggu |
-| **10. Saldo menipis** | Mendapat notifikasi | "Saldo cukup ±5 hari" + tombol top-up | B8 | Mengabaikan → notifikasi kedua di < 2 hari | Top-up sebelum habis (%) |
-| **11. Top-up** | Bayar QRIS | Saldo bertambah langsung, invoice tersedia | B5 | — | Frekuensi top-up, nilai rata-rata |
-| **12. Berkembang** | Tambah nomor kedua, undang admin, sambungkan MCP | Tidak ada pertanyaan "upgrade paket"; cukup tambah | Meteran nomor bertambah | — | Nomor per workspace |
-| **13. Merekomendasikan** | Membagikan link referral *(opsional)* | Bonus saldo untuk dua pihak | Entri ledger bonus | Penyalahgunaan referral → bonus cair setelah deposit pertama si teman | Workspace dari referral |
+| **3. Daftar** | Isi nama, email, password, nama bisnis; verifikasi email | Akun dan workspace jadi dalam 1 menit, banner "Sambungkan nomor untuk memulai trial 7 hari" | B1 membuat workspace, user jadi admin | Akun iseng → trial dibatasi kuota dan satu trial per bisnis | Daftar → nomor tersambung (%) |
+| **4. Sambungkan nomor, trial mulai** | Settings → Add device → Connect with Facebook (Embedded Signup) | Nomor tersambung. Banner: "Trial 7 hari dimulai · semua fitur terbuka". Langkah berikutnya: pasang metode pembayaran di Meta | `connectEmbeddedSignup`; B11 mengisi `trial_ends_at`; cek apakah nomor/WABA pernah trial | Nomor masih dipakai di WhatsApp Business App → jelaskan opsi coexistence. **Belum pasang metode bayar di Meta → langkah wajib** (tanpa itu, pesan berbayar termasuk balasan di atas 1.000/bulan tidak terkirim); tampilkan status "Metode pembayaran Meta: belum ada" | Nomor tersambung + metode bayar Meta dalam 24 jam (%) |
+| **5. Ajari AI** | Unggah katalog/PDF di Knowledge Importer, cek tabel, jawab pertanyaan kelengkapan, setujui | Tabel entri + "Perlu dijawab"; sisa kuota impor trial terlihat ("12 dari 30 halaman") | Importer → staging → knowledge; potong kuota trial | Takut AI salah → konsol uji sebelum aktif | Knowledge disetujui dalam trial (%) |
+| **6. Uji dan nyalakan** | Coba chat di konsol uji, lalu aktifkan agent | Simulasi jawaban dengan chip sumber | Agent aktif untuk nomor itu | AI terlalu bebas → aturan handoff default aktif | Agent aktif dalam trial (%) = **aktivasi** |
+| **7. Momen "aha"** | Pelanggan bertanya malam hari, AI menjawab benar, pesanan masuk | Dashboard: "Ditangani AI: 34 chat" | `agent_runs`, pipeline bergeser; potong kuota AI trial | Kuota AI trial habis sebelum hari ke-7 → tawarkan deposit lebih awal, tanpa kehilangan sisa hari trial | Balasan AI pertama dalam 3 hari trial |
+| **8. Trial hampir selesai** | Mendapat pengingat hari ke-5, 6, 7 | Banner "Trial: 2 hari lagi" + ringkasan hasil trial ("AI menjawab 186 chat, 12 lead masuk Siap bayar") + tombol **Isi deposit** | B11 pengingat; ringkasan dari `agent_runs` dan pipeline | Lupa → pengingat lewat WhatsApp, bukan hanya email | Buka halaman deposit dari pengingat (%) |
+| **9. Deposit pertama** | Pilih nominal (Rp100.000 / 250.000 / 500.000 / bebas), bayar QRIS/VA | "Saldo Rp100.000 · mulai terpakai setelah trial selesai · cukup untuk ±1 bulan pemakaian kecil" | B5 webhook lunas → ledger → saldo → `entitlements_updated` | Gagal bayar → tagihan bisa dibayar ulang, ada bantuan WhatsApp | **Trial → deposit (%)** |
+| **9b. Trial selesai tanpa deposit** | Fitur berbayar terkunci; inbox tetap jalan 14 hari | Gembok "Perlu deposit" di AI, broadcast, otomasi; banner "AI dijeda · isi deposit untuk menyalakan lagi" | B11 transisi; B6 menolak fitur berbayar | Merasa dijebak → copy sejak awal menyebut "setelah 7 hari cukup satu deposit"; data tidak dihapus | Deposit dalam masa tenggang (%) |
+| **10. Pakai harian** | Pantau "Needs a reply", ambil alih chat, broadcast promo | Inbox, dashboard, chip tindakan AI | Meteran AI dan nomor berjalan | Biaya terasa naik → grafik pemakaian per meteran di Billing | Chat aktif/minggu |
+| **11. Saldo menipis** | Mendapat notifikasi | "Saldo cukup ±5 hari" + tombol top-up | B8 | Mengabaikan → notifikasi kedua di < 2 hari | Top-up sebelum habis (%) |
+| **12. Top-up** | Bayar QRIS | Saldo bertambah langsung, invoice tersedia | B5 | — | Frekuensi top-up, nilai rata-rata |
+| **13. Berkembang** | Tambah nomor kedua, undang admin, sambungkan MCP | Tidak ada pertanyaan "upgrade paket"; cukup tambah | Meteran nomor bertambah | — | Nomor per workspace |
+| **14. Merekomendasikan** | Membagikan link referral *(opsional)* | Bonus saldo untuk dua pihak | Entri ledger bonus | Penyalahgunaan referral → bonus cair setelah deposit pertama si teman | Workspace dari referral |
 
 ### 6.3 Journey admin CS (role agent)
 
@@ -207,6 +263,7 @@ Urutan yang disarankan: B0 → B1 → B2 → B4 → B3 → B6 → B5 (manual dul
 | Dibantu AI | Draf balasan AI dan Tanya AI ("stok gamis navy berapa?") | Plan AI T1–T2 |
 | Handoff dari AI | Banner "AI menyerahkan chat ini: pelanggan minta admin" | Plan AI A4 |
 | Batasan | Tidak melihat Billing, tidak bisa top-up, dan tidak bisa mengubah koneksi | Role agent (sudah ada) + B7 khusus admin |
+| Fitur terkunci | Melihat gembok "Perlu deposit" dan pesan "Minta admin workspace mengisi deposit"; tetap bisa membalas manual | B12 |
 
 ### 6.4 Journey operator Zenhosta
 
@@ -214,6 +271,7 @@ Urutan yang disarankan: B0 → B1 → B2 → B4 → B3 → B6 → B5 (manual dul
 |---|---|---|
 | Lead masuk | Dari "Minta akses" WhatsApp atau pendaftaran baru | Notifikasi ke tim |
 | Onboarding | Panggilan 15 menit atau chat: bantu sambungkan nomor dan impor knowledge | Jasa setup (opsional berbayar) |
+| Trial manual | Selama pendaftaran tertutup: operator membuat workspace dan mencatat tanggal mulai trial saat nomor tersambung | B9 (sementara: catatan manual) |
 | Top-up manual | Selama gateway belum ada: cek transfer → konfirmasi di panel | B9 |
 | Pemantauan | Workspace dengan saldo menipis, kualitas nomor turun, biaya AI tidak wajar | B9 + metrik |
 | Penindakan | Suspend workspace yang spam atau melanggar kebijakan Meta | B9 |
@@ -228,6 +286,10 @@ Urutan yang disarankan: B0 → B1 → B2 → B4 → B3 → B6 → B5 (manual dul
 | Kartu di Meta ditolak / belum ada | Template gagal terkirim, dan setelah kuota 1.000 habis **balasan biasa juga gagal** (error dari Meta) | Pesan error yang jelas di inbox: "Pembayaran di akun Meta-mu bermasalah, pesan tidak terkirim", dengan link panduan Billing Hub. Notifikasi ke admin workspace |
 | Kualitas nomor turun (Meta) | Batas kirim berkurang | Dashboard menampilkan kualitas (sudah ada di tabel nomor) + saran berhenti broadcast sementara |
 | AI menjawab salah | Pelanggan komplain | Log tindakan AI menunjukkan sumbernya, lalu perbaiki entri knowledge. Pertanyaan masuk "Perlu dijawab" |
+| Trial selesai, belum deposit | AI dan otomasi berhenti, gembok di fitur berbayar | Inbox tetap jalan 14 hari; pengingat di hari ke-1, 7, dan 13 masa tenggang; setelah itu hanya-baca, data tetap disimpan |
+| Kuota trial habis di hari ke-3 | AI berhenti membalas walau trial belum selesai | Banner "Kuota AI trial habis · deposit untuk lanjut, sisa hari trial tetap berlaku". Chat masuk ke "Needs a reply" |
+| Mencoba trial lagi dengan akun baru | Daftar ulang dengan email lain, sambungkan nomor yang sama | Nomor/WABA sudah pernah trial → tidak ada trial; langsung diminta deposit, dengan pesan yang sopan |
+| Deposit di hari ke-2 trial | Takut kehilangan sisa trial | Pesan jelas: "Trial tetap berjalan sampai [tanggal]. Saldo mulai terpakai setelah itu" |
 | Ingin berhenti | Tutup akun | Ekspor data → cabut nomor → refund sisa saldo sesuai kebijakan |
 | Tidak aktif lama | Tidak ada login dan top-up | Pengingat di bulan ke-3, 6, dan 11 sebelum proses penutupan di bulan ke-12 |
 
@@ -250,9 +312,11 @@ Urutan yang disarankan: B0 → B1 → B2 → B4 → B3 → B6 → B5 (manual dul
 | Tahap | Metrik | Target awal *(usulan)* |
 |---|---|---|
 | Akuisisi | Pengunjung → daftar | 3–5% |
-| Aktivasi | Daftar → deposit pertama | ≥ 40% |
-| Aktivasi | Deposit → nomor tersambung dalam 24 jam | ≥ 70% |
-| Aktivasi | Nomor tersambung → AI aktif dalam 7 hari | ≥ 50% |
+| Aktivasi | Daftar → nomor tersambung (trial mulai) | ≥ 60% |
+| Aktivasi | Trial → AI aktif dalam 3 hari | ≥ 50% |
+| Konversi | **Trial → deposit pertama** (termasuk dalam masa tenggang) | ≥ 30% |
+| Konversi | Trial dengan AI aktif → deposit | ≥ 50% (bukti bahwa momen "aha" menjual) |
+| Biaya | Biaya AI per trial (token) | Di bawah batas yang ditetapkan; kuota diturunkan kalau terlalu mahal |
 | Retensi | Workspace yang top-up lagi dalam 45 hari | ≥ 60% |
 | Pendapatan | ARPA (rata-rata pendapatan per workspace per bulan) | Pantau; tujuan naik lewat nomor kedua dan AI |
 | Margin | Margin kotor (pendapatan − AI − server − gateway) | ≥ 65% |
@@ -265,8 +329,8 @@ Urutan yang disarankan: B0 → B1 → B2 → B4 → B3 → B6 → B5 (manual dul
 
 | Fase | Isi | Siapa yang bisa memakai |
 |---|---|---|
-| **Sekarang (manual)** | Pendaftaran tertutup. Calon pelanggan "Minta akses", deposit via transfer, operator membuat akun dan mengisi saldo secara manual (dicatat di spreadsheet sampai B2 ada) | Pelanggan awal pilihan (10–20 bisnis) |
-| **Beta billing** | B0–B4, B6, B7 dengan top-up manual lewat panel (B9) | Pelanggan awal |
+| **Sekarang (manual)** | Pendaftaran tertutup. Calon pelanggan "Minta akses" → operator membuat akun dengan **trial 7 hari** (dicatat manual) → setelah trial, deposit via transfer dan operator mengisi saldo (dicatat di spreadsheet sampai B2 ada). Kunci fitur dilakukan manual (mematikan agent/broadcast) | Pelanggan awal pilihan (10–20 bisnis) |
+| **Beta billing** | B0–B4, B6, B7, **B11–B12 (trial dan kunci fitur otomatis)**, top-up manual lewat panel (B9) | Pelanggan awal |
 | **Rilis publik** | Payment gateway (B5), notifikasi (B8), dokumen legal (B10), pendaftaran dibuka, section Harga berangka di landing | Umum |
 | **Pertumbuhan** | Referral, mitra agensi, bonus top-up, Knowledge Importer dan MCP dengan meteran masing-masing | Umum |
 
@@ -288,6 +352,10 @@ Landing: section Harga berangka dan FAQ saldo/biaya Meta dipasang di fase **Rili
 | M8 | Payment gateway | Pilih satu yang mendukung QRIS + VA + webhook, setelah membandingkan biaya |
 | M9 | Pajak | Konsultasi status PKP dan PPN sebelum rilis publik |
 | M10 | Jasa setup berbayar | Ya, sebagai layanan terpisah dan opsional |
+| M11 | Durasi dan awal trial | 7 hari, mulai saat nomor pertama tersambung (paling lambat 7 hari setelah daftar) |
+| M12 | Kuota trial | 1 nomor · 300 balasan AI · 30 halaman impor · 100 penerima broadcast |
+| M13 | Masa tenggang setelah trial tanpa deposit | 14 hari inbox jalan, lalu hanya-baca; data tidak dihapus |
+| M14 | Fitur yang dikunci tanpa saldo | Sesuai tabel di bagian 4A: AI (semua bentuk), Knowledge Importer, klasifikasi pipeline AI, auto-responder, broadcast, MCP, nomor tambahan |
 
 Setelah M1–M10 diputuskan, jawaban P1–P6 di `docs/landing-copy-tanpa-paket.md` otomatis terisi:
 - P1 dari M4;
