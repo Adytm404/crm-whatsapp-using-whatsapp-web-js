@@ -993,13 +993,16 @@ async function handleWebhookPayload(payload) {
       const value = change.value || {};
       const field = change.field;
 
-      if (field === 'messages' || field === 'smb_message_echoes') {
+      // Echoes of messages sent outside this CRM (coexistence / other tools): field name
+      // smb_message_echoes on older versions, message_echoes on v27+.
+      const isEcho = field === 'smb_message_echoes' || field === 'message_echoes';
+      if (field === 'messages' || isEcho) {
         const device = findDeviceByPhoneNumberId(value.metadata?.phone_number_id);
         if (!device) {
           console.warn(`[webhook] no connected device for phone_number_id ${value.metadata?.phone_number_id}`);
           continue;
         }
-        await handleMessagesChange(device, value, { echoes: field === 'smb_message_echoes' });
+        await handleMessagesChange(device, value, { echoes: isEcho });
       } else if (field === 'message_template_status_update' || field === 'message_template_quality_update') {
         if (io) io.emit('wa_template_updated', { wabaId, event: value.event || null, name: value.message_template_name || null });
       } else if (field === 'phone_number_quality_update' || field === 'phone_number_name_update' || field === 'account_update') {
