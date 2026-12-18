@@ -133,6 +133,10 @@ async function startImport({ workspaceId, userId, file, collectionId }) {
   if (!file) throw new ImportError('Choose a file to import');
   const cleanup = () => { try { fs.rmSync(file.path, { force: true }); } catch { /* temp file */ } };
   const entitlement = await checkEntitlement(workspaceId, 'knowledge_import');
+  if (!entitlement.allowed && entitlement.reason === 'disabled') {
+    cleanup();
+    throw new ImportError('The knowledge importer is turned off for this workspace. Contact support.', 403, 'FEATURE_DISABLED');
+  }
   if (!entitlement.allowed) {
     cleanup();
     throw new ImportError('Importing is paused until the balance is topped up', 402, 'needs_deposit');

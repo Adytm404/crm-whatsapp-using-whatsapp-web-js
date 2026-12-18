@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import api from '../services/api';
+import { storeSessionUser } from '../services/impersonation';
 
 const ProtectedRoute = ({ children }) => {
   const location = useLocation();
@@ -15,10 +16,10 @@ const ProtectedRoute = ({ children }) => {
       try {
         const res = await api.get('/auth/me');
         // Keep the stored user (role included) in step with the server.
-        if (res.data?.user) localStorage.setItem('auth_user', JSON.stringify(res.data.user));
+        if (res.data?.user) storeSessionUser(res.data.user);
         if (!cancelled) setValid(true);
       } catch (err) {
-        if (cancelled) return;
+        if (cancelled || err?.impersonationEnded) return;
         if (err?.response?.status === 401) {
           localStorage.removeItem('auth_token');
           localStorage.removeItem('auth_user');

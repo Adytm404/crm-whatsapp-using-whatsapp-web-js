@@ -14,6 +14,10 @@ function sendError(res, error) {
 
 async function entitled(req, res) {
   const entitlement = await checkEntitlement(req.user.workspaceId, 'mcp');
+  if (!entitlement.allowed && entitlement.reason === 'disabled') {
+    res.status(403).json({ error: 'Connections are turned off for this workspace. Contact support.', code: 'FEATURE_DISABLED', flag: entitlement.detail });
+    return false;
+  }
   if (!entitlement.allowed) {
     res.status(402).json({ error: 'Connections are paused until the balance is topped up', code: 'needs_deposit', reason: entitlement.reason });
     return false;

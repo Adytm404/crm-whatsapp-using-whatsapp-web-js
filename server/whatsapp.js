@@ -22,6 +22,7 @@ const { getWaSettings } = require('./waSettings');
 const { sealOnce: sealSecret, openSafe: openSecret } = require('./secretBox');
 const billingHooks = require('./billing/hooks');
 const { checkEntitlement } = require('./billing/entitlements');
+const { logSystemEvent } = require('./ops/systemLog');
 
 let io = null;
 
@@ -522,13 +523,19 @@ async function verifyDevice(id) {
   if (!device?.credentials) return;
   try {
     const info = await getAdapter(device.channel).verify(device.credentials);
-    if (device.channel === 'whatsapp') await run('UPDATE devices SET phone_info_json = ? WHERE id = ?', [jsonStringify(info), id]);
+    if (device.channel === 'whatsapp') {
+      // Quality rating / messaging limit changes, for Ops → Quality.
+      const previous = jsonParse((await one('SELECT phone_info_json FROM devices WHERE id = ?', [id]))?.phone_info_json, null);
+      require('./ops/quality').recordChannelInfoChange(device, previous, info).catch(() => {});
+      await run('UPDATE devices SET phone_info_json = ? WHERE id = ?', [jsonStringify(info), id]);
+    }
     else await run('UPDATE devices SET channel_info_json = ? WHERE id = ?', [jsonStringify(info), id]);
     device.info = buildInfo(device.credentials, info, device.channel);
     device.status = 'connected';
     device.error = null;
   } catch (error) {
     console.error(`[whatsapp] device ${id}: verification failed — ${error.message}`);
+    logSystemEvent('meta', `${device.channel} channel verification failed: ${error.message}`, { workspaceId: device.workspaceId, deviceId: id, detail: error.code ? `Graph error ${error.code}` : null });
     if (error instanceof cloud.GraphApiError && AUTH_ERROR_CODES.has(error.code)) {
       device.status = 'auth_failure';
       device.error = error.message;
@@ -1486,6 +1493,7 @@ async function handleMessagesChange(device, value, { echoes = false } = {}) {
       await handleInboundMessage(device, msg, contacts, { fromMe: echoes });
     } catch (error) {
       console.error(`[whatsapp] failed to process message ${msg?.id}: ${error.message}`);
+      logSystemEvent('webhook', `WhatsApp message ${msg?.id || ''} not processed: ${error.message}`, { workspaceId: device.workspaceId, deviceId: device.id });
     }
   }
   for (const status of value.statuses || []) handleStatus(device, status);
@@ -1802,6 +1810,7 @@ async function handlePageWebhook(payload) {
         await handlePageMessage(device, msg);
       } catch (error) {
         console.error(`[${adapter.channel}] failed to process message ${msg?.id}: ${error.message}`);
+        logSystemEvent('webhook', `${adapter.channel} message ${msg?.id || ''} not processed: ${error.message}`, { workspaceId: device.workspaceId, deviceId: device.id });
       }
     }
     for (const msg of batch.echoes) scheduleEcho(device, msg);

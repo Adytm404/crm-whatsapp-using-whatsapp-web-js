@@ -2,12 +2,13 @@ import React from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import {
   BsChatDotsFill, BsGrid, BsEnvelope, BsCardText, BsBroadcast, BsFileEarmarkText, BsPeople, BsKanban,
-  BsRobot, BsReplyAll, BsGear, BsX, BsLayoutSidebar, BsBoxArrowRight, BsBook, BsPlug, BsStars, BsWallet2
+  BsRobot, BsReplyAll, BsGear, BsX, BsLayoutSidebar, BsBoxArrowRight, BsBook, BsPlug, BsStars, BsWallet2, BsShieldLock
 } from 'react-icons/bs';
 import socket from '../services/socket';
 import { resetBilling } from '../services/billing';
 import NotificationsBell from './NotificationsBell';
-import { getCurrentUser, initialsOf, isAdmin } from '../services/currentUser';
+import { getCurrentUser, initialsOf, isAdmin, isPlatformOperator } from '../services/currentUser';
+import { clearImpersonation } from '../services/impersonation';
 import '../styles/app.css';
 import '../styles/ai.css';
 import ChannelIcon from './ChannelIcon';
@@ -41,6 +42,14 @@ const SECTIONS = [
       { to: '/billing', label: 'Billing', icon: <BsWallet2 aria-hidden="true" />, adminOnly: true },
       { to: '/settings', label: 'Settings', icon: <BsGear aria-hidden="true" /> }
     ]
+  },
+  {
+    // Platform team only (users with a platform role).
+    label: 'Platform',
+    operatorOnly: true,
+    items: [
+      { to: '/ops', label: 'Ops panel', icon: <BsShieldLock aria-hidden="true" /> }
+    ]
   }
 ];
 
@@ -60,6 +69,8 @@ const Sidebar = ({ devices = [], isMobile, isOpen, onClose, isCollapsed, onToggl
   const handleLogout = () => {
     localStorage.removeItem('auth_token');
     localStorage.removeItem('auth_user');
+    sessionStorage.removeItem('ops_token');
+    clearImpersonation();
     socket.disconnect();
     resetBilling();
     navigate('/login', { replace: true });
@@ -107,7 +118,7 @@ const Sidebar = ({ devices = [], isMobile, isOpen, onClose, isCollapsed, onToggl
         </div>
       )}
 
-      {SECTIONS.map((section, index) => (
+      {SECTIONS.filter((section) => !section.operatorOnly || isPlatformOperator()).map((section, index) => (
         <nav className="z-nav" key={section.label || index} aria-label={section.label || 'Workspace'}>
           {section.label && <div className="z-nav__label">{section.label}</div>}
           <div className="z-nav__list">

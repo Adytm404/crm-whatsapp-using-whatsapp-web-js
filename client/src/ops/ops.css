@@ -1,0 +1,67 @@
+/* Platform admin panel (/ops). Same tokens and components as the app
+   (app.css --z-*, .btn, .tabs, .seg, .kn-*, .bl-*); the only new idea is the
+   "Ops" marker: a plum stripe and badge so operators always know they are in
+   the platform panel, not inside a customer workspace. */
+
+.ops { --ops-mark: var(--z-extra, #a63d86); --ops-mark-soft: var(--z-extra-soft, rgba(166, 61, 134, 0.12)); }
+
+.ops .z-side { border-right: 1px solid var(--z-hair); box-shadow: inset 3px 0 0 var(--ops-mark); }
+.ops .z-side__mark { background: var(--ops-mark); }
+.ops-badge {
+  display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 6px;
+  background: var(--ops-mark-soft); color: var(--ops-mark); font-size: 11px; font-weight: 600; letter-spacing: 0.02em;
+}
+.ops-rolebar { margin: 0 12px 12px; padding: 8px 10px; border-radius: 10px; background: var(--ops-mark-soft); color: var(--ops-mark); font-size: 12px; line-height: 16px; }
+.ops-rolebar b { font-weight: 600; }
+.ops .z-nav__link.active svg { color: var(--ops-mark); }
+
+.ops-main { flex: 1; min-width: 0; height: 100%; overflow-y: auto; overflow-x: hidden; background: var(--z-bg, #f7f7f5); font-variant-numeric: tabular-nums; }
+.ops-main .page-header { position: sticky; top: 0; z-index: 5; gap: 12px; flex-wrap: wrap; }
+.ops-head-left { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.ops-head-left .page-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+.ops-grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); margin-bottom: 16px; }
+.ops-grid--2 { grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
+.ops-card { padding: 20px; min-width: 0; }
+.ops-card h3 { margin: 0 0 12px; font-size: 15px; font-weight: 600; }
+.ops-section { margin-bottom: 16px; }
+
+.ops-kv { display: grid; grid-template-columns: minmax(120px, max-content) 1fr; gap: 6px 16px; font-size: 13px; line-height: 20px; margin: 0; }
+.ops-kv dt { color: var(--z-muted, #6f746b); }
+.ops-kv dd { margin: 0; color: var(--z-ink, #1c1f1b); min-width: 0; overflow-wrap: anywhere; }
+
+.ops-alerts { display: grid; gap: 8px; }
+.ops-alert { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--z-hair); background: var(--z-surface, #fff); font-size: 13px; text-decoration: none; color: var(--z-ink); }
+.ops-alert:hover { background: var(--z-raised); }
+.ops-alert--danger { border-color: rgba(180, 35, 24, 0.25); }
+.ops-alert--warning { border-color: rgba(194, 98, 15, 0.25); }
+
+.ops-table td.ops-num, .ops-table th.ops-num { text-align: right; white-space: nowrap; }
+.ops-table tr.ops-row-link { cursor: pointer; }
+.ops-table tr.ops-row-link:hover td { background: var(--z-raised, #f1f1ee); }
+.ops-pre { margin: 0; padding: 10px 12px; border-radius: 8px; background: var(--z-raised, #f1f1ee); font-family: var(--z-mono); font-size: 12px; line-height: 18px; white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow: auto; }
+
+.ops-form-row { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+.ops-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.ops-check { display: flex; align-items: flex-start; gap: 8px; font-size: 14px; line-height: 20px; margin-bottom: 12px; }
+.ops-check input { margin-top: 3px; }
+.ops-checklist { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; font-size: 14px; }
+.ops-checklist li { display: flex; align-items: center; gap: 8px; }
+.ops-checklist svg { flex: 0 0 16px; }
+
+/* MFA gate */
+.ops-gate { min-height: 100vh; display: grid; place-items: center; padding: 24px 16px; background: var(--z-bg, #f7f7f5); }
+.ops-gate__card { width: 100%; max-width: 440px; padding: 28px; }
+.ops-gate__card h1 { font-size: 20px; margin: 12px 0 6px; }
+.ops-gate__card p { margin-bottom: 16px; }
+.ops-gate__qr { display: grid; place-items: center; margin: 16px 0; }
+.ops-gate__qr img { width: 200px; height: 200px; border-radius: 8px; border: 1px solid var(--z-hair); }
+.ops-gate__secret { font-family: var(--z-mono); font-size: 13px; letter-spacing: 0.08em; word-break: break-all; }
+.ops-code { font-family: var(--z-mono); font-size: 22px; letter-spacing: 0.3em; text-align: center; }
+
+@media (max-width: 768px) {
+  .ops-kv { grid-template-columns: 1fr; gap: 2px; }
+  .ops-kv dd { margin-bottom: 8px; }
+  .ops-card { padding: 16px; }
+}
+.ops-card > p.kn-muted { margin-bottom: 12px; line-height: 20px; }

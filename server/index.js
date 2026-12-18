@@ -47,6 +47,11 @@ const { startBillingScheduler } = require('./billing/scheduler');
 const { setIo } = require('./realtime');
 const { startScheduler } = require('./pipelineScheduler');
 const { startBackupScheduler } = require('./backupManager');
+const { router: opsRouter } = require('./routes/ops');
+const { checkOpsToken } = require('./ops/mfa');
+const { submitPublicLead } = require('./ops/leads');
+const { activeAnnouncements } = require('./ops/announcements');
+const { PLATFORM_ROLES } = require('./tenancy');
 
 const app = express();
 const server = http.createServer(app);
@@ -119,6 +124,28 @@ app.use('/api/mcp/oauth', mcpCallbackRouter);
 // Duitku payment callback: no JWT, verified by its HMAC signature + a status check.
 app.use('/api/billing/duitku', billingCallbackRouter);
 
+// Landing "Minta akses" form: public, rate-limited per IP, with a honeypot field.
+app.post('/api/public/leads', async (req, res) => {
+  const { status, body } = await submitPublicLead(req.body || {}, { ip: req.ip });
+  res.status(status).json(body);
+});
+
+// The pre-Ops platform endpoints below stay for scripts and older clients.
+// Once an owner has set up two-factor authentication they need the ops
+// step-up token (X-Ops-Token) here too, like in /api/ops.
+async function requireOpsStepUpIfEnrolled(req, res, next) {
+  try {
+    const check = await checkOpsToken(req.user.id, req.get('x-ops-token'));
+    if (check.ok || check.code === 'OPS_MFA_ENROLL_REQUIRED') return next();
+    return res.status(403).json({ error: 'Use the platform panel (/ops) for this', code: 'OPS_MFA_REQUIRED' });
+  } catch (error) {
+    return next(error);
+  }
+}
+
+// Platform admin panel: operators (users with a platform role) + TOTP step-up (routes/ops.js).
+app.use('/api/ops', requireAuth, requirePlatformRole(...PLATFORM_ROLES), opsRouter);
+
 // All other /api routes require a valid token
 app.use('/api/chats', requireAuth, chatAiRouter);
 app.use('/api/chats', requireAuth, messagesRouter);
@@ -135,11 +162,11 @@ app.get('/api/ai-settings/public', requireAuth, async (req, res) => {
   res.json({ timezone, configured: Boolean(apiKey && model) });
 });
 // Platform-wide credentials and whole-DB backups: the platform owner only.
-app.use('/api/ai-settings', requireAuth, requirePlatformRole('owner'), aiSettingsRouter);
+app.use('/api/ai-settings', requireAuth, requirePlatformRole('owner'), requireOpsStepUpIfEnrolled, aiSettingsRouter);
 app.use('/api/ai-chatbots', requireAuth, aiChatbotsRouter);
 app.use('/api/ai-knowledge-bases', requireAuth, aiKnowledgeBasesRouter);
 app.use('/api/pipeline-scheduler', requireAuth, pipelineSchedulerRouter);
-app.use('/api/backups', requireAuth, requirePlatformRole('owner'), backupsRouter);
+app.use('/api/backups', requireAuth, requirePlatformRole('owner'), requireOpsStepUpIfEnrolled, backupsRouter);
 // What the browser needs to run Embedded Signup — no secrets, any signed-in user.
 app.get('/api/wa-settings/public', requireAuth, async (req, res) => {
   const {
@@ -147,7 +174,7 @@ app.get('/api/wa-settings/public', requireAuth, async (req, res) => {
   } = await getPublicWaSettings();
   res.json({ appId, embeddedSignupConfigId, graphApiVersion, embeddedSignupReady, pagesLoginConfigId, pagesLoginReady, humanAgentEnabled });
 });
-app.use('/api/whatsapp-settings', requireAuth, requirePlatformRole('owner'), waSettingsRouter);
+app.use('/api/whatsapp-settings', requireAuth, requirePlatformRole('owner'), requireOpsStepUpIfEnrolled, waSettingsRouter);
 app.use('/api/users', requireAuth, usersRouter);
 app.use('/api/wa-templates', requireAuth, waTemplatesRouter);
 // AI agents, connections, knowledge, Tanya AI
@@ -156,8 +183,16 @@ app.use('/api/tool-approvals', requireAuth, approvalsRouter);
 app.use('/api/assistant', requireAuth, assistantRouter);
 app.use('/api/mcp', requireAuth, mcpRouter);
 app.use('/api/knowledge', requireAuth, knowledgeRouter);
-// Wallet, top-ups, invoices, feature locks, notifications
+// Wallet, top-ups, invoices, feature locks, notifications. Its platform-owner
+// routes (Duitku settings, manual top-ups) need the ops step-up once enrolled.
+app.use('/api/billing/platform-settings', requireAuth, requirePlatformRole('owner'), requireOpsStepUpIfEnrolled);
+app.use('/api/billing/platform', requireAuth, requirePlatformRole('owner'), requireOpsStepUpIfEnrolled);
+app.use('/api/billing/topups/manual', requireAuth, requirePlatformRole('owner'), requireOpsStepUpIfEnrolled);
 app.use('/api/billing', requireAuth, billingRouter);
+// In-app announcement banners (Ops → Announcements) for the caller's workspace.
+app.get('/api/announcements', requireAuth, async (req, res) => {
+  res.json(await activeAnnouncements(req.user.workspaceId));
+});
 
 // Public Privacy Policy / Data Deletion pages (Meta App Review requires their URLs)
 mountLegalPages(app);
@@ -193,6 +228,13 @@ io.on('connection', (socket) => {
   const { workspaceId, platformRole } = socket.user;
   socket.join(workspaceRoom(workspaceId));
   if (platformRole === 'owner') socket.join(PLATFORM_ROOM);
+  // A read-only support view ends with its session.
+  const impersonationEnds = socket.user.impersonation?.expiresAt;
+  if (impersonationEnds) {
+    const timer = setTimeout(() => socket.disconnect(true), Math.max(0, impersonationEnds - Date.now()));
+    timer.unref();
+    socket.on('disconnect', () => clearTimeout(timer));
+  }
 
   // Send current device list status
   socket.emit('device_list_updated', getAllDevicesState(workspaceId));

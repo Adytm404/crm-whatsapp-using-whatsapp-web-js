@@ -1,38 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { BsPhone, BsExclamationTriangle, BsCheckCircle, BsCircle, BsList, BsPlus, BsTrash, BsRobot, BsDatabase, BsDownload, BsUpload, BsClockHistory, BsArrowRepeat, BsPersonCircle, BsShieldLock, BsMeta, BsClipboard, BsChatSquareDots, BsCreditCard } from 'react-icons/bs';
+import { Link, Navigate, useSearchParams } from 'react-router-dom';
+import { BsPhone, BsExclamationTriangle, BsCheckCircle, BsCircle, BsList, BsPlus, BsTrash, BsArrowRepeat, BsPersonCircle, BsShieldLock, BsMeta, BsChatSquareDots } from 'react-icons/bs';
 import api from '../services/api';
 import Modal from '../components/Modal';
 import { launchEmbeddedSignup, launchPagesLogin } from '../services/embeddedSignup';
 import { CHANNELS, channelOf, isPageChannel } from '../utils/channels';
 import ChannelIcon from '../components/ChannelIcon';
 import UsersPanel from '../components/UsersPanel';
-import BillingPlatformPanel from '../components/BillingPlatformPanel';
 import { NeedsDepositTag } from '../components/BillingLock';
 import { useEntitlements } from '../services/billing';
-import { isAdmin as currentUserIsAdmin, isPlatformOwner as currentUserIsPlatformOwner } from '../services/currentUser';
-
-const DEFAULT_TIMEZONE = 'Asia/Jakarta';
-
-const TIMEZONE_OPTIONS = typeof Intl.supportedValuesOf === 'function'
-  ? Intl.supportedValuesOf('timeZone')
-  : [
-      'Asia/Jakarta',
-      'Asia/Makassar',
-      'Asia/Jayapura',
-      'Asia/Singapore',
-      'UTC'
-    ];
-
-function formatDateTime(value) {
-  if (!value) return 'Never';
-  return new Date(value).toLocaleString('en-US', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit'
-  });
-}
+import { isAdmin as currentUserIsAdmin, isPlatformOwner as currentUserIsPlatformOwner, isPlatformOperator as currentUserIsPlatformOperator } from '../services/currentUser';
 
 // Meta returns codes such as GREEN or PENDING_REVIEW; show them in sentence case.
 function formatStatusCode(value) {
@@ -41,22 +18,8 @@ function formatStatusCode(value) {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-function formatBytes(bytes) {
-  const size = Number(bytes) || 0;
-  if (size < 1024) return `${size} B`;
-  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
-  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
-}
-
 const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
   const [loading, setLoading] = useState(false);
-  const [savingAiSettings, setSavingAiSettings] = useState(false);
-  const [loadingBackups, setLoadingBackups] = useState(false);
-  const [savingBackupSettings, setSavingBackupSettings] = useState(false);
-  const [exportingBackup, setExportingBackup] = useState(false);
-  const [restoringBackup, setRestoringBackup] = useState(false);
-  const [runningLocalBackup, setRunningLocalBackup] = useState(false);
-  const [downloadingBackupName, setDownloadingBackupName] = useState('');
   const [newDeviceName, setNewDeviceName] = useState('');
   const [newDeviceChannel, setNewDeviceChannel] = useState('whatsapp');
   const [showAddForm, setShowAddForm] = useState(false);
@@ -65,19 +28,6 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
   const [pageForms, setPageForms] = useState({});
   const [pagePickers, setPagePickers] = useState({});
   const [connectingId, setConnectingId] = useState(null);
-  const [waSettings, setWaSettings] = useState({
-    appId: '',
-    appSecret: '',
-    hasAppSecret: false,
-    webhookVerifyToken: '',
-    embeddedSignupConfigId: '',
-    graphApiVersion: 'v27.0',
-    embeddedSignupReady: false,
-    pagesLoginConfigId: '',
-    pagesLoginReady: false,
-    humanAgentEnabled: false
-  });
-  const [savingWaSettings, setSavingWaSettings] = useState(false);
   // Embedded Signup config (no secrets) from /wa-settings/public, readable by any workspace admin.
   const [signupConfig, setSignupConfig] = useState({
     appId: '',
@@ -89,25 +39,18 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
     humanAgentEnabled: false
   });
   const isAdmin = currentUserIsAdmin();
-  // WhatsApp API, AI credentials and Backup are platform-wide: the platform owner only.
+  // The Meta app, AI provider, payments and backups are platform-wide: they
+  // live in Ops (/ops/settings, /ops/system). Old ?tab= links point there.
   const isPlatformOwner = currentUserIsPlatformOwner();
-  const [activeTab, setActiveTab] = useState(isAdmin ? 'devices' : 'account');
+  const isPlatformOperator = currentUserIsPlatformOperator();
+  const [searchParams] = useSearchParams();
+  const legacyTab = searchParams.get('tab');
+  const opsSettingsLink = legacyTab === 'backup' ? '/ops/system' : `/ops/settings${legacyTab === 'ai' ? '?tab=ai' : legacyTab === 'payments' ? '?tab=payments' : ''}`;
+  const [activeTab, setActiveTab] = useState(() => {
+    if (['devices', 'users', 'account'].includes(legacyTab)) return legacyTab;
+    return isAdmin ? 'devices' : 'account';
+  });
   const { can } = useEntitlements();
-  const [aiSettings, setAiSettings] = useState({
-    baseURL: '',
-    apiKey: '',
-    model: '',
-    timezone: DEFAULT_TIMEZONE
-  });
-  const [backupSettings, setBackupSettings] = useState({
-    localEnabled: false,
-    scheduleTime: '02:00',
-    retentionCount: 7,
-    lastLocalBackupAt: null,
-    timezone: DEFAULT_TIMEZONE
-  });
-  const [localBackups, setLocalBackups] = useState([]);
-  const [restoreFile, setRestoreFile] = useState(null);
   const [pwForm, setPwForm] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
   const [savingPassword, setSavingPassword] = useState(false);
   const [pwError, setPwError] = useState('');
@@ -116,51 +59,6 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
   const closeModal = () => setModal((prev) => ({ ...prev, isOpen: false }));
 
   useEffect(() => {
-    const fetchAiSettings = async () => {
-      try {
-        const res = await api.get('/ai-settings');
-        setAiSettings({
-          baseURL: res.data?.baseURL || '',
-          apiKey: res.data?.apiKey || '',
-          model: res.data?.model || '',
-          timezone: res.data?.timezone || DEFAULT_TIMEZONE
-        });
-      } catch (error) {
-        console.error('Error fetching AI settings:', error);
-      }
-    };
-
-    const fetchBackupState = async () => {
-      try {
-        setLoadingBackups(true);
-        const [settingsRes, filesRes] = await Promise.all([
-          api.get('/backups/settings'),
-          api.get('/backups/files')
-        ]);
-        setBackupSettings({
-          localEnabled: Boolean(settingsRes.data?.localEnabled),
-          scheduleTime: settingsRes.data?.scheduleTime || '02:00',
-          retentionCount: Number(settingsRes.data?.retentionCount) || 7,
-          lastLocalBackupAt: settingsRes.data?.lastLocalBackupAt || null,
-          timezone: settingsRes.data?.timezone || DEFAULT_TIMEZONE
-        });
-        setLocalBackups(Array.isArray(filesRes.data) ? filesRes.data : []);
-      } catch (error) {
-        console.error('Error fetching backup state:', error);
-      } finally {
-        setLoadingBackups(false);
-      }
-    };
-
-    const fetchWaSettings = async () => {
-      try {
-        const res = await api.get('/whatsapp-settings');
-        setWaSettings((prev) => ({ ...prev, ...res.data, appSecret: '' }));
-      } catch (error) {
-        console.error('Error fetching WhatsApp API settings:', error);
-      }
-    };
-
     const fetchSignupConfig = async () => {
       try {
         const res = await api.get('/wa-settings/public');
@@ -172,33 +70,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
 
     // Agents only get the Account tab; workspace admins also manage numbers and users.
     if (currentUserIsAdmin()) fetchSignupConfig();
-    if (!currentUserIsPlatformOwner()) return;
-    fetchAiSettings();
-    fetchBackupState();
-    fetchWaSettings();
   }, []);
-
-  const refreshBackups = async () => {
-    try {
-      setLoadingBackups(true);
-      const [settingsRes, filesRes] = await Promise.all([
-        api.get('/backups/settings'),
-        api.get('/backups/files')
-      ]);
-      setBackupSettings({
-        localEnabled: Boolean(settingsRes.data?.localEnabled),
-        scheduleTime: settingsRes.data?.scheduleTime || '02:00',
-        retentionCount: Number(settingsRes.data?.retentionCount) || 7,
-        lastLocalBackupAt: settingsRes.data?.lastLocalBackupAt || null,
-        timezone: settingsRes.data?.timezone || aiSettings.timezone || DEFAULT_TIMEZONE
-      });
-      setLocalBackups(Array.isArray(filesRes.data) ? filesRes.data : []);
-    } catch (error) {
-      console.error('Error refreshing backups:', error);
-    } finally {
-      setLoadingBackups(false);
-    }
-  };
 
   const getConnectForm = (id) => connectForms[id] || {
     mode: 'signup', phoneNumberId: '', wabaId: '', accessToken: '', pin: '', coexistence: false
@@ -346,43 +218,6 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
     }
   };
 
-  const handleSaveWaSettings = async (e) => {
-    e.preventDefault();
-    try {
-      setSavingWaSettings(true);
-      const res = await api.put('/whatsapp-settings', {
-        appId: waSettings.appId,
-        appSecret: waSettings.appSecret || undefined,
-        webhookVerifyToken: waSettings.webhookVerifyToken,
-        embeddedSignupConfigId: waSettings.embeddedSignupConfigId,
-        graphApiVersion: waSettings.graphApiVersion,
-        pagesLoginConfigId: waSettings.pagesLoginConfigId,
-        humanAgentEnabled: Boolean(waSettings.humanAgentEnabled)
-      });
-      setWaSettings((prev) => ({ ...prev, ...res.data, appSecret: '' }));
-      setSignupConfig({
-        appId: res.data?.appId || '',
-        embeddedSignupConfigId: res.data?.embeddedSignupConfigId || '',
-        graphApiVersion: res.data?.graphApiVersion || 'v27.0',
-        embeddedSignupReady: Boolean(res.data?.embeddedSignupReady),
-        pagesLoginConfigId: res.data?.pagesLoginConfigId || '',
-        pagesLoginReady: Boolean(res.data?.pagesLoginReady),
-        humanAgentEnabled: Boolean(res.data?.humanAgentEnabled)
-      });
-      setModal({ isOpen: true, type: 'alert', title: 'Saved', message: 'WhatsApp API settings saved.', onConfirm: closeModal });
-    } catch (error) {
-      showError('Save failed', error, 'Could not save WhatsApp API settings.');
-    } finally {
-      setSavingWaSettings(false);
-    }
-  };
-
-  const webhookUrl = `${window.location.origin}/api/whatsapp/webhook`;
-
-  const copyText = (text) => {
-    navigator.clipboard?.writeText(text);
-  };
-
   const handleDisconnect = (id) => {
     setModal({
       isOpen: true,
@@ -461,204 +296,6 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
     }
   };
 
-  const handleSaveAiSettings = async (event) => {
-    event.preventDefault();
-
-    try {
-      setSavingAiSettings(true);
-      const res = await api.put('/ai-settings', aiSettings);
-      setAiSettings({
-        baseURL: res.data?.baseURL || '',
-        apiKey: res.data?.apiKey || '',
-        model: res.data?.model || '',
-        timezone: res.data?.timezone || DEFAULT_TIMEZONE
-      });
-      setModal({
-        isOpen: true,
-        type: 'success',
-        title: 'Saved',
-        message: 'AI settings have been updated.',
-        onConfirm: closeModal
-      });
-    } catch (error) {
-      setModal({
-        isOpen: true,
-        type: 'danger',
-        title: 'Save failed',
-        message: error.response?.data?.error || 'Failed to save AI settings.',
-        onConfirm: closeModal
-      });
-    } finally {
-      setSavingAiSettings(false);
-    }
-  };
-
-  const handleSaveBackupSettings = async (event) => {
-    event.preventDefault();
-    try {
-      setSavingBackupSettings(true);
-      const res = await api.put('/backups/settings', {
-        localEnabled: backupSettings.localEnabled,
-        scheduleTime: backupSettings.scheduleTime,
-        retentionCount: Number(backupSettings.retentionCount)
-      });
-      setBackupSettings((prev) => ({ ...prev, ...res.data }));
-      setModal({
-        isOpen: true,
-        type: 'success',
-        title: 'Saved',
-        message: 'Backup settings have been updated.',
-        onConfirm: closeModal
-      });
-      await refreshBackups();
-    } catch (error) {
-      setModal({
-        isOpen: true,
-        type: 'danger',
-        title: 'Save failed',
-        message: error.response?.data?.error || 'Failed to save backup settings.',
-        onConfirm: closeModal
-      });
-    } finally {
-      setSavingBackupSettings(false);
-    }
-  };
-
-  const downloadBlobResponse = (blob, filename) => {
-    const url = window.URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    window.URL.revokeObjectURL(url);
-  };
-
-  const handleExportBackup = async () => {
-    try {
-      setExportingBackup(true);
-      const res = await api.get('/backups/export', { responseType: 'blob' });
-      const disposition = String(res.headers['content-disposition'] || '');
-      const match = disposition.match(/filename="?([^";]+)"?/i);
-      const filename = match?.[1] || `crm-wa-backup-${Date.now()}.sql`;
-      downloadBlobResponse(res.data, filename);
-    } catch (error) {
-      console.error('Error exporting backup:', error);
-      setModal({
-        isOpen: true,
-        type: 'danger',
-        title: 'Export failed',
-        message: 'Failed to export SQL backup.',
-        onConfirm: closeModal
-      });
-    } finally {
-      setExportingBackup(false);
-    }
-  };
-
-  const handleRunLocalBackup = async () => {
-    try {
-      setRunningLocalBackup(true);
-      await api.post('/backups/local-run');
-      await refreshBackups();
-      setModal({
-        isOpen: true,
-        type: 'success',
-        title: 'Local backup created',
-        message: 'A new local SQL backup has been created successfully.',
-        onConfirm: closeModal
-      });
-    } catch (error) {
-      setModal({
-        isOpen: true,
-        type: 'danger',
-        title: 'Backup failed',
-        message: error.response?.data?.error || 'Failed to create a local backup.',
-        onConfirm: closeModal
-      });
-    } finally {
-      setRunningLocalBackup(false);
-    }
-  };
-
-  const handleDownloadLocalBackup = async (filename) => {
-    try {
-      setDownloadingBackupName(filename);
-      const res = await api.get(`/backups/files/${encodeURIComponent(filename)}`, { responseType: 'blob' });
-      downloadBlobResponse(res.data, filename);
-    } catch (error) {
-      console.error('Error downloading backup file:', error);
-      setModal({
-        isOpen: true,
-        type: 'danger',
-        title: 'Download failed',
-        message: 'Failed to download local backup file.',
-        onConfirm: closeModal
-      });
-    } finally {
-      setDownloadingBackupName('');
-    }
-  };
-
-  const executeRestoreBackup = async () => {
-    if (!restoreFile) {
-      setModal({
-        isOpen: true,
-        type: 'alert',
-        title: 'No file selected',
-        message: 'Choose a SQL backup file before restoring.',
-        onConfirm: closeModal
-      });
-      return;
-    }
-
-    try {
-      setRestoringBackup(true);
-      const formData = new FormData();
-      formData.append('file', restoreFile);
-      await api.post('/backups/restore', formData, {
-        headers: { 'Content-Type': 'multipart/form-data' }
-      });
-      setRestoreFile(null);
-      await refreshBackups();
-      setModal({
-        isOpen: true,
-        type: 'success',
-        title: 'Restore complete',
-        message: 'Backup data has been restored successfully.',
-        onConfirm: closeModal
-      });
-    } catch (error) {
-      setModal({
-        isOpen: true,
-        type: 'danger',
-        title: 'Restore failed',
-        message: error.response?.data?.error || 'Failed to restore backup file.',
-        onConfirm: closeModal
-      });
-    } finally {
-      setRestoringBackup(false);
-    }
-  };
-
-  const handleRestoreBackup = () => {
-    if (!restoreFile) {
-      executeRestoreBackup();
-      return;
-    }
-    setModal({
-      isOpen: true,
-      type: 'confirm',
-      title: 'Restore SQL backup',
-      message: 'This will replace inbox, chat templates, customers, pipelines, and auto responder data from the selected SQL backup. Continue?',
-      onConfirm: async () => {
-        closeModal();
-        await executeRestoreBackup();
-      }
-    });
-  };
-
   const renderInstagramChecklist = (connected) => (
     <div style={{ ...styles.tipBox, marginTop: '1rem', marginBottom: 0 }}>
       <strong>Instagram checklist</strong>
@@ -721,7 +358,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
                 <BsExclamationTriangle size={16} style={{ flexShrink: 0 }} />
                 <span style={{ marginLeft: '0.5rem' }}>
                   {isPlatformOwner
-                    ? 'Add the Pages login configuration ID in the WhatsApp API tab to enable Facebook login. A Page access token works meanwhile.'
+                    ? 'Add the Pages login configuration ID in Ops → Platform settings to enable Facebook login. A Page access token works meanwhile.'
                     : 'Facebook login is not set up on this server yet. Use a Page access token, or ask the platform operator.'}
                 </span>
               </div>
@@ -979,7 +616,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
                                 <BsExclamationTriangle size={16} style={{ flexShrink: 0 }} />
                                 <span style={{ marginLeft: '0.5rem' }}>
                                   {isPlatformOwner
-                                    ? 'Fill App ID, app secret and configuration ID in the WhatsApp API tab first.'
+                                    ? 'Fill App ID, app secret and configuration ID in Ops → Platform settings first.'
                                     : 'Embedded Signup is not set up on this server yet. Use a manual token, or ask the platform operator.'}
                                 </span>
                               </div>
@@ -1089,365 +726,6 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
           <strong>Old chats</strong>
           <span>History from the old QR connection stays readable. Group and @lid conversations from that era cannot be replied to through the Cloud API.</span>
         </div>
-      </div>
-    </div>
-  );
-
-  const renderWaApiTab = () => (
-    <div style={{ ...styles.grid, gridTemplateColumns: isMobile ? '1fr' : 'repeat(auto-fit, minmax(360px, 1fr))' }}>
-      <div className="card">
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '1.5rem' }}>
-          <BsMeta color="var(--brand-primary)" size={20} />
-          <div>
-            <h3 style={{ margin: 0 }}>Meta app</h3>
-            <p className="text-muted" style={{ margin: '0.35rem 0 0 0', fontSize: '0.875rem' }}>
-              The Meta app that receives webhooks and runs Embedded Signup for your customers.
-            </p>
-          </div>
-        </div>
-
-        <form onSubmit={handleSaveWaSettings}>
-          <div className="input-group">
-            <label className="input-label">App ID</label>
-            <input
-              type="text"
-              className="input-field"
-              placeholder="From App Dashboard → App settings → Basic"
-              value={waSettings.appId}
-              onChange={(e) => setWaSettings((prev) => ({ ...prev, appId: e.target.value.trim() }))}
-            />
-          </div>
-
-          <div className="input-group">
-            <label className="input-label">App secret</label>
-            <input
-              type="password"
-              className="input-field"
-              placeholder={waSettings.hasAppSecret ? 'Saved — leave empty to keep it' : 'Required to verify webhooks'}
-              value={waSettings.appSecret}
-              onChange={(e) => setWaSettings((prev) => ({ ...prev, appSecret: e.target.value }))}
-            />
-            <small style={styles.helpText}>Used to check the X-Hub-Signature-256 of every webhook and to exchange Embedded Signup codes. Webhooks are rejected until it is set.</small>
-          </div>
-
-          <div className="input-group">
-            <label className="input-label">Embedded Signup configuration ID</label>
-            <input
-              type="text"
-              className="input-field"
-              placeholder="Facebook Login for Business → Configurations"
-              value={waSettings.embeddedSignupConfigId}
-              onChange={(e) => setWaSettings((prev) => ({ ...prev, embeddedSignupConfigId: e.target.value.trim() }))}
-            />
-          </div>
-
-          <div className="input-group">
-            <label className="input-label" htmlFor="pages-login-config">Pages login configuration ID</label>
-            <input
-              id="pages-login-config"
-              type="text"
-              className="input-field"
-              placeholder="Facebook Login for Business configuration for Pages and Instagram"
-              value={waSettings.pagesLoginConfigId || ''}
-              onChange={(e) => setWaSettings((prev) => ({ ...prev, pagesLoginConfigId: e.target.value.trim() }))}
-            />
-            <small style={styles.helpText}>A separate configuration from Embedded Signup, with Page and Instagram assets and a system user token that never expires. Used by Instagram and Facebook channels.</small>
-          </div>
-
-          <label style={styles.toggleRowForm}>
-            <input
-              type="checkbox"
-              checked={Boolean(waSettings.humanAgentEnabled)}
-              onChange={(e) => setWaSettings((prev) => ({ ...prev, humanAgentEnabled: e.target.checked }))}
-            />
-            Meta approved the Human Agent feature for this app (manual Instagram and Facebook replies up to 7 days)
-          </label>
-
-          <div className="input-group">
-            <label className="input-label">Graph API version</label>
-            <input
-              type="text"
-              className="input-field"
-              placeholder="v27.0"
-              value={waSettings.graphApiVersion}
-              onChange={(e) => setWaSettings((prev) => ({ ...prev, graphApiVersion: e.target.value.trim() }))}
-            />
-          </div>
-
-          <div className="input-group">
-            <label className="input-label">Webhook verify token</label>
-            <input
-              type="text"
-              className="input-field"
-              placeholder="Generated automatically when empty"
-              value={waSettings.webhookVerifyToken}
-              onChange={(e) => setWaSettings((prev) => ({ ...prev, webhookVerifyToken: e.target.value.trim() }))}
-            />
-          </div>
-
-          <button type="submit" className="btn btn-primary" disabled={savingWaSettings}>
-            {savingWaSettings ? 'Saving...' : 'Save WhatsApp API settings'}
-          </button>
-        </form>
-      </div>
-
-      <div className="card">
-        <h3 style={{ marginBottom: '1rem' }}>Webhook setup</h3>
-        <p className="text-muted" style={{ fontSize: '0.875rem', lineHeight: 1.6, marginTop: 0 }}>
-          In the App Dashboard open WhatsApp → Configuration → Webhook, paste these two values, then subscribe to the <code>messages</code>, <code>account_update</code> and <code>message_template_status_update</code> fields. The URL must be public HTTPS.
-        </p>
-        <p className="text-muted" style={{ fontSize: '0.875rem', lineHeight: 1.6 }}>
-          Use the same URL and token for the <strong>Page</strong> webhook (<code>messages</code>, <code>messaging_postbacks</code>, <code>message_deliveries</code>, <code>message_reads</code>, <code>message_reactions</code>, <code>message_echoes</code>) and the <strong>Instagram</strong> webhook (<code>messages</code>, <code>messaging_seen</code>, <code>message_reactions</code>, <code>messaging_postbacks</code>).
-        </p>
-        <div style={styles.tipBox}>
-          <strong>Callback URL</strong>
-          <span style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', wordBreak: 'break-all' }}>
-            <code>{webhookUrl}</code>
-            <button type="button" className="btn btn-ghost btn-icon btn-sm" onClick={() => copyText(webhookUrl)} title="Copy" aria-label="Copy callback URL">
-              <BsClipboard />
-            </button>
-          </span>
-        </div>
-        <div style={styles.tipBox}>
-          <strong>Verify token</strong>
-          <span style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', wordBreak: 'break-all' }}>
-            <code>{waSettings.webhookVerifyToken || 'save the form to generate one'}</code>
-            {waSettings.webhookVerifyToken && (
-              <button type="button" className="btn btn-ghost btn-icon btn-sm" onClick={() => copyText(waSettings.webhookVerifyToken)} title="Copy" aria-label="Copy verify token">
-                <BsClipboard />
-              </button>
-            )}
-          </span>
-        </div>
-        <div style={styles.tipBox}>
-          <strong>Embedded Signup</strong>
-          <span>{waSettings.embeddedSignupReady ? 'Ready. Add this site\'s domain to Allowed domains in Facebook Login for Business.' : 'Needs App ID, app secret and a configuration ID.'}</span>
-        </div>
-      </div>
-    </div>
-  );
-
-  const renderAiSettingsTab = () => (
-    <div style={{ ...styles.grid, gridTemplateColumns: isMobile ? '1fr' : 'minmax(0, 2fr) minmax(320px, 1fr)' }}>
-      <div className="card">
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '1.5rem' }}>
-          <BsRobot color="var(--brand-primary)" size={20} />
-          <div>
-            <h3 style={{ margin: 0 }}>AI credentials</h3>
-            <p className="text-muted" style={{ margin: '0.35rem 0 0 0', fontSize: '0.875rem' }}>
-              Configure OpenAI SDK compatible credentials used by the AI chatbot route.
-            </p>
-          </div>
-        </div>
-
-        <form onSubmit={handleSaveAiSettings}>
-          <div className="input-group">
-            <label className="input-label">Base URL</label>
-            <input
-              type="text"
-              className="input-field"
-              placeholder="https://api.openai.com/v1"
-              value={aiSettings.baseURL}
-              onChange={(e) => setAiSettings((prev) => ({ ...prev, baseURL: e.target.value }))}
-            />
-            <small style={styles.helpText}>Leave empty to use default OpenAI endpoint, or fill with another OpenAI SDK compatible URL.</small>
-          </div>
-
-          <div className="input-group">
-            <label className="input-label">API key</label>
-            <input
-              type="password"
-              className="input-field"
-              placeholder="sk-..."
-              value={aiSettings.apiKey}
-              onChange={(e) => setAiSettings((prev) => ({ ...prev, apiKey: e.target.value }))}
-            />
-          </div>
-
-          <div className="input-group">
-            <label className="input-label">Model</label>
-            <input
-              type="text"
-              className="input-field"
-              placeholder="gpt-4o-mini"
-              value={aiSettings.model}
-              onChange={(e) => setAiSettings((prev) => ({ ...prev, model: e.target.value }))}
-            />
-          </div>
-
-          <div className="input-group">
-            <label className="input-label">Timezone</label>
-            <select
-              className="input-field"
-              value={aiSettings.timezone}
-              onChange={(e) => setAiSettings((prev) => ({ ...prev, timezone: e.target.value }))}
-            >
-              {TIMEZONE_OPTIONS.map((timezone) => (
-                <option key={timezone} value={timezone}>{timezone}</option>
-              ))}
-            </select>
-            <small style={styles.helpText}>This timezone is used to evaluate active days and hours in Auto responder and AI chatbot.</small>
-          </div>
-
-          <div style={{ display: 'flex', gap: '0.75rem' }}>
-            <button type="submit" className="btn btn-primary" disabled={savingAiSettings}>
-              {savingAiSettings ? 'Saving...' : 'Save AI settings'}
-            </button>
-          </div>
-        </form>
-      </div>
-
-      <div className="card">
-        <h3 style={{ marginBottom: '1rem' }}>Usage notes</h3>
-        <div style={styles.tipBox}>
-          <strong>Timezone</strong>
-          <span>Schedules in Auto responder and AI chatbot follow the timezone selected here.</span>
-        </div>
-        <div style={styles.tipBox}>
-          <strong>Supported provider</strong>
-          <span>Any LLM provider that is compatible with the OpenAI SDK and chat completion API.</span>
-        </div>
-        <div style={styles.tipBox}>
-          <strong>Used by</strong>
-          <span>The new `AI chatbot` menu reads these credentials when generating WhatsApp replies from the configured knowledge list.</span>
-        </div>
-        <div style={styles.tipBox}>
-          <strong>Recommendation</strong>
-          <span>Use a lightweight model for faster chatbot replies and keep knowledge items focused per bot.</span>
-        </div>
-      </div>
-    </div>
-  );
-
-  const renderBackupTab = () => (
-    <div style={{ ...styles.grid, gridTemplateColumns: isMobile ? '1fr' : 'minmax(0, 1.2fr) minmax(0, 1fr)' }}>
-      <div className="card">
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '1.5rem' }}>
-          <BsDatabase color="var(--brand-primary)" size={20} />
-          <div>
-            <h3 style={{ margin: 0 }}>Backup and restore</h3>
-            <p className="text-muted" style={{ margin: '0.35rem 0 0 0', fontSize: '0.875rem' }}>
-              Export or restore SQL data for inbox, chat templates, customers, pipelines, and auto responders.
-            </p>
-          </div>
-        </div>
-
-        <div style={styles.backupActionGrid}>
-          <div style={styles.backupActionCard}>
-            <strong>Export SQL backup</strong>
-            <span style={styles.backupHelp}>Download a portable SQL snapshot of the selected CRM data.</span>
-            <button type="button" className="btn btn-primary" onClick={handleExportBackup} disabled={exportingBackup}>
-              <BsDownload /> {exportingBackup ? 'Exporting...' : 'Download SQL backup'}
-            </button>
-          </div>
-
-          <div style={styles.backupActionCard}>
-            <strong>Restore from SQL</strong>
-            <span style={styles.backupHelp}>Upload a previously exported SQL backup file and restore the data.</span>
-            <input
-              type="file"
-              accept=".sql"
-              className="input-field"
-              onChange={(e) => setRestoreFile(e.target.files?.[0] || null)}
-            />
-            <span style={styles.selectedFileText}>{restoreFile ? restoreFile.name : 'No file selected'}</span>
-            <button type="button" className="btn btn-secondary" onClick={handleRestoreBackup} disabled={restoringBackup || !restoreFile}>
-              <BsUpload /> {restoringBackup ? 'Restoring...' : 'Restore backup'}
-            </button>
-          </div>
-
-          <div style={styles.backupActionCard}>
-            <strong>Manual local backup</strong>
-            <span style={styles.backupHelp}>Create a local backup file inside `server/data/backups` right now.</span>
-            <button type="button" className="btn btn-secondary" onClick={handleRunLocalBackup} disabled={runningLocalBackup}>
-              <BsArrowRepeat /> {runningLocalBackup ? 'Creating...' : 'Run local backup now'}
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <div className="card">
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '1.5rem' }}>
-          <BsClockHistory color="var(--brand-primary)" size={20} />
-          <div>
-            <h3 style={{ margin: 0 }}>Local backup scheduler</h3>
-            <p className="text-muted" style={{ margin: '0.35rem 0 0 0', fontSize: '0.875rem' }}>
-              Schedule daily local SQL backups using the active timezone from AI settings.
-            </p>
-          </div>
-        </div>
-
-        <form onSubmit={handleSaveBackupSettings}>
-          <label style={styles.toggleRowForm}>
-            <input
-              type="checkbox"
-              checked={backupSettings.localEnabled}
-              onChange={(e) => setBackupSettings((prev) => ({ ...prev, localEnabled: e.target.checked }))}
-            />
-            <span>Enable local backup scheduler</span>
-          </label>
-
-          <div className="input-group">
-            <label className="input-label">Schedule time</label>
-            <input
-              type="time"
-              className="input-field"
-              value={backupSettings.scheduleTime}
-              onChange={(e) => setBackupSettings((prev) => ({ ...prev, scheduleTime: e.target.value }))}
-            />
-            <small style={styles.helpText}>Timezone: {backupSettings.timezone}</small>
-          </div>
-
-          <div className="input-group">
-            <label className="input-label">Retention count</label>
-            <input
-              type="number"
-              min="1"
-              max="90"
-              className="input-field"
-              value={backupSettings.retentionCount}
-              onChange={(e) => setBackupSettings((prev) => ({ ...prev, retentionCount: e.target.value }))}
-            />
-            <small style={styles.helpText}>Older local backups beyond this limit will be deleted automatically.</small>
-          </div>
-
-          <div style={styles.tipBox}>
-            <strong>Last local backup</strong>
-            <span>{formatDateTime(backupSettings.lastLocalBackupAt)}</span>
-          </div>
-
-          <button type="submit" className="btn btn-primary" disabled={savingBackupSettings}>
-            {savingBackupSettings ? 'Saving...' : 'Save backup settings'}
-          </button>
-        </form>
-      </div>
-
-      <div className="card" style={{ gridColumn: '1 / -1' }}>
-        <h3 style={{ marginTop: 0, marginBottom: '1rem' }}>Local backup files</h3>
-        {loadingBackups ? (
-          <p className="text-muted">Loading backup files...</p>
-        ) : localBackups.length === 0 ? (
-          <p className="text-muted">No local backup files yet.</p>
-        ) : (
-          <div style={styles.backupFileList}>
-            {localBackups.map((file) => (
-              <div key={file.filename} style={styles.backupFileRow}>
-                <div style={{ minWidth: 0 }}>
-                  <div style={styles.backupFileName}>{file.filename}</div>
-                  <div style={styles.backupFileMeta}>{formatDateTime(file.updatedAt)} · {formatBytes(file.size)}</div>
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => handleDownloadLocalBackup(file.filename)}
-                  disabled={downloadingBackupName === file.filename}
-                >
-                  <BsDownload /> {downloadingBackupName === file.filename ? 'Downloading...' : 'Download'}
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
       </div>
     </div>
   );
@@ -1594,6 +872,11 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
     );
   };
 
+  // Links to the old platform tabs (WhatsApp API, AI, Backup, Payments) open Ops.
+  if (isPlatformOperator && ['whatsapp', 'ai', 'backup', 'payments'].includes(legacyTab)) {
+    return <Navigate to={opsSettingsLink} replace />;
+  }
+
   return (
     <div style={styles.container}>
       <div className="page-header">
@@ -1605,33 +888,26 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
           )}
           <div>
             <h1 className="page-title">Settings</h1>
-            <p className="page-subtitle">Manage channels, the Meta app, AI provider credentials, and account.</p>
+            <p className="page-subtitle">Manage channels, users and your account.</p>
           </div>
         </div>
       </div>
 
       <div style={styles.content}>
+        {isPlatformOperator && (
+          <div className="alert" role="note" style={{ background: 'var(--z-extra-soft, rgba(166, 61, 134, 0.12))', color: 'var(--text-primary)', border: '1px solid rgba(166, 61, 134, 0.25)', justifyContent: 'space-between', flexWrap: 'wrap' }}>
+            <span style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <BsShieldLock aria-hidden="true" style={{ color: 'var(--z-extra, #a63d86)', flexShrink: 0 }} />
+              The Meta app, AI provider, payments and backups are platform settings. They are in the Ops panel now.
+            </span>
+            <Link to={opsSettingsLink} className="btn btn-secondary btn-sm">Open platform settings</Link>
+          </div>
+        )}
         <div className="tabs" role="tablist" aria-label="Settings sections">
           {isAdmin && (
             <>
               <button type="button" role="tab" className="tab" aria-selected={activeTab === 'devices'} onClick={() => setActiveTab('devices')}>
                 <BsChatSquareDots /> Channels
-              </button>
-            </>
-          )}
-          {isPlatformOwner && (
-            <>
-              <button type="button" role="tab" className="tab" aria-selected={activeTab === 'whatsapp'} onClick={() => setActiveTab('whatsapp')}>
-                <BsMeta /> WhatsApp API
-              </button>
-              <button type="button" role="tab" className="tab" aria-selected={activeTab === 'ai'} onClick={() => setActiveTab('ai')}>
-                <BsRobot /> AI credentials
-              </button>
-              <button type="button" role="tab" className="tab" aria-selected={activeTab === 'backup'} onClick={() => setActiveTab('backup')}>
-                <BsDatabase /> Backup
-              </button>
-              <button type="button" role="tab" className="tab" aria-selected={activeTab === 'payments'} onClick={() => setActiveTab('payments')}>
-                <BsCreditCard /> Payments
               </button>
             </>
           )}
@@ -1648,10 +924,6 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
         </div>
 
         {isAdmin && activeTab === 'devices' && renderDeviceTab()}
-        {isPlatformOwner && activeTab === 'whatsapp' && renderWaApiTab()}
-        {isPlatformOwner && activeTab === 'ai' && renderAiSettingsTab()}
-        {isPlatformOwner && activeTab === 'backup' && renderBackupTab()}
-        {isPlatformOwner && activeTab === 'payments' && <BillingPlatformPanel />}
         {isAdmin && activeTab === 'users' && (
           <UsersPanel
             isMobile={isMobile}
@@ -1777,54 +1049,6 @@ const styles = {
     border: '1px solid var(--border-color)',
     marginBottom: '0.75rem',
     fontSize: '0.875rem'
-  },
-  backupActionGrid: {
-    display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-    gap: '1rem'
-  },
-  backupActionCard: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '0.75rem',
-    padding: '1rem',
-    borderRadius: '12px',
-    border: '1px solid var(--border-color)',
-    backgroundColor: '#fff'
-  },
-  backupHelp: {
-    color: 'var(--text-secondary)',
-    fontSize: '0.875rem',
-    lineHeight: 1.5
-  },
-  selectedFileText: {
-    color: 'var(--text-muted)',
-    fontSize: '0.8125rem'
-  },
-  backupFileList: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '0.75rem'
-  },
-  backupFileRow: {
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: '1rem',
-    padding: '0.9rem 1rem',
-    borderRadius: '10px',
-    border: '1px solid var(--border-color)',
-    backgroundColor: '#fff'
-  },
-  backupFileName: {
-    fontWeight: 600,
-    overflow: 'hidden',
-    textOverflow: 'ellipsis'
-  },
-  backupFileMeta: {
-    marginTop: '0.25rem',
-    color: 'var(--text-muted)',
-    fontSize: '0.8125rem'
   }
 };
 

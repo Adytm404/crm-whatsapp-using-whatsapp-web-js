@@ -366,8 +366,18 @@ h2 { font-size: 1.25rem; }
 }
 /* Every route reserves the same scrollbar space, so the gutter does not shift
    by a few pixels between pages that scroll and pages that do not. */
-.main-content > * {
+.main-content > *,
+.main-routes > * {
   scrollbar-gutter: stable;
+}
+/* Routes sit below the optional banners (support view, announcements). */
+.main-content > .main-routes {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  scrollbar-gutter: auto;
 }
 
 /* For pages whose sections sit directly in the scroll container. */

@@ -1,4 +1,5 @@
 import io from 'socket.io-client';
+import { authToken } from './impersonation';
 
 const SOCKET_URL = '/';
 
@@ -8,10 +9,9 @@ const socket = io(SOCKET_URL, {
   reconnectionDelayMax: 5000,
   reconnectionAttempts: Infinity,
   auth: (cb) => {
-    const token = localStorage.getItem('auth_token');
-    cb({ token: token || '' });
+    cb({ token: authToken() || '' });
   },
-  autoConnect: Boolean(localStorage.getItem('auth_token'))
+  autoConnect: Boolean(authToken())
 });
 
 export default socket;

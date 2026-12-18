@@ -6,6 +6,8 @@ const clock = require('./clock');
 const account = require('./account');
 const { entitlementMap } = require('./entitlements');
 const { getBillingSettings, dayKey } = require('./settings');
+const { getRules } = require('./rules');
+const { getFlags } = require('../ops/flags');
 
 async function averageDailySpend(workspaceId, days = 7) {
   const now = clock.now();
@@ -61,6 +63,8 @@ async function getBillingStatus(workspaceId, { isAdmin = false } = {}) {
     graceDaysLeft: acc.state === 'grace' ? daysUntil(acc.graceUntil, now) : null,
     channels,
     entitlements,
+    // Per-workspace feature flags (Ops): a flag that is false hides that feature.
+    features: await getFlags(workspaceId),
     paymentsEnabled: settings.configured,
     paymentsEnvironment: settings.environment,
     now
@@ -68,7 +72,8 @@ async function getBillingStatus(workspaceId, { isAdmin = false } = {}) {
   if (isAdmin) {
     status.balance = acc.balance;
     status.hasDeposited = acc.hasDeposited;
-    status.minTopup = acc.hasDeposited ? account.MIN_TOPUP_IDR : account.MIN_FIRST_TOPUP_IDR;
+    const rules = await getRules();
+    status.minTopup = acc.hasDeposited ? rules.minTopup : rules.minFirstTopup;
     status.maxTopup = account.MAX_TOPUP_IDR;
     status.prices = await account.currentPrices();
     status.estimate = await spendForecast(workspaceId, acc);

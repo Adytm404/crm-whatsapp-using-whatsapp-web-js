@@ -17,6 +17,7 @@ const { removeDeviceFromChatTemplates } = require('../chatTemplates');
 const { deleteAiChatbotsByDevice } = require('../aiChatbots');
 const { requireAdmin, requireActiveWorkspace } = require('../middleware/auth');
 const { isDeviceInWorkspace } = require('../tenancy');
+const { isFeatureEnabled, featureDisabledBody } = require('../ops/flags');
 
 const router = express.Router();
 
@@ -49,6 +50,8 @@ router.post('/create', requireAdmin, requireActiveWorkspace, async (req, res) =>
   if (!name) return res.status(400).json({ error: 'Name is required' });
   const channel = normalizeChannel(req.body?.channel);
   if (!channel) return res.status(400).json({ error: 'Channel must be whatsapp, messenger or instagram', code: 'VALIDATION' });
+  // Instagram / Messenger can be switched off per workspace in Ops.
+  if (channel !== 'whatsapp' && !(await isFeatureEnabled(req.user.workspaceId, channel))) return res.status(403).json(featureDisabledBody(channel));
   // Random suffix: two workspaces may create a number in the same millisecond.
   const id = `device_${Date.now()}${Math.floor(Math.random() * 1000).toString().padStart(3, '0')}`;
   const device = await createDevice(id, name, req.user.workspaceId, channel);
@@ -101,6 +104,8 @@ router.post('/:id/embedded-signup', requireAdmin, requireActiveWorkspace, async 
 // → { success, state } or { success: false, needsPageSelection: true, pages: [...] }
 router.post('/:id/connect-meta-page', requireAdmin, requireActiveWorkspace, async (req, res) => {
   try {
+    const channel = getWhatsAppState(req.params.id)?.channel;
+    if (channel && channel !== 'whatsapp' && !(await isFeatureEnabled(req.user.workspaceId, channel))) return res.status(403).json(featureDisabledBody(channel));
     const result = await connectMetaPage(req.params.id, req.body || {});
     if (result.needsPageSelection) return res.json({ success: false, needsPageSelection: true, pages: result.pages });
     res.json({ success: true, state: result.state });

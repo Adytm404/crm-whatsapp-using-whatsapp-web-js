@@ -6,8 +6,10 @@
 // Callers treat a denied entitlement as "pause gracefully" (the AI agent hands
 // the chat to a person with reason 'needs_deposit', routes answer 402), never
 // as a crash. Reasons: allowed -> 'trial' | 'balance' | 'ok';
-// denied -> 'needs_deposit' | 'read_only' | 'suspended'.
+// denied -> 'needs_deposit' | 'read_only' | 'suspended' | 'disabled' (a feature
+// flag turned off for the workspace in Ops; detail = the flag).
 const account = require('./account');
+const { FEATURE_FLAG, getFlags } = require('../ops/flags');
 
 const FEATURES = [
   'ai_reply', 'assistant', 'draft', 'knowledge_import', 'mcp',
@@ -35,7 +37,7 @@ const deny = (reason, detail = null) => (detail ? { allowed: false, reason, deta
 // Pure decision for an account snapshot (see account.js for the states).
 function evaluate(acc, feature, { quantity = 1 } = {}) {
   if (!acc) return deny('needs_deposit', 'no_workspace');
-  if (acc.status === 'suspended' || acc.state === 'suspended') return deny('suspended');
+  if (acc.status === 'suspended' || acc.status === 'closed' || acc.state === 'suspended') return deny('suspended');
 
   if (feature === 'manual_send') {
     if (acc.state === 'readonly') return deny('read_only');
@@ -64,20 +66,35 @@ function evaluate(acc, feature, { quantity = 1 } = {}) {
   return deny('needs_deposit', acc.state === 'readonly' ? 'read_only' : acc.state === 'grace' ? 'grace' : 'no_balance');
 }
 
+async function flagDecision(workspaceId, feature, flags = null) {
+  const flag = FEATURE_FLAG[feature];
+  if (!flag || !workspaceId) return null;
+  const current = flags || await getFlags(workspaceId);
+  return current[flag] === false ? deny('disabled', flag) : null;
+}
+
 async function checkEntitlement(workspaceId, feature, options = {}) {
   const override = overrides.get(`${workspaceId}|${feature}`) || overrides.get(`*|${feature}`);
   if (override) return { ...override };
   const acc = await account.getFreshAccount(workspaceId);
-  return evaluate(acc, feature, options);
+  const decision = evaluate(acc, feature, options);
+  if (!decision.allowed && decision.reason === 'suspended') return decision;
+  return (await flagDecision(workspaceId, feature)) || decision;
 }
 
 // Every feature's decision at once (GET /api/billing/status).
 async function entitlementMap(workspaceId, acc = null) {
   const snapshot = acc || await account.getFreshAccount(workspaceId);
+  const flags = await getFlags(workspaceId);
   const out = {};
   for (const feature of FEATURES) {
     const override = overrides.get(`${workspaceId}|${feature}`) || overrides.get(`*|${feature}`);
-    out[feature] = override ? { ...override } : evaluate(snapshot, feature);
+    if (override) {
+      out[feature] = { ...override };
+      continue;
+    }
+    const decision = evaluate(snapshot, feature);
+    out[feature] = (decision.reason !== 'suspended' && await flagDecision(workspaceId, feature, flags)) || decision;
   }
   return out;
 }
@@ -116,6 +133,9 @@ function requireEntitlement(feature, { message } = {}) {
       if (decision.allowed) return next();
       if (decision.reason === 'suspended') {
         return res.status(423).json({ error: 'This workspace is suspended. Contact support to reactivate it.', code: 'WORKSPACE_SUSPENDED' });
+      }
+      if (decision.reason === 'disabled') {
+        return res.status(403).json({ error: 'This feature is turned off for this workspace. Contact support.', code: 'FEATURE_DISABLED', flag: decision.detail });
       }
       if (decision.reason === 'read_only') {
         return res.status(402).json({ error: message || 'The inbox is read-only until the balance is topped up.', code: 'READ_ONLY', reason: decision.reason });

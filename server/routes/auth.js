@@ -11,6 +11,7 @@ const {
 } = require('../auth');
 const { requireAuth } = require('../middleware/auth');
 const { getWorkspace, createWorkspace, deleteWorkspace, publicWorkspace } = require('../tenancy');
+const passwordReset = require('../ops/passwordReset');
 
 const router = express.Router();
 
@@ -123,8 +124,48 @@ router.post('/register', async (req, res) => {
 });
 
 router.get('/me', requireAuth, async (req, res) => {
+  if (req.user.impersonation) {
+    // Read-only support view: the workspace being viewed, not the operator's own.
+    const { impersonation, ...user } = req.user;
+    return res.json({ user: { ...user, workspace: req.workspace }, workspace: req.workspace, platformRole: null, impersonation });
+  }
   const row = await findUserById(req.user.id);
   res.json(await sessionPayload(row));
+});
+
+// ---------- One-time password links (from Ops: reset, or invite after a lead) ----------
+const resetAttempts = new Map(); // ip -> { count, first }
+function resetLimited(req) {
+  const now = Date.now();
+  const entry = resetAttempts.get(req.ip);
+  if (!entry || now - entry.first > LOGIN_WINDOW_MS) {
+    resetAttempts.set(req.ip, { count: 1, first: now });
+    return false;
+  }
+  entry.count += 1;
+  return entry.count > 20;
+}
+setInterval(() => {
+  for (const [key, entry] of resetAttempts) if (Date.now() - entry.first > LOGIN_WINDOW_MS) resetAttempts.delete(key);
+}, LOGIN_WINDOW_MS).unref();
+
+router.get('/reset-password/:token', async (req, res) => {
+  if (resetLimited(req)) return res.status(429).json({ error: 'Too many attempts. Try again later.', code: 'RATE_LIMITED' });
+  try {
+    res.json(await passwordReset.describeToken(req.params.token));
+  } catch (error) {
+    res.status(error.status || 500).json({ error: error.message, code: error.code || null });
+  }
+});
+
+// body: { token, password }
+router.post('/reset-password', async (req, res) => {
+  if (resetLimited(req)) return res.status(429).json({ error: 'Too many attempts. Try again later.', code: 'RATE_LIMITED' });
+  try {
+    res.json({ ok: true, ...(await passwordReset.consumeToken(req.body?.token, req.body?.password)) });
+  } catch (error) {
+    res.status(error.status || 500).json({ error: error.message, code: error.code || null });
+  }
 });
 
 router.post('/logout', requireAuth, (req, res) => {

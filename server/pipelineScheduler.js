@@ -39,6 +39,20 @@ async function getStatus(workspaceId) {
   };
 }
 
+// Ops → System: the whole scheduler, across workspaces.
+function getGlobalStatus() {
+  let lastRunAt = null;
+  for (const entry of state.byWorkspace.values()) if (entry.lastRunAt && (!lastRunAt || entry.lastRunAt > lastRunAt)) lastRunAt = entry.lastRunAt;
+  return {
+    running: Boolean(intervalHandle),
+    isRunning: state.isRunning,
+    nextRunAt: state.nextRunAt,
+    lastRunAt,
+    workspacesWithRuns: state.byWorkspace.size,
+    intervalMs: INTERVAL_MS
+  };
+}
+
 // Pass the workspaces affected; omitted = every workspace (e.g. the next-run time changed).
 async function emitStatus(workspaceIds) {
   if (!io) return;
@@ -342,5 +356,6 @@ function triggerNow(options = {}) {
 module.exports = {
   startScheduler,
   triggerNow,
-  getStatus
+  getStatus,
+  getGlobalStatus
 };

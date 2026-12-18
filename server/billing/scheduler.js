@@ -13,6 +13,7 @@ const account = require('./account');
 const topups = require('./topups');
 const { getBillingSettings, setLastMeterDay, dayKey, timeOfDay } = require('./settings');
 const { averageDailySpend } = require('./status');
+const { getRules } = require('./rules');
 
 const TICK_MS = 60 * 1000;
 const SWEEP_EVERY_MS = 15 * 60 * 1000;
@@ -22,6 +23,8 @@ let timer = null;
 let lastSweepAt = 0;
 let lastReconcileAt = 0;
 let running = false;
+// For Ops → System.
+const jobState = { lastTickAt: null, lastSweepAt: null, lastMeterAt: null, lastMeterDay: null, lastReconcileAt: null, lastReconcile: null, lastError: null, lastErrorAt: null };
 
 async function workspaceIdentities(workspaceId) {
   const rows = await many('SELECT channel, phone_number_id, waba_id, page_id, ig_user_id, phone_info_json FROM devices WHERE workspace_id = ? AND connected_at IS NOT NULL', [workspaceId]);
@@ -68,7 +71,7 @@ async function remindersFor(workspaceId) {
       }
     }
     if (acc.state === 'grace' && acc.graceUntil) {
-      const graceStart = acc.graceUntil - account.GRACE_DAYS * account.DAY_MS;
+      const graceStart = acc.graceUntil - (await getRules()).graceDays * account.DAY_MS;
       const day = Math.floor((now - graceStart) / account.DAY_MS) + 1;
       for (const mark of [7, 13]) {
         if (day >= mark) {
@@ -144,22 +147,31 @@ async function tick() {
     if (settings.lastMeterDay !== today && timeOfDay(now, settings.timezone) >= settings.meterTime) {
       const result = await runDailyMeter({ day: today });
       const charged = Object.values(result.results).filter((r) => r?.charged).length;
+      jobState.lastMeterAt = Date.now();
+      jobState.lastMeterDay = today;
       console.log(`[billing] channel meter ${today}: charged ${charged} workspace(s)`);
       await runSweep();
       lastSweepAt = now;
+      jobState.lastSweepAt = Date.now();
     } else if (now - lastSweepAt >= SWEEP_EVERY_MS) {
       await runSweep();
       lastSweepAt = now;
+      jobState.lastSweepAt = Date.now();
     }
     if (now - lastReconcileAt >= RECONCILE_EVERY_MS) {
       lastReconcileAt = now;
       const summary = await topups.reconcilePendingTopups();
+      jobState.lastReconcileAt = Date.now();
+      jobState.lastReconcile = summary;
       if (summary.checked || summary.expired) console.log('[billing] reconciliation:', summary);
     }
   } catch (error) {
     console.error('[billing] scheduler tick failed:', error.message);
+    jobState.lastError = error.message;
+    jobState.lastErrorAt = Date.now();
   } finally {
     running = false;
+    jobState.lastTickAt = Date.now();
   }
 }
 
@@ -176,4 +188,8 @@ function stopBillingScheduler() {
   timer = null;
 }
 
-module.exports = { startBillingScheduler, stopBillingScheduler, runSweep, runDailyMeter, startDueTrials, tick };
+function getSchedulerStatus() {
+  return { running: Boolean(timer), busy: running, tickMs: TICK_MS, sweepEveryMs: SWEEP_EVERY_MS, reconcileEveryMs: RECONCILE_EVERY_MS, ...jobState };
+}
+
+module.exports = { startBillingScheduler, stopBillingScheduler, runSweep, runDailyMeter, startDueTrials, tick, getSchedulerStatus };

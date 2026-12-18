@@ -295,6 +295,9 @@ router.post('/send', requireActiveWorkspace, upload.single('headerFile'), async 
     if (!templateName || !language) return res.status(400).json({ error: 'Choose an approved template' });
 
     const entitlement = await checkEntitlement(req.user.workspaceId, 'broadcast', { quantity: numberList.length });
+    if (!entitlement.allowed && entitlement.reason === 'disabled') {
+      return res.status(403).json({ error: 'Broadcasts are paused for this workspace. Contact support.', code: 'FEATURE_DISABLED', flag: entitlement.detail });
+    }
     if (!entitlement.allowed) {
       const message = entitlement.detail === 'trial_quota'
         ? 'The trial includes 100 broadcast recipients in total. Top up to send to more.'

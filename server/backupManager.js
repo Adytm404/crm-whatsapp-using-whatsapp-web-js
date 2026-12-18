@@ -64,7 +64,19 @@ const BACKUP_TABLES = [
   'topups',
   'payment_events',
   'notifications',
-  'billing_settings'
+  'billing_settings',
+  // Ops panel data. Not dumped: the audit log (append-only, kept two years and
+  // never replaced by a restore), system_events, password links and
+  // impersonation sessions (short-lived security records).
+  'platform_rules',
+  'topup_bonus_rules',
+  'promo_codes',
+  'operator_approvals',
+  'workspace_notes',
+  'feature_flags',
+  'announcements',
+  'leads',
+  'channel_quality_events'
 ];
 
 // Columns written encrypted (see secretBox.js) and decrypted again on restore
@@ -78,7 +90,10 @@ const SECRET_COLUMNS = {
 };
 
 // Identity columns whose sequences continue after the highest restored value.
-const IDENTITY_COLUMNS = { auto_responder_logs: 'id', agent_steps: 'id', messages: 'row_seq', wallet_ledger: 'id', prices: 'id', payment_events: 'id' };
+const IDENTITY_COLUMNS = {
+  auto_responder_logs: 'id', agent_steps: 'id', messages: 'row_seq', wallet_ledger: 'id', prices: 'id', payment_events: 'id',
+  topup_bonus_rules: 'id', workspace_notes: 'id', channel_quality_events: 'id'
+};
 // Stable dump order (messages keep their order within the same second).
 const DUMP_ORDER = { messages: 'row_seq', auto_responder_logs: 'id', agent_steps: 'id', wallet_ledger: 'id', payment_events: 'id' };
 const INSERT_CHUNK = 500;

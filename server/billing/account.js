@@ -23,6 +23,7 @@ const realtime = require('../realtime');
 const clock = require('./clock');
 const { dayKey, DEFAULT_TIMEZONE } = require('./settings');
 const { insertNotification, emitNotification } = require('./notifications');
+const { getRules } = require('./rules');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const TRIAL_DAYS = 7;
@@ -172,7 +173,9 @@ function rupiah(n) {
   return `${value < 0 ? '-' : ''}Rp${Math.abs(value).toLocaleString('id-ID')}`;
 }
 
-async function enterGrace(t, acc, now, effects, graceUntil = now + GRACE_DAYS * DAY_MS) {
+// graceUntil defaults to now + the grace days in the pricing rules (14 by default).
+async function enterGrace(t, acc, now, effects, graceUntilInput = undefined) {
+  const graceUntil = graceUntilInput !== undefined ? graceUntilInput : now + (await getRules()).graceDays * DAY_MS;
   if (graceUntil <= now) {
     await setState(t, acc, 'readonly', now, { graceUntil });
     await queueNotice(t, acc, effects, {
@@ -202,7 +205,7 @@ async function applyTimeTransitions(t, acc, now, effects) {
         body: `Usage is now paid from your balance (${rupiah(acc.balance)}).`, link: '/billing', dedupeKey: `trial_end:${acc.trialStartedAt}`
       });
     } else {
-      await enterGrace(t, acc, now, effects, acc.trialEndsAt + GRACE_DAYS * DAY_MS);
+      await enterGrace(t, acc, now, effects, acc.trialEndsAt + (await getRules()).graceDays * DAY_MS);
     }
     return;
   }
@@ -374,16 +377,20 @@ async function workspaceAdminEmails(t, workspaceId) {
   return (await t.many("SELECT email FROM users WHERE workspace_id = ? AND role = 'admin'", [workspaceId])).map((r) => r.email);
 }
 
-async function startTrial(t, acc, now, effects, quota = DEFAULT_TRIAL_QUOTA) {
+// Length and quotas come from the pricing rules (Ops → Pricing); a running
+// trial keeps what it started with (trial_quota_json).
+async function startTrial(t, acc, now, effects, quota = null) {
+  const rules = await getRules();
+  if (!quota) quota = rules.trialQuota;
   acc.trialStartedAt = now;
-  acc.trialEndsAt = now + TRIAL_DAYS * DAY_MS;
+  acc.trialEndsAt = now + rules.trialDays * DAY_MS;
   acc.quota = { ...quota };
   acc.state = 'trial';
   acc.stateAt = now;
   await t.run(`UPDATE workspaces SET billing_state = 'trial', billing_state_at = ?, trial_started_at = ?, trial_ends_at = ?, trial_quota_json = ?, updated_at = ? WHERE id = ?`,
     [now, acc.trialStartedAt, acc.trialEndsAt, jsonStringify(acc.quota), now, acc.id]);
   await queueNotice(t, acc, effects, {
-    kind: 'trial_started', title: 'Your 7-day trial has started',
+    kind: 'trial_started', title: `Your ${rules.trialDays}-day trial has started`,
     body: `Every feature is open until ${new Date(acc.trialEndsAt).toLocaleDateString('en-GB', { timeZone: DEFAULT_TIMEZONE, day: 'numeric', month: 'short', year: 'numeric' })}: ${acc.quota.aiReplies} AI replies, ${acc.quota.importPages} import pages, ${acc.quota.broadcastRecipients} broadcast recipients and one channel of each type. Meta still bills its own message fees to your business account.`,
     link: '/billing', dedupeKey: `trial_start:${now}`
   });

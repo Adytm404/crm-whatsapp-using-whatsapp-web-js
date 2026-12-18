@@ -12,6 +12,7 @@ const { listNotifications, markRead } = require('../billing/notifications');
 const { getBillingSettings, publicSettings, saveBillingSettings } = require('../billing/settings');
 const { renderInvoice } = require('../billing/invoice');
 const { BillingError } = require('../billing/account');
+const { logSystemEvent } = require('../ops/systemLog');
 
 function sendError(res, error) {
   const status = Number(error.status) || 500;
@@ -129,7 +130,7 @@ router.get('/topups', async (req, res) => {
 router.post('/topups', async (req, res) => {
   try {
     const workspace = await getWorkspace(req.user.workspaceId);
-    const topup = await topups.createTopup({ workspace, user: req.user, amount: req.body?.amount, paymentMethod: req.body?.paymentMethod });
+    const topup = await topups.createTopup({ workspace, user: req.user, amount: req.body?.amount, paymentMethod: req.body?.paymentMethod, promoCode: req.body?.promoCode });
     res.status(201).json(topup);
   } catch (error) {
     sendError(res, error);
@@ -176,10 +177,14 @@ const callbackRouter = express.Router();
 callbackRouter.post('/callback', express.urlencoded({ extended: false }), async (req, res) => {
   try {
     const { httpStatus, result } = await topups.handleCallback(req.body || {}, { ip: req.ip });
-    if (httpStatus !== 200) console.warn(`[billing] Duitku callback rejected (${result}) from ${req.ip}`);
+    if (httpStatus !== 200) {
+      console.warn(`[billing] Duitku callback rejected (${result}) from ${req.ip}`);
+      logSystemEvent('duitku', `Duitku callback rejected (${result})`, { level: 'warning', detail: req.ip });
+    }
     res.status(httpStatus).type('text/plain').send(httpStatus === 200 ? 'OK' : 'Invalid request');
   } catch (error) {
     console.error('[billing] Duitku callback failed:', error);
+    logSystemEvent('duitku', `Duitku callback failed: ${error.message}`);
     // Not a 200: Duitku retries, and the reconciliation job also catches it.
     res.status(500).type('text/plain').send('Error');
   }

@@ -9,6 +9,8 @@ const clock = require('./clock');
 const account = require('./account');
 const duitku = require('./duitku');
 const { getBillingSettings } = require('./settings');
+const { getRules } = require('./rules');
+const bonus = require('./bonus');
 
 const RECONCILE_WINDOW_MS = 48 * 60 * 60 * 1000;
 const RECONCILE_EVERY_MS = 60 * 60 * 1000;
@@ -29,6 +31,7 @@ function rowToTopup(row, { includePaymentDetails = true } = {}) {
     status: row.status,
     environment: row.environment || null,
     note: row.note || null,
+    promoCode: row.promo_code || null,
     createdAt: row.created_at,
     paidAt: row.paid_at || null,
     expiresAt: row.expires_at || null
@@ -67,7 +70,8 @@ function newMerchantOrderId(prefix = 'ZH') {
 
 async function minimumTopup(workspaceId) {
   const acc = await account.getAccount(workspaceId);
-  return acc?.hasDeposited ? account.MIN_TOPUP_IDR : account.MIN_FIRST_TOPUP_IDR;
+  const rules = await getRules();
+  return { minimum: acc?.hasDeposited ? rules.minTopup : rules.minFirstTopup, first: !acc?.hasDeposited };
 }
 
 function parseAmount(value) {
@@ -77,9 +81,9 @@ function parseAmount(value) {
 
 async function validateAmount(workspaceId, value) {
   const amount = parseAmount(value);
-  const min = await minimumTopup(workspaceId);
+  const { minimum: min, first } = await minimumTopup(workspaceId);
   if (!Number.isFinite(amount) || amount < min) {
-    throw new account.BillingError(`The minimum ${min === account.MIN_FIRST_TOPUP_IDR ? 'first deposit' : 'top-up'} is ${account.rupiah(min)}`, 400, 'AMOUNT_TOO_LOW', { minimum: min });
+    throw new account.BillingError(`The minimum ${first ? 'first deposit' : 'top-up'} is ${account.rupiah(min)}`, 400, 'AMOUNT_TOO_LOW', { minimum: min });
   }
   if (amount > account.MAX_TOPUP_IDR) {
     throw new account.BillingError(`The maximum top-up is ${account.rupiah(account.MAX_TOPUP_IDR)}`, 400, 'AMOUNT_TOO_HIGH');
@@ -95,9 +99,10 @@ async function listPaymentMethods(workspaceId, amountInput) {
 }
 
 // body: { amount, paymentMethod } -> topup with paymentUrl / vaNumber / qrString
-async function createTopup({ workspace, user, amount: amountInput, paymentMethod }) {
+async function createTopup({ workspace, user, amount: amountInput, paymentMethod, promoCode = null }) {
   const workspaceId = workspace.id;
   const amount = await validateAmount(workspaceId, amountInput);
+  const promo = await bonus.validatePromoCode(promoCode);
   const method = String(paymentMethod || '').trim().toUpperCase();
   if (!/^[A-Z0-9]{1,4}$/.test(method)) throw new account.BillingError('Choose a payment method', 400, 'VALIDATION');
   const settings = await getBillingSettings({ withSecret: true });
@@ -115,9 +120,9 @@ async function createTopup({ workspace, user, amount: amountInput, paymentMethod
   const now = clock.now();
   const expiryMinutes = duitku.defaultExpiryMinutes(method);
   await run(`
-    INSERT INTO topups (id, workspace_id, amount_idr, fee_idr, merchant_order_id, payment_method, payment_name, status, environment, created_by, created_at, expires_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)`,
-  [id, workspaceId, amount, chosen.totalFee, merchantOrderId, method, chosen.paymentName, settings.environment, user?.email || user?.id || null, now, now + expiryMinutes * 60 * 1000, now]);
+    INSERT INTO topups (id, workspace_id, amount_idr, fee_idr, merchant_order_id, payment_method, payment_name, status, environment, created_by, created_at, expires_at, updated_at, promo_code)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)`,
+  [id, workspaceId, amount, chosen.totalFee, merchantOrderId, method, chosen.paymentName, settings.environment, user?.email || user?.id || null, now, now + expiryMinutes * 60 * 1000, now, promo]);
 
   let inquiry;
   try {
@@ -176,6 +181,11 @@ async function creditTopup(topupId, { reference = null, actor = 'duitku', note =
       type: 'topup', amount: Number(locked.amount_idr), refType: 'topup', refId: topupId,
       note: note || (locked.payment_method === 'manual' ? 'Manual top-up' : `Duitku ${locked.payment_name || locked.payment_method || ''}`.trim()), actor
     });
+    // Bonus rules and promo code (Ops → Pricing), credited once with the top-up.
+    const extra = await bonus.bonusForTopup(t, locked);
+    if (extra.amount > 0) {
+      await account.creditInTx(t, acc, effects, { type: 'bonus', amount: extra.amount, refType: 'topup_bonus', refId: topupId, note: extra.note, actor: 'system' });
+    }
     const paid = rowToTopup({ ...locked, status: 'paid', paid_at: now, duitku_reference: reference || locked.duitku_reference });
     effects.topups.push(paid);
     await account.queueNotice(t, acc, effects, {
@@ -267,6 +277,18 @@ async function handleCallback(fields = {}, { ip = null } = {}) {
   return { httpStatus: 200, result: outcome.result };
 }
 
+// Ops → Finance "Re-check with Duitku" for one pending invoice (the caller rate-limits).
+async function recheckTopup(topupId) {
+  const row = await getTopupRow(topupId);
+  if (!row) throw new account.BillingError('Top-up not found', 404, 'NOT_FOUND');
+  if (row.payment_method === 'manual') throw new account.BillingError('Manual top-ups are not checked with Duitku', 400, 'MANUAL_TOPUP');
+  if (row.status !== 'pending') return { result: `already_${row.status}`, topup: rowToTopup(row, { includePaymentDetails: false }) };
+  const settings = await getBillingSettings({ withSecret: true });
+  if (!settings.configured) throw new duitku.DuitkuError('Duitku is not set up', { status: 503, code: 'PAYMENTS_NOT_CONFIGURED' });
+  const outcome = await confirmWithStatusCheck(row, settings);
+  return { result: outcome.result, topup: rowToTopup(await getTopupRow(topupId), { includePaymentDetails: false }) };
+}
+
 // Hourly: pending Duitku invoices younger than 48 h, each checked at most once
 // an hour; expired after expires_at, and anything older than 48 h is closed.
 async function reconcilePendingTopups({ force = false } = {}) {
@@ -329,5 +351,6 @@ module.exports = {
   handleCallback,
   reconcilePendingTopups,
   manualTopup,
+  recheckTopup,
   logEvent
 };
