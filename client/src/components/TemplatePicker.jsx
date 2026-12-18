@@ -14,6 +14,12 @@ function fill(text, variables, values) {
   });
 }
 
+// Meta category codes (UTILITY, MARKETING) shown in sentence case.
+function categoryLabel(value) {
+  const text = String(value || '').toLowerCase();
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 function renderTemplatePreview(template, { headerValues = [], bodyValues = [] } = {}) {
   if (!template) return '';
   const parts = [];
@@ -110,14 +116,14 @@ const TemplatePicker = ({ deviceId, onChange }) => {
           <option value="">{loading ? 'Loading templates...' : templates.length ? 'Choose a template' : 'No approved templates'}</option>
           {templates.map((t) => (
             <option key={`${t.name}|${t.language}`} value={`${t.name}|${t.language}`}>
-              {t.name} ({t.language}) · {t.category}
+              {t.name} ({t.language}) · {categoryLabel(t.category)}
             </option>
           ))}
         </select>
         {error && <small style={{ color: 'var(--danger)', display: 'block', marginTop: '0.35rem' }}>{error}</small>}
         {!error && !loading && templates.length === 0 && (
           <small className="text-muted" style={{ display: 'block', marginTop: '0.35rem' }}>
-            Create one on the WA Templates page and wait for Meta to approve it.
+            Create one on the WA templates page and wait for Meta to approve it.
           </small>
         )}
       </div>

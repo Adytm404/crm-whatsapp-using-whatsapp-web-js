@@ -218,7 +218,7 @@ const ChatList = ({ chats, activeChat, activeDeviceId, onSelectChat, isMobile, t
                     </p>
                     {(chat.optedOut || (chat.tags || []).length > 0) && (
                       <span style={styles.tagRow}>
-                        {chat.optedOut && <span style={{ ...styles.tag, ...styles.tagStop }}>STOP</span>}
+                        {chat.optedOut && <span style={{ ...styles.tag, ...styles.tagStop }}>Opted out</span>}
                         {(chat.tags || []).slice(0, 3).map((tag) => <span key={tag} style={styles.tag}>{tag}</span>)}
                       </span>
                     )}

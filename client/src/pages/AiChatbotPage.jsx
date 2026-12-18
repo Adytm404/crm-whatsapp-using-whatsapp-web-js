@@ -66,7 +66,7 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
       setChatbots(Array.isArray(res.data) ? res.data : []);
     } catch (error) {
       console.error('Error loading AI chatbots:', error);
-      setModal({ isOpen: true, type: 'danger', title: 'Load Failed', message: 'Failed to load AI chatbot rules.', onConfirm: closeModal });
+      setModal({ isOpen: true, type: 'danger', title: 'Load failed', message: 'Failed to load AI chatbot rules.', onConfirm: closeModal });
     } finally {
       setLoadingChatbots(false);
     }
@@ -79,7 +79,7 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
       setKnowledgeBases(Array.isArray(res.data) ? res.data : []);
     } catch (error) {
       console.error('Error loading AI knowledge bases:', error);
-      setModal({ isOpen: true, type: 'danger', title: 'Load Failed', message: 'Failed to load AI knowledge bases.', onConfirm: closeModal });
+      setModal({ isOpen: true, type: 'danger', title: 'Load failed', message: 'Failed to load AI knowledge bases.', onConfirm: closeModal });
     } finally {
       setLoadingKnowledge(false);
     }
@@ -205,7 +205,7 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
       }
       resetChatbotForm();
     } catch (error) {
-      setModal({ isOpen: true, type: 'danger', title: 'Save Failed', message: error.response?.data?.error || 'Failed to save AI chatbot.', onConfirm: closeModal });
+      setModal({ isOpen: true, type: 'danger', title: 'Save failed', message: error.response?.data?.error || 'Failed to save AI chatbot.', onConfirm: closeModal });
     } finally {
       setSavingChatbot(false);
     }
@@ -231,7 +231,7 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
       }
       resetKnowledgeForm();
     } catch (error) {
-      setModal({ isOpen: true, type: 'danger', title: 'Save Failed', message: error.response?.data?.error || 'Failed to save knowledge base.', onConfirm: closeModal });
+      setModal({ isOpen: true, type: 'danger', title: 'Save failed', message: error.response?.data?.error || 'Failed to save knowledge base.', onConfirm: closeModal });
     } finally {
       setSavingKnowledge(false);
     }
@@ -241,7 +241,7 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
     setModal({
       isOpen: true,
       type: 'danger',
-      title: 'Delete AI Chatbot',
+      title: 'Delete AI chatbot',
       message: `Delete chatbot "${chatbot.name}"?`,
       onConfirm: async () => {
         closeModal();
@@ -249,7 +249,7 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
           await api.delete(`/ai-chatbots/${chatbot.id}`);
           setChatbots((prev) => prev.filter((item) => item.id !== chatbot.id));
         } catch (error) {
-          setModal({ isOpen: true, type: 'danger', title: 'Delete Failed', message: error.response?.data?.error || 'Failed to delete AI chatbot.', onConfirm: closeModal });
+          setModal({ isOpen: true, type: 'danger', title: 'Delete failed', message: error.response?.data?.error || 'Failed to delete AI chatbot.', onConfirm: closeModal });
         }
       }
     });
@@ -259,7 +259,7 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
     setModal({
       isOpen: true,
       type: 'danger',
-      title: 'Delete Knowledge Base',
+      title: 'Delete knowledge base',
       message: `Delete knowledge base "${knowledgeBase.name}"?`,
       onConfirm: async () => {
         closeModal();
@@ -267,7 +267,7 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
           await api.delete(`/ai-knowledge-bases/${knowledgeBase.id}`);
           setKnowledgeBases((prev) => prev.filter((item) => item.id !== knowledgeBase.id));
         } catch (error) {
-          setModal({ isOpen: true, type: 'danger', title: 'Delete Failed', message: error.response?.data?.error || 'Failed to delete knowledge base.', onConfirm: closeModal });
+          setModal({ isOpen: true, type: 'danger', title: 'Delete failed', message: error.response?.data?.error || 'Failed to delete knowledge base.', onConfirm: closeModal });
         }
       }
     });
@@ -282,7 +282,7 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
       });
       setChatbots((prev) => [res.data, ...prev.filter((item) => item.id !== chatbot.id)]);
     } catch (error) {
-      setModal({ isOpen: true, type: 'danger', title: 'Update Failed', message: error.response?.data?.error || 'Failed to update chatbot status.', onConfirm: closeModal });
+      setModal({ isOpen: true, type: 'danger', title: 'Update failed', message: error.response?.data?.error || 'Failed to update chatbot status.', onConfirm: closeModal });
     }
   };
 
@@ -317,7 +317,7 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
   };
 
   const getDeviceName = (deviceId) => devices.find((device) => device.id === deviceId)?.name || deviceId;
-  const getKnowledgeBaseName = (knowledgeBaseId) => knowledgeBases.find((item) => item.id === knowledgeBaseId)?.name || 'Legacy Knowledge';
+  const getKnowledgeBaseName = (knowledgeBaseId) => knowledgeBases.find((item) => item.id === knowledgeBaseId)?.name || 'Legacy knowledge';
 
   const formatSchedule = (chatbot) => {
     if (chatbot.scheduleType === 'always') return 'Always active';
@@ -343,7 +343,7 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
             </button>
           )}
           <div>
-            <h1 className="page-title">AI Chatbot</h1>
+            <h1 className="page-title">AI chatbot</h1>
             <p className="page-subtitle">Manage AI chatbots and knowledge bases separately, then connect each chatbot to the selected knowledge base</p>
             <p className="text-muted" style={{ margin: '0.35rem 0 0', fontSize: '0.8125rem' }}>Schedule timezone: {timezone}</p>
           </div>
@@ -378,14 +378,14 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
               {!hasConfiguredDevices && (
                 <div style={styles.emptyState}>
                   <BsClockHistory size={40} color="var(--text-muted)" />
-                  <h3 style={{ marginBottom: '0.5rem' }}>No Device Configured</h3>
+                  <h3 style={{ marginBottom: '0.5rem' }}>No device configured</h3>
                   <p className="text-muted" style={{ textAlign: 'center' }}>Add a WhatsApp device in Settings before creating AI chatbots.</p>
                 </div>
               )}
 
               {hasConfiguredDevices && knowledgeBases.length === 0 && !loadingKnowledge && (
                 <div style={styles.infoBanner}>
-                  Create a knowledge base first in the `Knowledge Base` tab so chatbots can select which knowledge to use.
+                  Create a knowledge base first in the `Knowledge base` tab so chatbots can select which knowledge to use.
                 </div>
               )}
 
@@ -405,7 +405,7 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
               {!loadingChatbots && hasConfiguredDevices && chatbots.length === 0 && (
                 <div style={styles.emptyState}>
                   <BsRobot size={40} color="var(--brand-primary)" />
-                  <h3 style={{ marginBottom: '0.5rem' }}>No Chatbot Yet</h3>
+                  <h3 style={{ marginBottom: '0.5rem' }}>No chatbot yet</h3>
                   <p className="text-muted" style={{ textAlign: 'center' }}>Create your first AI chatbot after preparing the knowledge base.</p>
                 </div>
               )}
@@ -425,9 +425,9 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
                     </div>
 
                     <div style={styles.badgeRow}>
-                      <span style={styles.badge}>{chatbot.triggerType === 'keyword' ? 'Keyword Trigger' : 'Every Message'}</span>
+                      <span style={styles.badge}>{chatbot.triggerType === 'keyword' ? 'Keyword trigger' : 'Every message'}</span>
                       <span style={styles.badge}>{formatSchedule(chatbot)}</span>
-                      <span style={styles.badge}>{chatbot.enableTyping !== false ? 'Typing On' : 'Typing Off'}</span>
+                      <span style={styles.badge}>{chatbot.enableTyping !== false ? 'Typing on' : 'Typing off'}</span>
                       <span style={styles.badge}>{formatHistory(chatbot)}</span>
                       <span style={styles.badge}>Knowledge: {getKnowledgeBaseName(chatbot.knowledgeBaseId)}</span>
                     </div>
@@ -456,32 +456,32 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
             </div>
 
             <div className="card">
-              <h3 style={styles.cardTitle}>{editingChatbotId ? 'Edit AI Chatbot' : 'Chatbot Builder'}</h3>
+              <h3 style={styles.cardTitle}>{editingChatbotId ? 'Edit AI chatbot' : 'Chatbot builder'}</h3>
               {!showChatbotForm ? (
                 <div style={styles.builderEmpty}>
                   <p className="text-muted" style={{ textAlign: 'center' }}>
-                    Create a chatbot, then choose a knowledge base that has already been created in the `Knowledge Base` tab.
+                    Create a chatbot, then choose a knowledge base that has already been created in the `Knowledge base` tab.
                   </p>
                 </div>
               ) : (
                 <form onSubmit={submitChatbotForm}>
                   <div className="input-group">
-                    <label className="input-label">Chatbot Name</label>
+                    <label className="input-label">Chatbot name</label>
                     <input className="input-field" value={chatbotForm.name} onChange={(e) => setChatbotForm((prev) => ({ ...prev, name: e.target.value }))} />
                   </div>
 
                   <div className="input-group">
-                    <label className="input-label">Device Session</label>
+                    <label className="input-label">Device session</label>
                     <select className="input-field" value={chatbotForm.deviceId} onChange={(e) => setChatbotForm((prev) => ({ ...prev, deviceId: e.target.value }))}>
                       <option value="">Select a device</option>
                       {devices.map((device) => (
-                        <option key={device.id} value={device.id}>{device.name} {device.status === 'connected' ? '' : '(Offline)'}</option>
+                        <option key={device.id} value={device.id}>{device.name} {device.status === 'connected' ? '' : '(offline)'}</option>
                       ))}
                     </select>
                   </div>
 
                   <div className="input-group">
-                    <label className="input-label">Knowledge Base</label>
+                    <label className="input-label">Knowledge base</label>
                     <select className="input-field" value={chatbotForm.knowledgeBaseId} onChange={(e) => setChatbotForm((prev) => ({ ...prev, knowledgeBaseId: e.target.value }))}>
                       <option value="">Select a knowledge base</option>
                       {knowledgeBases.map((knowledgeBase) => (
@@ -491,7 +491,7 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
                   </div>
 
                   <div className="input-group">
-                    <label className="input-label">Chat Context Memory</label>
+                    <label className="input-label">Chat context memory</label>
                     <select className="input-field" value={chatbotForm.historyCount} onChange={(e) => setChatbotForm((prev) => ({ ...prev, historyCount: Number(e.target.value) }))}>
                       <option value={0}>Do not remember context</option>
                       <option value={5}>Remember 5 last chats</option>
@@ -517,7 +517,7 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
                   )}
 
                   <div className="input-group">
-                    <label className="input-label">Schedule Type</label>
+                    <label className="input-label">Schedule type</label>
                     <select className="input-field" value={chatbotForm.scheduleType} onChange={(e) => setChatbotForm((prev) => ({ ...prev, scheduleType: e.target.value }))}>
                       <option value="always">Always active</option>
                       <option value="time">Time range only</option>
@@ -528,7 +528,7 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
 
                   {(chatbotForm.scheduleType === 'days' || chatbotForm.scheduleType === 'days_time') && (
                     <div className="input-group">
-                      <label className="input-label">Active Days</label>
+                      <label className="input-label">Active days</label>
                       <div style={styles.daysGrid}>
                         {DAY_OPTIONS.map((day) => (
                           <label key={day.value} style={styles.dayOption}>
@@ -543,23 +543,23 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
                   {(chatbotForm.scheduleType === 'time' || chatbotForm.scheduleType === 'days_time') && (
                     <div style={styles.timeGrid}>
                       <div className="input-group">
-                        <label className="input-label">Start Time</label>
+                        <label className="input-label">Start time</label>
                         <input type="time" className="input-field" value={chatbotForm.startTime} onChange={(e) => setChatbotForm((prev) => ({ ...prev, startTime: e.target.value }))} />
                       </div>
                       <div className="input-group">
-                        <label className="input-label">End Time</label>
+                        <label className="input-label">End time</label>
                         <input type="time" className="input-field" value={chatbotForm.endTime} onChange={(e) => setChatbotForm((prev) => ({ ...prev, endTime: e.target.value }))} />
                       </div>
                     </div>
                   )}
 
                   <div className="input-group">
-                    <label className="input-label">System Prompt</label>
+                    <label className="input-label">System prompt</label>
                     <textarea className="input-field" rows={4} value={chatbotForm.systemPrompt} onChange={(e) => setChatbotForm((prev) => ({ ...prev, systemPrompt: e.target.value }))} placeholder="You are a friendly sales assistant for our WhatsApp customers." style={{ resize: 'vertical' }} />
                   </div>
 
                   <div className="input-group">
-                    <label className="input-label">Fallback Message</label>
+                    <label className="input-label">Fallback message</label>
                     <textarea className="input-field" rows={3} value={chatbotForm.fallbackMessage} onChange={(e) => setChatbotForm((prev) => ({ ...prev, fallbackMessage: e.target.value }))} placeholder="Sorry, I don't have enough information yet. Our admin will follow up shortly." style={{ resize: 'vertical' }} />
                   </div>
 
@@ -588,7 +588,7 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
             <div className="card">
               <div style={styles.cardHeader}>
                 <div style={styles.cardHeaderText}>
-                  <h3 style={styles.cardTitle}><BsBook color="var(--brand-primary)" /> Knowledge Base</h3>
+                  <h3 style={styles.cardTitle}><BsBook color="var(--brand-primary)" /> Knowledge base</h3>
                   <p className="text-muted" style={{ margin: '0.5rem 0 0 0', fontSize: '0.875rem' }}>
                     Set a knowledge base title, then fill it with several knowledge items. Add new items with the plus button.
                   </p>
@@ -608,7 +608,7 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
               {!loadingKnowledge && knowledgeBases.length === 0 && (
                 <div style={styles.emptyState}>
                   <BsBook size={40} color="var(--brand-primary)" />
-                  <h3 style={{ marginBottom: '0.5rem' }}>No Knowledge Base Yet</h3>
+                  <h3 style={{ marginBottom: '0.5rem' }}>No knowledge base yet</h3>
                    <p className="text-muted" style={{ textAlign: 'center' }}>Create a knowledge base, give it a title, then add knowledge items with the plus button.</p>
                 </div>
               )}
@@ -646,7 +646,7 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
             </div>
 
             <div className="card">
-              <h3 style={styles.cardTitle}>{editingKnowledgeId ? 'Edit Knowledge Base' : 'Knowledge Builder'}</h3>
+              <h3 style={styles.cardTitle}>{editingKnowledgeId ? 'Edit knowledge base' : 'Knowledge builder'}</h3>
               {!showKnowledgeForm ? (
                 <div style={styles.builderEmpty}>
                   <p className="text-muted" style={{ textAlign: 'center' }}>
@@ -656,13 +656,13 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
               ) : (
                 <form onSubmit={submitKnowledgeForm}>
                   <div className="input-group">
-                    <label className="input-label">Knowledge Base Title</label>
-                     <input className="input-field" placeholder="e.g. Product A, Membership FAQ, Shipping Policy" value={knowledgeForm.name} onChange={(e) => setKnowledgeForm((prev) => ({ ...prev, name: e.target.value }))} />
+                    <label className="input-label">Knowledge base title</label>
+                     <input className="input-field" placeholder="e.g. Product A, Membership FAQ, Shipping policy" value={knowledgeForm.name} onChange={(e) => setKnowledgeForm((prev) => ({ ...prev, name: e.target.value }))} />
                   </div>
 
                   <div className="input-group">
                     <div style={styles.knowledgeHeader}>
-                      <label className="input-label" style={{ marginBottom: 0 }}>Knowledge Items</label>
+                      <label className="input-label" style={{ marginBottom: 0 }}>Knowledge items</label>
                       <button type="button" className="btn btn-secondary btn-sm" onClick={addKnowledgeItem}>
                         <BsPlusLg /> Add item
                       </button>

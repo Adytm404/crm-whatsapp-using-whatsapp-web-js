@@ -88,8 +88,8 @@ function getDescriptionPlaceholder(stageName) {
 }
 
 const DEFAULT_NEW_STAGES = [
-  { name: 'New Lead', description: '' },
-  { name: 'Follow Up', description: '' },
+  { name: 'New lead', description: '' },
+  { name: 'Follow up', description: '' },
   { name: 'Won', description: '' }
 ];
 const DEFAULT_MAX_CHATS = 200;
@@ -481,7 +481,7 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
           </div>
         )}
         <div style={styles.emptyCard}>
-          <h2 style={{ marginTop: 0 }}>Select Device</h2>
+          <h2 style={{ marginTop: 0 }}>Select device</h2>
           <p style={styles.helperText}>Choose the WhatsApp device you want to use to view the contact pipeline.</p>
           <div style={styles.deviceGrid}>
             {devices.map((device) => (
@@ -511,7 +511,7 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
         )}
         <div style={styles.emptyCard}>
           <BsKanban size={40} color="var(--brand-primary)" />
-          <h2>No Device Configured</h2>
+          <h2>No device configured</h2>
           <p style={styles.helperText}>Add a WhatsApp device in Settings before managing session-based pipelines.</p>
         </div>
       </div>
@@ -585,7 +585,7 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
           >
             <option value="">Select a device</option>
             {devices.map((device) => (
-              <option key={device.id} value={device.id}>{device.name}{device.status === 'connected' ? '' : ' (Offline)'}</option>
+              <option key={device.id} value={device.id}>{device.name}{device.status === 'connected' ? '' : ' (offline)'}</option>
             ))}
           </select>
         </div>
@@ -656,7 +656,7 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
             <>
               <div style={styles.boardSummary}>
                 <div style={styles.summaryItem}>
-                  <span style={styles.summaryLabel}>Total Contacts</span>
+                  <span style={styles.summaryLabel}>Total contacts</span>
                   <span style={styles.summaryValue}>{boardSummary.total}</span>
                 </div>
                 <div style={styles.summaryDivider} />
@@ -668,7 +668,7 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
                 </div>
                 <div style={styles.summaryDivider} />
                 <div style={styles.summaryItem}>
-                  <span style={styles.summaryLabel}>Last Activity</span>
+                  <span style={styles.summaryLabel}>Last activity</span>
                   <span style={styles.summaryValue}>{boardSummary.lastActivity ? formatRelative(boardSummary.lastActivity * 1000) : '—'}</span>
                 </div>
               </div>
@@ -750,7 +750,7 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
                         {column.contacts.length === 0 ? (
                           <div style={styles.emptyStageBox}>
                             <BsInboxes size={22} color="var(--text-muted)" />
-                            <span style={styles.emptyStageText}>No contacts in this stage yet.</span>
+                            <span style={styles.emptyStageText}>No contacts in this stage yet</span>
                             {isHover ? <span style={styles.emptyStageDrop}>Drop here to move</span> : null}
                           </div>
                         ) : (
@@ -812,8 +812,8 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
                                       type="button"
                                       className="btn btn-ghost btn-icon btn-sm"
                                       onClick={() => handleOpenInInbox(contact.id)}
-                                      title="Open in Inbox"
-                                      aria-label="Open in Inbox"
+                                      title="Open in inbox"
+                                      aria-label="Open in inbox"
                                     >
                                       <BsChatDots size={13} />
                                     </button>
@@ -849,7 +849,7 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
             <div className="card" style={styles.modalCard} onClick={(e) => e.stopPropagation()}>
               <div style={styles.modalHeader}>
                 <div>
-                  <h3 style={{ margin: 0 }}>Create New Pipeline</h3>
+                  <h3 style={{ margin: 0 }}>Create new pipeline</h3>
                   <div style={styles.modalSubtitle}>Define the stages and descriptions so the AI can classify chats accurately.</div>
                 </div>
                 <button type="button" className="btn btn-ghost btn-icon" onClick={() => !submitting && setIsCreateOpen(false)} aria-label="Close" title="Close">
@@ -858,12 +858,12 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
               </div>
               <form onSubmit={handleCreatePipeline} style={styles.modalBody}>
                 <div className="input-group">
-                  <label className="input-label">Pipeline Name</label>
+                  <label className="input-label">Pipeline name</label>
                   <input className="input-field" value={createName} onChange={(e) => setCreateName(e.target.value)} placeholder="Sales April" />
                 </div>
 
                 <div className="input-group">
-                  <label className="input-label">Max Chats (1-500)</label>
+                  <label className="input-label">Max chats (1-500)</label>
                   <input
                     className="input-field"
                     type="number"
@@ -889,7 +889,7 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
                       <input
                         className="input-field"
                         value={stage.name}
-                        placeholder="Stage name (e.g. Follow Up)"
+                        placeholder="Stage name (e.g. Follow up)"
                         onChange={(e) => {
                           const next = [...createStages];
                           next[idx] = { ...next[idx], name: e.target.value };
@@ -951,7 +951,7 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
             <div className="card" style={styles.modalCard} onClick={(e) => e.stopPropagation()}>
               <div style={styles.modalHeader}>
                 <div>
-                  <h3 style={{ margin: 0 }}>Edit Pipeline</h3>
+                  <h3 style={{ margin: 0 }}>Edit pipeline</h3>
                   <div style={styles.modalSubtitle}>
                     {board.pipeline.name} · {board.columns.reduce((total, column) => total + column.contacts.length, 0)} contacts
                   </div>
@@ -962,12 +962,12 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
               </div>
               <form onSubmit={handleSaveEdit} style={styles.modalBody}>
                 <div className="input-group">
-                  <label className="input-label">Pipeline Name</label>
+                  <label className="input-label">Pipeline name</label>
                   <input className="input-field" value={editName} onChange={(e) => setEditName(e.target.value)} />
                 </div>
 
                 <div className="input-group">
-                  <label className="input-label">Max Chats (1-500)</label>
+                  <label className="input-label">Max chats (1-500)</label>
                   <input
                     className="input-field"
                     type="number"
@@ -1260,11 +1260,9 @@ const styles = {
     minWidth: '120px'
   },
   summaryLabel: {
-    fontSize: '0.7rem',
-    color: 'var(--text-muted)',
-    textTransform: 'uppercase',
-    letterSpacing: '0.03em',
-    fontWeight: 600
+    fontSize: '0.75rem',
+    color: 'var(--text-secondary)',
+    fontWeight: 500
   },
   summaryValue: {
     fontSize: '1.05rem',

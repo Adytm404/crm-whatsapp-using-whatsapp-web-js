@@ -144,7 +144,7 @@ const ChatWindow = ({ messages, chat, onReply, isMobile, onBack, pipelines = [],
         <div style={styles.headerActions}>
           {chat.optedOut && (
             <span style={styles.stopBadge} title="This contact replied STOP: broadcasts skip them and bots stay quiet">
-              <BsSlashCircle /> STOP
+              <BsSlashCircle /> Opted out
             </span>
           )}
           <select
@@ -242,12 +242,12 @@ const ChatWindow = ({ messages, chat, onReply, isMobile, onBack, pipelines = [],
                         />
                       ) : (
                         <a href={getMediaUrl(msg.media.url)} target="_blank" rel="noreferrer" style={styles.mediaFile}>
-                          📄 {msg.media.filename || 'Download File'}
+                          📄 {msg.media.filename || 'Download file'}
                         </a>
                       )
                     ) : (
                       <div style={styles.mediaFile}>
-                        📄 Attachment (Could not download to server)
+                        📄 Attachment (could not download to server)
                       </div>
                     )}
                   </div>
@@ -300,7 +300,7 @@ const ChatWindow = ({ messages, chat, onReply, isMobile, onBack, pipelines = [],
             <button type="button" className="btn btn-ghost btn-icon" onClick={() => setShowInfoPanel(false)} aria-label="Close" title="Close">
               <BsX size={24} />
             </button>
-            <h3 style={{ margin: 0, fontSize: '1.125rem' }}>Contact Info</h3>
+            <h3 style={{ margin: 0, fontSize: '1.125rem' }}>Contact info</h3>
           </div>
         </div>
         <div style={styles.infoPanelBody}>
@@ -366,7 +366,7 @@ const ChatWindow = ({ messages, chat, onReply, isMobile, onBack, pipelines = [],
             {!chat.isGroup && (
               <div style={styles.infoRow}>
                 <div>
-                  <div style={{ fontSize: '0.875rem', color: 'var(--text-secondary)', marginBottom: '0.25rem' }}>Phone Number</div>
+                  <div style={{ fontSize: '0.875rem', color: 'var(--text-secondary)', marginBottom: '0.25rem' }}>Phone number</div>
                   <div style={{ fontWeight: 500, fontSize: '1rem' }}>{displayPhoneNumber}</div>
                 </div>
                 <button
@@ -408,7 +408,7 @@ const ChatWindow = ({ messages, chat, onReply, isMobile, onBack, pipelines = [],
                   value={selectedPipelineId}
                   onChange={(e) => setSelectedPipelineId(e.target.value)}
                 >
-                  <option value="">Belum dialokasikan</option>
+                  <option value="">Not assigned</option>
                   {pipelines.map((pipeline) => (
                     <option key={pipeline.id} value={pipeline.id}>{pipeline.name}</option>
                   ))}
@@ -416,14 +416,14 @@ const ChatWindow = ({ messages, chat, onReply, isMobile, onBack, pipelines = [],
               </div>
 
               <div className="input-group" style={{ marginBottom: '1rem' }}>
-                <label className="input-label">Tahap</label>
+                <label className="input-label">Stage</label>
                 <select
                   className="input-field"
                   value={selectedStageId}
                   onChange={(e) => setSelectedStageId(e.target.value)}
                   disabled={!selectedPipeline}
                 >
-                  {!selectedPipeline ? <option value="">Pilih pipeline dulu</option> : null}
+                  {!selectedPipeline ? <option value="">Choose a pipeline first</option> : null}
                   {selectedPipeline?.stages.map((stage) => (
                     <option key={stage.id} value={stage.id}>{stage.name}</option>
                   ))}

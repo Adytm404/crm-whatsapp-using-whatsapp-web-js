@@ -13,6 +13,12 @@ const STATUS_COLORS = {
   DISABLED: { bg: '#f3f4f6', color: '#374151' }
 };
 
+// Meta's codes (APPROVED, IN_APPEAL, UTILITY, ...) shown in sentence case.
+function codeLabel(value) {
+  const text = String(value || '').toLowerCase().replace(/_/g, ' ');
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 const PLACEHOLDER_RE = /\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g;
 
 function countVariables(text) {
@@ -105,7 +111,7 @@ const WaTemplatesPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile,
         isOpen: true,
         type: 'success',
         title: 'Submitted to Meta',
-        message: `Template status: ${res.data.status}. Meta usually reviews templates within minutes, sometimes up to 24 hours.`,
+        message: `Template status: ${codeLabel(res.data.status)}. Meta usually reviews templates within minutes, sometimes up to 24 hours.`,
         onConfirm: closeModal
       });
       load(true);
@@ -148,7 +154,7 @@ const WaTemplatesPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile,
             </button>
           )}
           <div>
-            <h1 className="page-title">WhatsApp Templates</h1>
+            <h1 className="page-title">WhatsApp templates</h1>
             <p className="page-subtitle">Message templates approved by Meta, for broadcasts and for messaging customers outside the 24-hour window</p>
           </div>
         </div>
@@ -324,7 +330,7 @@ const WaTemplatesPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile,
 
             <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
               {templates.length === 0 ? (
-                <p className="text-muted" style={{ padding: '1.5rem', margin: 0 }}>{loading ? 'Loading templates...' : 'No templates yet.'}</p>
+                <p className="text-muted" style={{ padding: '1.5rem', margin: 0 }}>{loading ? 'Loading templates...' : 'No templates yet'}</p>
               ) : (
                 templates.map((t) => {
                   const colors = STATUS_COLORS[t.status] || STATUS_COLORS.DISABLED;
@@ -333,10 +339,10 @@ const WaTemplatesPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile,
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
                           <strong>{t.name}</strong>
-                          <span className="text-muted" style={{ fontSize: '0.8rem' }}>{t.language} · {t.category}</span>
-                          <span style={{ ...styles.badge, backgroundColor: colors.bg, color: colors.color }}>{t.status}</span>
+                          <span className="text-muted" style={{ fontSize: '0.8rem' }}>{t.language} · {codeLabel(t.category)}</span>
+                          <span style={{ ...styles.badge, backgroundColor: colors.bg, color: colors.color }}>{codeLabel(t.status)}</span>
                           {t.qualityScore && t.qualityScore !== 'UNKNOWN' && (
-                            <span className="text-muted" style={{ fontSize: '0.75rem' }}>quality {t.qualityScore}</span>
+                            <span className="text-muted" style={{ fontSize: '0.75rem' }}>quality {String(t.qualityScore).toLowerCase()}</span>
                           )}
                         </div>
                         <div style={styles.body}>{t.body.text}</div>
@@ -365,7 +371,7 @@ const styles = {
   toolbar: { display: 'flex', gap: '0.75rem', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap' },
   row: { display: 'flex', gap: '1rem', alignItems: 'flex-start', padding: '1rem 1.25rem', borderBottom: '1px solid var(--border-color)' },
   body: { marginTop: '0.35rem', fontSize: '0.875rem', color: 'var(--text-secondary)', whiteSpace: 'pre-wrap' },
-  badge: { padding: '0.1rem 0.5rem', borderRadius: '999px', fontSize: '0.7rem', fontWeight: 700 }
+  badge: { padding: '0.1rem 0.5rem', borderRadius: '999px', fontSize: '0.75rem', fontWeight: 500 }
 };
 
 export default WaTemplatesPage;

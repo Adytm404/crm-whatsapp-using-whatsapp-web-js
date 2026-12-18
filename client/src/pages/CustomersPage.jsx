@@ -11,6 +11,13 @@ function buildCustomersUrl(deviceId, search, page) {
   return `/customers?deviceId=${encodeURIComponent(deviceId)}&q=${encodeURIComponent(search.trim())}&page=${page}&limit=${CUSTOMER_LIMIT}`;
 }
 
+const DEVICE_STATUS_LABEL = {
+  connected: 'Connected',
+  connecting: 'Connecting',
+  disconnected: 'Disconnected',
+  auth_failure: 'Auth failure'
+};
+
 const DEFAULT_PAGINATION = {
   page: 1,
   limit: CUSTOMER_LIMIT,
@@ -162,7 +169,7 @@ const CustomersPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
 
   const handleImportToBroadcast = async () => {
     if (!selectedDeviceId) {
-      setError('Select a device before importing to Broadcast');
+      setError('Select a device before importing to broadcast');
       return;
     }
 
@@ -187,7 +194,7 @@ const CustomersPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
       navigate('/broadcast');
     } catch (importError) {
       console.error('Error importing customers to broadcast:', importError);
-      setError(importError.response?.data?.error || 'Failed to import customers to Broadcast');
+      setError(importError.response?.data?.error || 'Failed to import customers to broadcast');
     } finally {
       setIsImportingToBroadcast(false);
     }
@@ -204,7 +211,7 @@ const CustomersPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
           </div>
         )}
         <div style={styles.emptyCard}>
-          <h2 style={{ marginTop: 0 }}>Select Device</h2>
+          <h2 style={{ marginTop: 0 }}>Select device</h2>
           <p style={styles.helperText}>Choose a WhatsApp device to view saved customers.</p>
           <div style={styles.deviceGrid}>
             {devices.map((device) => (
@@ -212,7 +219,7 @@ const CustomersPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
                 <BsPhone size={18} color={device.status === 'connected' ? 'var(--brand-primary)' : 'var(--text-muted)'} />
                 <div>
                   <div style={{ fontWeight: 600 }}>{device.name}</div>
-                  <div style={styles.deviceMeta}>{device.status}</div>
+                  <div style={styles.deviceMeta}>{DEVICE_STATUS_LABEL[device.status] || device.status}</div>
                 </div>
               </button>
             ))}
@@ -234,7 +241,7 @@ const CustomersPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
         )}
         <div style={styles.emptyCard}>
           <BsPeople size={40} color="var(--brand-primary)" />
-          <h2>No Device Configured</h2>
+          <h2>No device configured</h2>
           <p style={styles.helperText}>Add a WhatsApp device in Settings before viewing customers.</p>
         </div>
       </div>
@@ -252,7 +259,7 @@ const CustomersPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
           )}
           <div>
             <h1 className="page-title">Customers</h1>
-            <p className="page-subtitle">Saved customer list, separated by WhatsApp device.</p>
+            <p className="page-subtitle">Saved customer list, separated by WhatsApp device</p>
           </div>
         </div>
       </div>
@@ -269,7 +276,7 @@ const CustomersPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
             >
               <option value="">Select a device</option>
               {devices.map((device) => (
-                <option key={device.id} value={device.id}>{device.name}{device.status === 'connected' ? '' : ' (Offline)'}</option>
+                <option key={device.id} value={device.id}>{device.name}{device.status === 'connected' ? '' : ' (offline)'}</option>
               ))}
             </select>
           </div>
@@ -309,7 +316,7 @@ const CustomersPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
         <div className="card" style={styles.tableCard}>
           <div style={styles.tableHeader}>
             <div>
-              <h2 style={styles.tableTitle}>Customer List</h2>
+              <h2 style={styles.tableTitle}>Customer list</h2>
               <p style={styles.tableSubtitle}>
                 {loading
                   ? 'Loading...'
@@ -346,9 +353,9 @@ const CustomersPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
               <thead>
                 <tr>
                   <th style={{ ...styles.th, width: '34%' }}>Customer</th>
-                  <th style={styles.th}>Phone Number</th>
-                  <th style={styles.th}>Last Message</th>
-                  <th style={styles.th}>Last Activity</th>
+                  <th style={styles.th}>Phone number</th>
+                  <th style={styles.th}>Last message</th>
+                  <th style={styles.th}>Last activity</th>
                   <th style={{ ...styles.th, textAlign: 'right' }}>Action</th>
                 </tr>
               </thead>
@@ -357,7 +364,7 @@ const CustomersPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
                   <tr>
                     <td colSpan="5" style={styles.emptyCell}>
                       <BsInbox size={26} color="var(--text-muted)" />
-                      <span>{search ? 'No matching customers found.' : 'No customers have been saved for this device yet.'}</span>
+                      <span>{search ? 'No matching customers found' : 'No customers have been saved for this device yet'}</span>
                     </td>
                   </tr>
                 ) : null}
@@ -446,11 +453,9 @@ const styles = {
     gap: '0.35rem'
   },
   label: {
-    fontSize: '0.75rem',
-    fontWeight: 700,
-    color: 'var(--text-secondary)',
-    textTransform: 'uppercase',
-    letterSpacing: '0.04em'
+    fontSize: '0.8rem',
+    fontWeight: 500,
+    color: 'var(--text-secondary)'
   },
   deviceSelect: {
     minWidth: '220px',
@@ -549,9 +554,8 @@ const styles = {
     padding: '0.75rem 1.25rem',
     textAlign: 'left',
     color: 'var(--text-secondary)',
-    fontSize: '0.75rem',
-    textTransform: 'uppercase',
-    letterSpacing: '0.04em',
+    fontSize: '0.8rem',
+    fontWeight: 500,
     backgroundColor: 'var(--bg-secondary)',
     borderBottom: '1px solid var(--border-color)'
   },

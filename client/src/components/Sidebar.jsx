@@ -16,7 +16,7 @@ const SECTIONS = [
       { to: '/inbox', label: 'Inbox', icon: <BsEnvelope aria-hidden="true" /> },
       { to: '/chat-templates', label: 'Quick replies', icon: <BsCardText aria-hidden="true" /> },
       { to: '/broadcast', label: 'Broadcast', icon: <BsBroadcast aria-hidden="true" /> },
-      { to: '/wa-templates', label: 'WA templates', icon: <BsFileEarmarkText aria-hidden="true" /> }
+      { to: '/wa-templates', label: 'WhatsApp templates', icon: <BsFileEarmarkText aria-hidden="true" /> }
     ]
   },
   {

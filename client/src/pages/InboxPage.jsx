@@ -346,7 +346,7 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
           </div>
         )}
         <div style={styles.deviceSelectorBox}>
-          <h2 style={{ marginBottom: '0.5rem' }}>Select Device</h2>
+          <h2 style={{ marginBottom: '0.5rem' }}>Select device</h2>
           <p className="text-muted" style={{ marginBottom: '2rem' }}>Choose which WhatsApp inbox you want to manage</p>
           <div style={styles.deviceGrid}>
             {devices.map(device => (
@@ -360,7 +360,7 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
                   <span style={{ fontWeight: 600, fontSize: '1rem' }}>{device.name}</span>
                 </div>
                 <div style={{ fontSize: '0.75rem', color: device.status === 'connected' ? 'var(--success)' : 'var(--text-muted)' }}>
-                  {device.status === 'connected' ? 'Connected • Ready' : 'Disconnected / Offline'}
+                  {device.status === 'connected' ? 'Connected and ready' : 'Disconnected or offline'}
                 </div>
               </button>
             ))}
@@ -386,7 +386,7 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
           <div style={styles.iconContainer}>
             <BsChatSquareDots size={48} color="var(--brand-primary)" />
           </div>
-          <h2 style={{ textAlign: 'center' }}>WhatsApp Not Connected</h2>
+          <h2 style={{ textAlign: 'center' }}>WhatsApp not connected</h2>
           <p className="text-muted" style={{ textAlign: 'center', marginBottom: '1.5rem' }}>
             Connect your device in the Settings page to view your inbox.
           </p>
@@ -441,7 +441,7 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
           <div style={styles.topbarIcons}>
             {devices.length > 1 && (
               <button className="btn btn-secondary btn-sm hide-on-mobile" onClick={() => setActiveDeviceId(null)}>
-                {activeDevice.name} (Switch)
+                {activeDevice.name} (switch)
               </button>
             )}
             <button
@@ -542,7 +542,7 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
         <div style={styles.modalOverlay}>
           <div style={styles.modalCard}>
             <div style={styles.modalHeader}>
-              <h3 style={styles.modalTitle}>New Chat</h3>
+              <h3 style={styles.modalTitle}>New chat</h3>
               <button
                 type="button"
                 className="btn btn-ghost btn-icon"
@@ -558,7 +558,7 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
               </button>
             </div>
             <div style={styles.modalBody}>
-              <label style={styles.modalLabel} htmlFor="new-chat-number">WhatsApp Number</label>
+              <label style={styles.modalLabel} htmlFor="new-chat-number">WhatsApp number</label>
               <input
                 id="new-chat-number"
                 type="text"

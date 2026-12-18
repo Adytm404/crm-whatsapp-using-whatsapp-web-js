@@ -29,6 +29,13 @@ function formatDateTime(value) {
   });
 }
 
+// Meta returns codes such as GREEN or PENDING_REVIEW; show them in sentence case.
+function formatStatusCode(value) {
+  if (typeof value !== 'string' || value !== value.toUpperCase()) return value;
+  const text = value.toLowerCase().replace(/_/g, ' ');
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 function formatBytes(bytes) {
   const size = Number(bytes) || 0;
   if (size < 1024) return `${size} B`;
@@ -179,7 +186,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
   const handleManualConnect = async (id) => {
     const form = getConnectForm(id);
     if (!form.phoneNumberId.trim() || !form.accessToken.trim()) {
-      showError('Missing Details', null, 'Phone Number ID and Access Token are required.');
+      showError('Missing details', null, 'Phone number ID and access token are required.');
       return;
     }
     try {
@@ -191,7 +198,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
       });
       updateConnectForm(id, { accessToken: '' });
     } catch (error) {
-      showError('Connection Failed', error, 'Meta rejected these credentials.');
+      showError('Connection failed', error, 'Meta rejected these credentials.');
     } finally {
       setConnectingId(null);
     }
@@ -219,7 +226,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
         pin: form.pin || undefined
       });
     } catch (error) {
-      showError('Embedded Signup Failed', error, 'Could not finish the Meta signup.');
+      showError('Embedded Signup failed', error, 'Could not finish the Meta signup.');
     } finally {
       setConnectingId(null);
     }
@@ -230,7 +237,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
       setConnectingId(id);
       await api.post(`/device/${id}/refresh`);
     } catch (error) {
-      showError('Refresh Failed', error, 'Could not refresh number info.');
+      showError('Refresh failed', error, 'Could not refresh number info.');
     } finally {
       setConnectingId(null);
     }
@@ -250,7 +257,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
       setWaSettings((prev) => ({ ...prev, ...res.data, appSecret: '' }));
       setModal({ isOpen: true, type: 'alert', title: 'Saved', message: 'WhatsApp API settings saved.', onConfirm: closeModal });
     } catch (error) {
-      showError('Save Failed', error, 'Could not save WhatsApp API settings.');
+      showError('Save failed', error, 'Could not save WhatsApp API settings.');
     } finally {
       setSavingWaSettings(false);
     }
@@ -266,7 +273,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
     setModal({
       isOpen: true,
       type: 'confirm',
-      title: 'Disconnect Device',
+      title: 'Disconnect device',
       message: 'Disconnect this number from the CRM? Chat history is kept. You will need to connect it again to send or receive messages.',
       onConfirm: async () => {
         closeModal();
@@ -293,7 +300,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
     setModal({
       isOpen: true,
       type: 'danger',
-      title: 'Delete Device',
+      title: 'Delete device',
       message: 'Are you sure you want to permanently delete this device? This action cannot be undone.',
       onConfirm: async () => {
         closeModal();
@@ -362,7 +369,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
       setModal({
         isOpen: true,
         type: 'danger',
-        title: 'Save Failed',
+        title: 'Save failed',
         message: error.response?.data?.error || 'Failed to save AI settings.',
         onConfirm: closeModal
       });
@@ -393,7 +400,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
       setModal({
         isOpen: true,
         type: 'danger',
-        title: 'Save Failed',
+        title: 'Save failed',
         message: error.response?.data?.error || 'Failed to save backup settings.',
         onConfirm: closeModal
       });
@@ -426,7 +433,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
       setModal({
         isOpen: true,
         type: 'danger',
-        title: 'Export Failed',
+        title: 'Export failed',
         message: 'Failed to export SQL backup.',
         onConfirm: closeModal
       });
@@ -443,7 +450,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
       setModal({
         isOpen: true,
         type: 'success',
-        title: 'Local Backup Created',
+        title: 'Local backup created',
         message: 'A new local SQL backup has been created successfully.',
         onConfirm: closeModal
       });
@@ -451,7 +458,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
       setModal({
         isOpen: true,
         type: 'danger',
-        title: 'Backup Failed',
+        title: 'Backup failed',
         message: error.response?.data?.error || 'Failed to create a local backup.',
         onConfirm: closeModal
       });
@@ -470,7 +477,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
       setModal({
         isOpen: true,
         type: 'danger',
-        title: 'Download Failed',
+        title: 'Download failed',
         message: 'Failed to download local backup file.',
         onConfirm: closeModal
       });
@@ -484,7 +491,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
       setModal({
         isOpen: true,
         type: 'alert',
-        title: 'No File Selected',
+        title: 'No file selected',
         message: 'Choose a SQL backup file before restoring.',
         onConfirm: closeModal
       });
@@ -503,7 +510,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
       setModal({
         isOpen: true,
         type: 'success',
-        title: 'Restore Complete',
+        title: 'Restore complete',
         message: 'Backup data has been restored successfully.',
         onConfirm: closeModal
       });
@@ -511,7 +518,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
       setModal({
         isOpen: true,
         type: 'danger',
-        title: 'Restore Failed',
+        title: 'Restore failed',
         message: error.response?.data?.error || 'Failed to restore backup file.',
         onConfirm: closeModal
       });
@@ -528,8 +535,8 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
     setModal({
       isOpen: true,
       type: 'confirm',
-      title: 'Restore SQL Backup',
-      message: 'This will replace Inbox, Chat Templates, Customers, Pipelines, and Auto Responder data from the selected SQL backup. Continue?',
+      title: 'Restore SQL backup',
+      message: 'This will replace inbox, chat templates, customers, pipelines, and auto responder data from the selected SQL backup. Continue?',
       onConfirm: async () => {
         closeModal();
         await executeRestoreBackup();
@@ -542,7 +549,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
       <div className="card">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
           <h3 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', margin: 0 }}>
-            <BsPhone color="var(--brand-primary)" /> WhatsApp Devices
+            <BsPhone color="var(--brand-primary)" /> WhatsApp devices
           </h3>
           {!showAddForm && (
             <button type="button" className="btn btn-primary btn-sm" onClick={() => setShowAddForm(true)}>
@@ -553,9 +560,9 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
 
         {showAddForm && (
           <form onSubmit={handleAddDevice} style={{ marginBottom: '2rem', padding: '1rem', backgroundColor: 'var(--bg-tertiary)', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
-            <h4 style={{ marginTop: 0, marginBottom: '1rem', fontSize: '1rem' }}>Add New Device</h4>
+            <h4 style={{ marginTop: 0, marginBottom: '1rem', fontSize: '1rem' }}>Add new device</h4>
             <div className="input-group">
-              <label className="input-label">Device Tag/Name</label>
+              <label className="input-label">Device tag/name</label>
               <input
                 type="text"
                 className="input-field"
@@ -577,7 +584,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
             <div style={styles.iconContainer}>
               <BsPhone size={48} color="var(--text-muted)" />
             </div>
-            <h3>No Devices Configured</h3>
+            <h3>No devices configured</h3>
             <p className="text-muted" style={{ textAlign: 'center', marginBottom: '1.5rem' }}>
               Add your first WhatsApp device tag to get started.
             </p>
@@ -615,10 +622,10 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
                       {[
                         ['Business name', device.info?.verifiedName],
                         ['Phone number', device.info?.displayPhoneNumber],
-                        ['Quality rating', device.info?.qualityRating],
+                        ['Quality rating', formatStatusCode(device.info?.qualityRating)],
                         ['Messaging limit', device.info?.messagingLimitTier],
-                        ['Display name status', device.info?.nameStatus],
-                        ['Phone Number ID', device.info?.phoneNumberId],
+                        ['Display name status', formatStatusCode(device.info?.nameStatus)],
+                        ['Phone number ID', device.info?.phoneNumberId],
                         ['WABA ID', device.info?.wabaId || 'not set (templates disabled)'],
                         ['Connected through', device.info?.connectionType === 'embedded_signup' ? 'Embedded Signup' : 'Manual token']
                       ].map(([label, value], index, rows) => (
@@ -683,7 +690,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
                             {!waSettings.embeddedSignupReady && (
                               <div className="alert alert-warning" style={{ padding: '0.5rem 1rem', marginBottom: '1rem', fontSize: '0.875rem' }}>
                                 <BsExclamationTriangle size={16} style={{ flexShrink: 0 }} />
-                                <span style={{ marginLeft: '0.5rem' }}>Fill App ID, App Secret and Configuration ID in the WhatsApp API tab first.</span>
+                                <span style={{ marginLeft: '0.5rem' }}>Fill App ID, app secret and configuration ID in the WhatsApp API tab first.</span>
                               </div>
                             )}
                             <label style={styles.toggleRowForm}>
@@ -722,7 +729,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
                         ) : (
                           <div>
                             <div className="input-group">
-                              <label className="input-label">Phone Number ID</label>
+                              <label className="input-label">Phone number ID</label>
                               <input
                                 type="text"
                                 className="input-field"
@@ -794,7 +801,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '1.5rem' }}>
           <BsMeta color="var(--brand-primary)" size={20} />
           <div>
-            <h3 style={{ margin: 0 }}>Meta App</h3>
+            <h3 style={{ margin: 0 }}>Meta app</h3>
             <p className="text-muted" style={{ margin: '0.35rem 0 0 0', fontSize: '0.875rem' }}>
               The Meta app that receives webhooks and runs Embedded Signup for your customers.
             </p>
@@ -814,7 +821,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
           </div>
 
           <div className="input-group">
-            <label className="input-label">App Secret</label>
+            <label className="input-label">App secret</label>
             <input
               type="password"
               className="input-field"
@@ -891,7 +898,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
         </div>
         <div style={styles.tipBox}>
           <strong>Embedded Signup</strong>
-          <span>{waSettings.embeddedSignupReady ? 'Ready. Add this site\'s domain to Allowed domains in Facebook Login for Business.' : 'Needs App ID, App Secret and a configuration ID.'}</span>
+          <span>{waSettings.embeddedSignupReady ? 'Ready. Add this site\'s domain to Allowed domains in Facebook Login for Business.' : 'Needs App ID, app secret and a configuration ID.'}</span>
         </div>
       </div>
     </div>
@@ -903,7 +910,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '1.5rem' }}>
           <BsRobot color="var(--brand-primary)" size={20} />
           <div>
-            <h3 style={{ margin: 0 }}>AI Credentials</h3>
+            <h3 style={{ margin: 0 }}>AI credentials</h3>
             <p className="text-muted" style={{ margin: '0.35rem 0 0 0', fontSize: '0.875rem' }}>
               Configure OpenAI SDK compatible credentials used by the AI chatbot route.
             </p>
@@ -924,7 +931,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
           </div>
 
           <div className="input-group">
-            <label className="input-label">API Key</label>
+            <label className="input-label">API key</label>
             <input
               type="password"
               className="input-field"
@@ -956,7 +963,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
                 <option key={timezone} value={timezone}>{timezone}</option>
               ))}
             </select>
-            <small style={styles.helpText}>This timezone is used to evaluate active days and hours in Auto Responder and AI Chatbot.</small>
+            <small style={styles.helpText}>This timezone is used to evaluate active days and hours in Auto responder and AI chatbot.</small>
           </div>
 
           <div style={{ display: 'flex', gap: '0.75rem' }}>
@@ -968,10 +975,10 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
       </div>
 
       <div className="card">
-        <h3 style={{ marginBottom: '1rem' }}>Usage Notes</h3>
+        <h3 style={{ marginBottom: '1rem' }}>Usage notes</h3>
         <div style={styles.tipBox}>
           <strong>Timezone</strong>
-          <span>Schedules in Auto Responder and AI Chatbot follow the timezone selected here.</span>
+          <span>Schedules in Auto responder and AI chatbot follow the timezone selected here.</span>
         </div>
         <div style={styles.tipBox}>
           <strong>Supported provider</strong>
@@ -979,7 +986,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
         </div>
         <div style={styles.tipBox}>
           <strong>Used by</strong>
-          <span>The new `AI Chatbot` menu reads these credentials when generating WhatsApp replies from the configured knowledge list.</span>
+          <span>The new `AI chatbot` menu reads these credentials when generating WhatsApp replies from the configured knowledge list.</span>
         </div>
         <div style={styles.tipBox}>
           <strong>Recommendation</strong>
@@ -995,16 +1002,16 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '1.5rem' }}>
           <BsDatabase color="var(--brand-primary)" size={20} />
           <div>
-            <h3 style={{ margin: 0 }}>Backup & Restore</h3>
+            <h3 style={{ margin: 0 }}>Backup and restore</h3>
             <p className="text-muted" style={{ margin: '0.35rem 0 0 0', fontSize: '0.875rem' }}>
-              Export or restore SQL data for Inbox, Chat Templates, Customers, Pipelines, and Auto Responders.
+              Export or restore SQL data for inbox, chat templates, customers, pipelines, and auto responders.
             </p>
           </div>
         </div>
 
         <div style={styles.backupActionGrid}>
           <div style={styles.backupActionCard}>
-            <strong>Export SQL Backup</strong>
+            <strong>Export SQL backup</strong>
             <span style={styles.backupHelp}>Download a portable SQL snapshot of the selected CRM data.</span>
             <button type="button" className="btn btn-primary" onClick={handleExportBackup} disabled={exportingBackup}>
               <BsDownload /> {exportingBackup ? 'Exporting...' : 'Download SQL backup'}
@@ -1027,7 +1034,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
           </div>
 
           <div style={styles.backupActionCard}>
-            <strong>Manual Local Backup</strong>
+            <strong>Manual local backup</strong>
             <span style={styles.backupHelp}>Create a local backup file inside `server/data/backups` right now.</span>
             <button type="button" className="btn btn-secondary" onClick={handleRunLocalBackup} disabled={runningLocalBackup}>
               <BsArrowRepeat /> {runningLocalBackup ? 'Creating...' : 'Run local backup now'}
@@ -1040,9 +1047,9 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '1.5rem' }}>
           <BsClockHistory color="var(--brand-primary)" size={20} />
           <div>
-            <h3 style={{ margin: 0 }}>Local Backup Scheduler</h3>
+            <h3 style={{ margin: 0 }}>Local backup scheduler</h3>
             <p className="text-muted" style={{ margin: '0.35rem 0 0 0', fontSize: '0.875rem' }}>
-              Schedule daily local SQL backups using the active timezone from AI Settings.
+              Schedule daily local SQL backups using the active timezone from AI settings.
             </p>
           </div>
         </div>
@@ -1058,7 +1065,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
           </label>
 
           <div className="input-group">
-            <label className="input-label">Schedule Time</label>
+            <label className="input-label">Schedule time</label>
             <input
               type="time"
               className="input-field"
@@ -1069,7 +1076,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
           </div>
 
           <div className="input-group">
-            <label className="input-label">Retention Count</label>
+            <label className="input-label">Retention count</label>
             <input
               type="number"
               min="1"
@@ -1093,7 +1100,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
       </div>
 
       <div className="card" style={{ gridColumn: '1 / -1' }}>
-        <h3 style={{ marginTop: 0, marginBottom: '1rem' }}>Local Backup Files</h3>
+        <h3 style={{ marginTop: 0, marginBottom: '1rem' }}>Local backup files</h3>
         {loadingBackups ? (
           <p className="text-muted">Loading backup files...</p>
         ) : localBackups.length === 0 ? (
@@ -1149,7 +1156,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
       setModal({
         isOpen: true,
         type: 'success',
-        title: 'Password Berhasil Diubah',
+        title: 'Password berhasil diubah',
         message: 'Password baru sudah aktif. Logout dan login ulang dianjurkan untuk perangkat lain.',
         onConfirm: closeModal
       });
@@ -1175,7 +1182,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '1.5rem' }}>
             <BsShieldLock color="var(--brand-primary)" size={20} />
             <div>
-              <h3 style={{ margin: 0 }}>Change Password</h3>
+              <h3 style={{ margin: 0 }}>Change password</h3>
               <p className="text-muted" style={{ margin: '0.35rem 0 0 0', fontSize: '0.875rem' }}>
                 Ubah password akun {authUser?.email ? <strong>{authUser.email}</strong> : 'admin'} yang dipakai untuk login.
               </p>
@@ -1184,7 +1191,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
 
           <form onSubmit={handleChangePassword}>
             <div className="input-group">
-              <label className="input-label" htmlFor="pw-current">Password Lama</label>
+              <label className="input-label" htmlFor="pw-current">Password lama</label>
               <input
                 id="pw-current"
                 type="password"
@@ -1197,7 +1204,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
             </div>
 
             <div className="input-group">
-              <label className="input-label" htmlFor="pw-new">Password Baru</label>
+              <label className="input-label" htmlFor="pw-new">Password baru</label>
               <input
                 id="pw-new"
                 type="password"
@@ -1210,7 +1217,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
             </div>
 
             <div className="input-group">
-              <label className="input-label" htmlFor="pw-confirm">Konfirmasi Password Baru</label>
+              <label className="input-label" htmlFor="pw-confirm">Konfirmasi password baru</label>
               <input
                 id="pw-confirm"
                 type="password"
@@ -1246,7 +1253,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
         </div>
 
         <div className="card">
-          <h3 style={{ marginBottom: '1rem' }}>Tips Keamanan</h3>
+          <h3 style={{ marginBottom: '1rem' }}>Tips keamanan</h3>
           <div style={styles.tipBox}>
             <strong>Minimal 6 karakter</strong>
             <span>Lebih panjang lebih baik. Kombinasikan huruf, angka, dan simbol untuk password yang lebih kuat.</span>

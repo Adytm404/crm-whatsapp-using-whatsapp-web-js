@@ -140,7 +140,7 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
       setModal({
         isOpen: true,
         type: 'alert',
-        title: 'Validation Error',
+        title: 'Validation error',
         message: 'Provide target numbers, choose an approved template and fill all of its variables.',
         onConfirm: closeModal
       });
@@ -150,7 +150,7 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
       setModal({
         isOpen: true,
         type: 'alert',
-        title: 'Validation Error',
+        title: 'Validation error',
         message: 'Please select a device to broadcast from.',
         onConfirm: closeModal
       });
@@ -215,7 +215,7 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
       setModal({
         isOpen: true,
         type: 'danger',
-        title: 'Broadcast Error',
+        title: 'Broadcast error',
         message: error.response?.data?.error || 'Failed to start broadcast. Please try again.',
         onConfirm: closeModal
       });
@@ -228,7 +228,7 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
       setModal({
         isOpen: true,
         type: 'alert',
-        title: 'Validation Error',
+        title: 'Validation error',
         message: 'Please select a connected device first.',
         onConfirm: closeModal
       });
@@ -249,7 +249,7 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
         setModal({
           isOpen: true,
           type: 'alert',
-          title: 'No Numbers Found',
+          title: 'No numbers found',
           message: detail,
           onConfirm: closeModal
         });
@@ -269,7 +269,7 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
       setModal({
         isOpen: true,
         type: 'success',
-        title: 'Import Complete',
+        title: 'Import complete',
         message: `${detailParts[0]}\n${detailParts.slice(1).join(' · ')}.`,
         onConfirm: closeModal
       });
@@ -278,7 +278,7 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
       setModal({
         isOpen: true,
         type: 'danger',
-        title: 'Import Error',
+        title: 'Import error',
         message: 'Failed to import numbers from the active WhatsApp session.',
         onConfirm: closeModal
       });
@@ -303,7 +303,7 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
           <div style={styles.iconContainer}>
             <BsMegaphone size={48} color="var(--brand-primary)" />
           </div>
-          <h2>WhatsApp Not Connected</h2>
+          <h2>WhatsApp not connected</h2>
           <p className="text-muted" style={{textAlign: 'center', marginBottom: '1.5rem'}}>
             Select a connected device to send broadcast messages.
           </p>
@@ -335,7 +335,7 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
             </button>
           )}
           <div>
-            <h1 className="page-title">Broadcast Messages</h1>
+            <h1 className="page-title">Broadcast</h1>
             <p className="page-subtitle">Send an approved WhatsApp template to many numbers</p>
           </div>
         </div>
@@ -346,13 +346,13 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
           {/* Form */}
           <div className="card">
             <h3 style={{marginBottom: '1.5rem', display: 'flex', alignItems: 'center', gap: '0.5rem'}}>
-              <BsMegaphone color="var(--brand-primary)" /> New Broadcast
+              <BsMegaphone color="var(--brand-primary)" /> New broadcast
             </h3>
             
             <form onSubmit={handleStartBroadcast}>
               {devices.length > 1 && (
                 <div className="input-group">
-                  <label className="input-label">Sender Device</label>
+                  <label className="input-label">Sender device</label>
                   <select 
                     className="input-field" 
                     value={activeDeviceId || ''} 
@@ -361,7 +361,7 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
                   >
                     {devices.map(d => (
                        <option key={d.id} value={d.id} disabled={d.status !== 'connected'}>
-                         {d.name} {d.status !== 'connected' ? '(Offline)' : ''}
+                         {d.name} {d.status !== 'connected' ? '(offline)' : ''}
                        </option>
                     ))}
                   </select>
@@ -370,7 +370,7 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
 
               <div className="input-group">
                 <div style={styles.fieldHeader}>
-                  <label className="input-label" style={{ marginBottom: 0 }}>Target Numbers (One per line)</label>
+                  <label className="input-label" style={{ marginBottom: 0 }}>Target numbers (one per line)</label>
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
@@ -398,7 +398,7 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
                   disabled={isSending}
                 ></textarea>
                 <span style={{fontSize: '0.75rem', color: 'var(--text-muted)'}}>
-                  Format: Include country code (e.g. 62). Do not use + or spaces.
+                  Format: include country code (e.g. 62). Do not use + or spaces.
                 </span>
               </div>
 
@@ -425,7 +425,7 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
 
               <div style={styles.settingsGrid}>
                 <div className="input-group">
-                  <label className="input-label">Min Delay (seconds)</label>
+                  <label className="input-label">Min delay (seconds)</label>
                   <input 
                     type="number" 
                     className="input-field" 
@@ -437,7 +437,7 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
                   />
                 </div>
                 <div className="input-group">
-                  <label className="input-label">Max Delay (seconds)</label>
+                  <label className="input-label">Max delay (seconds)</label>
                   <input 
                     type="number" 
                     className="input-field" 
@@ -466,11 +466,11 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
 
           {/* Progress */}
           <div className="card">
-            <h3 style={{marginBottom: '1.5rem'}}>Broadcast Status</h3>
+            <h3 style={{marginBottom: '1.5rem'}}>Broadcast status</h3>
             
             {!activeBroadcast ? (
               <div style={styles.emptyStatus}>
-                <p className="text-muted">No active broadcast.</p>
+                <p className="text-muted">No active broadcast</p>
                 <p className="text-muted" style={{fontSize: '0.875rem'}}>
                   Fill the form to start sending bulk messages.
                 </p>
@@ -508,19 +508,19 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
                     <div style={{fontSize: '1.5rem', fontWeight: 700, color: 'var(--success)'}}>
                       {activeBroadcast.sent}
                     </div>
-                    <div style={{fontSize: '0.75rem', color: 'var(--text-muted)', textTransform: 'uppercase'}}>Sent</div>
+                    <div style={{fontSize: '0.8rem', fontWeight: 500, color: 'var(--text-secondary)'}}>Sent</div>
                   </div>
                   <div style={styles.statBox}>
                     <div style={{fontSize: '1.5rem', fontWeight: 700, color: 'var(--danger)'}}>
                       {activeBroadcast.failed}
                     </div>
-                    <div style={{fontSize: '0.75rem', color: 'var(--text-muted)', textTransform: 'uppercase'}}>Failed</div>
+                    <div style={{fontSize: '0.8rem', fontWeight: 500, color: 'var(--text-secondary)'}}>Failed</div>
                   </div>
                   <div style={styles.statBox}>
                     <div style={{fontSize: '1.5rem', fontWeight: 700, color: 'var(--text-secondary)'}}>
                       {activeBroadcast.pending}
                     </div>
-                    <div style={{fontSize: '0.75rem', color: 'var(--text-muted)', textTransform: 'uppercase'}}>Pending</div>
+                    <div style={{fontSize: '0.8rem', fontWeight: 500, color: 'var(--text-secondary)'}}>Pending</div>
                   </div>
                 </div>
               </div>
@@ -531,7 +531,7 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
         <div className="card" style={{ marginTop: '1.5rem' }}>
           <h3 style={{ marginBottom: '1rem' }}>History</h3>
           {history.length === 0 ? (
-            <p className="text-muted" style={{ margin: 0 }}>No broadcasts sent from this number yet.</p>
+            <p className="text-muted" style={{ margin: 0 }}>No broadcasts sent from this number yet</p>
           ) : (
             <div style={{ overflowX: 'auto' }}>
               <table style={styles.historyTable}>
@@ -551,7 +551,7 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
                     <tr key={b.id}>
                       <td style={styles.td}>{new Date(b.createdAt).toLocaleString()}{b.status === 'scheduled' && b.scheduledAt ? <div className="text-muted" style={{ fontSize: '0.72rem' }}>for {new Date(b.scheduledAt).toLocaleString()}</div> : null}</td>
                       <td style={styles.td}>{b.templateName}</td>
-                      <td style={styles.td}><span style={{ ...styles.statusPill, ...(STATUS_STYLE[b.status] || {}) }}>{b.status}</span></td>
+                      <td style={styles.td}><span style={{ ...styles.statusPill, ...(STATUS_STYLE[b.status] || {}) }}>{STATUS_LABEL[b.status] || b.status}</span></td>
                       <td style={styles.td}>{b.sent}/{b.total}</td>
                       <td style={styles.td}>{b.failed}</td>
                       <td style={styles.td}>{b.skipped || 0}</td>
@@ -595,6 +595,16 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
   );
 };
 
+const STATUS_LABEL = {
+  completed: 'Completed',
+  running: 'Running',
+  queued: 'Queued',
+  scheduled: 'Scheduled',
+  interrupted: 'Interrupted',
+  failed: 'Failed',
+  cancelled: 'Cancelled'
+};
+
 const STATUS_STYLE = {
   completed: { background: '#d1fae5', color: '#065f46' },
   running: { background: '#dbeafe', color: '#1e40af' },
@@ -607,7 +617,7 @@ const STATUS_STYLE = {
 
 const styles = {
   historyTable: { width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' },
-  th: { textAlign: 'left', padding: '0.5rem', borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)', fontWeight: 600, fontSize: '0.75rem' },
+  th: { textAlign: 'left', padding: '0.5rem', borderBottom: '1px solid var(--border-color)', color: 'var(--text-secondary)', fontWeight: 500, fontSize: '0.8rem' },
   td: { padding: '0.5rem', borderBottom: '1px solid var(--border-color)', verticalAlign: 'top' },
   statusPill: { padding: '0.1rem 0.5rem', borderRadius: '999px', fontSize: '0.72rem', fontWeight: 600 },
   templateNote: {

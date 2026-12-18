@@ -59,7 +59,7 @@ const AutoResponderPage = ({ devices, isMobile, toggleSidebar }) => {
       setModal({
         isOpen: true,
         type: 'danger',
-        title: 'Load Failed',
+        title: 'Load failed',
         message: 'Failed to load auto responder rules.',
         onConfirm: closeModal
       });
@@ -171,7 +171,7 @@ const AutoResponderPage = ({ devices, isMobile, toggleSidebar }) => {
       setModal({
         isOpen: true,
         type: 'danger',
-        title: 'Save Failed',
+        title: 'Save failed',
         message: error.response?.data?.error || 'Failed to save auto responder rule.',
         onConfirm: closeModal
       });
@@ -184,7 +184,7 @@ const AutoResponderPage = ({ devices, isMobile, toggleSidebar }) => {
     setModal({
       isOpen: true,
       type: 'danger',
-      title: 'Delete Auto Responder',
+      title: 'Delete auto responder',
       message: `Delete rule "${rule.name}"?`,
       onConfirm: async () => {
         closeModal();
@@ -195,7 +195,7 @@ const AutoResponderPage = ({ devices, isMobile, toggleSidebar }) => {
           setModal({
             isOpen: true,
             type: 'danger',
-            title: 'Delete Failed',
+            title: 'Delete failed',
             message: error.response?.data?.error || 'Failed to delete auto responder rule.',
             onConfirm: closeModal
           });
@@ -212,7 +212,7 @@ const AutoResponderPage = ({ devices, isMobile, toggleSidebar }) => {
       setModal({
         isOpen: true,
         type: 'danger',
-        title: 'Update Failed',
+        title: 'Update failed',
         message: error.response?.data?.error || 'Failed to update rule status.',
         onConfirm: closeModal
       });
@@ -247,7 +247,7 @@ const AutoResponderPage = ({ devices, isMobile, toggleSidebar }) => {
             </button>
           )}
           <div>
-            <h1 className="page-title">Auto Responder</h1>
+            <h1 className="page-title">Auto responder</h1>
             <p className="page-subtitle">Attach automatic reply rules to the right WhatsApp session and schedule</p>
             <p className="text-muted" style={{ margin: '0.35rem 0 0', fontSize: '0.8125rem' }}>Schedule timezone: {timezone}</p>
           </div>
@@ -272,7 +272,7 @@ const AutoResponderPage = ({ devices, isMobile, toggleSidebar }) => {
             {!hasConfiguredDevices && (
               <div style={styles.emptyState}>
                 <BsClockHistory size={40} color="var(--text-muted)" />
-                <h3 style={{ marginBottom: '0.5rem' }}>No Device Configured</h3>
+                <h3 style={{ marginBottom: '0.5rem' }}>No device configured</h3>
                 <p className="text-muted" style={{ textAlign: 'center' }}>
                   Add a WhatsApp device in Settings before creating auto responder rules.
                 </p>
@@ -295,7 +295,7 @@ const AutoResponderPage = ({ devices, isMobile, toggleSidebar }) => {
             {hasConfiguredDevices && !loading && rules.length === 0 && (
               <div style={styles.emptyState}>
                 <BsRobot size={40} color="var(--brand-primary)" />
-                <h3 style={{ marginBottom: '0.5rem' }}>No Rules Yet</h3>
+                <h3 style={{ marginBottom: '0.5rem' }}>No rules yet</h3>
                 <p className="text-muted" style={{ textAlign: 'center' }}>
                   Add your first auto responder for greetings, office hours, or keyword-based replies.
                 </p>
@@ -321,11 +321,11 @@ const AutoResponderPage = ({ devices, isMobile, toggleSidebar }) => {
                   </div>
 
                   <div style={styles.badgeRow}>
-                    <span style={styles.badge}>{rule.triggerType === 'keyword' ? 'Keyword Trigger' : 'Every Message'}</span>
+                    <span style={styles.badge}>{rule.triggerType === 'keyword' ? 'Keyword trigger' : 'Every message'}</span>
                     <span style={styles.badge}>{formatSchedule(rule)}</span>
-                    <span style={styles.badge}>{rule.enableTyping !== false ? 'Typing On' : 'Typing Off'}</span>
-                    <span style={styles.badge}>{rule.oncePerDayPerUser ? '1x Per User/Day' : 'Repeat Allowed'}</span>
-                    {rule.media ? <span style={styles.badge}>{rule.messageMode === 'separate' ? 'Media + Separate Text' : 'Media Caption'}</span> : null}
+                    <span style={styles.badge}>{rule.enableTyping !== false ? 'Typing on' : 'Typing off'}</span>
+                    <span style={styles.badge}>{rule.oncePerDayPerUser ? '1x per user/day' : 'Repeat allowed'}</span>
+                    {rule.media ? <span style={styles.badge}>{rule.messageMode === 'separate' ? 'Media + separate text' : 'Media caption'}</span> : null}
                   </div>
 
                   {rule.triggerType === 'keyword' && rule.keywords?.length > 0 && (
@@ -352,7 +352,7 @@ const AutoResponderPage = ({ devices, isMobile, toggleSidebar }) => {
           </div>
 
           <div className="card">
-            <h3 style={styles.cardTitle}>{editingId ? 'Edit Rule' : 'Rule Builder'}</h3>
+            <h3 style={styles.cardTitle}>{editingId ? 'Edit rule' : 'Rule builder'}</h3>
             {!showForm ? (
               <div style={styles.builderEmpty}>
                 <p className="text-muted" style={{ textAlign: 'center' }}>
@@ -362,16 +362,16 @@ const AutoResponderPage = ({ devices, isMobile, toggleSidebar }) => {
             ) : (
               <form onSubmit={submitForm}>
                 <div className="input-group">
-                  <label className="input-label">Rule Name</label>
+                  <label className="input-label">Rule name</label>
                   <input className="input-field" value={form.name} onChange={(e) => setForm((prev) => ({ ...prev, name: e.target.value }))} />
                 </div>
 
                 <div className="input-group">
-                  <label className="input-label">Device Session</label>
+                  <label className="input-label">Device session</label>
                   <select className="input-field" value={form.deviceId} onChange={(e) => setForm((prev) => ({ ...prev, deviceId: e.target.value }))}>
                     <option value="">Select a device</option>
                     {devices.map((device) => (
-                      <option key={device.id} value={device.id}>{device.name} {device.status === 'connected' ? '' : '(Offline)'}</option>
+                      <option key={device.id} value={device.id}>{device.name} {device.status === 'connected' ? '' : '(offline)'}</option>
                     ))}
                   </select>
                 </div>
@@ -398,7 +398,7 @@ const AutoResponderPage = ({ devices, isMobile, toggleSidebar }) => {
                 )}
 
                 <div className="input-group">
-                  <label className="input-label">Schedule Type</label>
+                  <label className="input-label">Schedule type</label>
                   <select className="input-field" value={form.scheduleType} onChange={(e) => setForm((prev) => ({ ...prev, scheduleType: e.target.value }))}>
                     <option value="always">Always active</option>
                     <option value="time">Time range only</option>
@@ -409,7 +409,7 @@ const AutoResponderPage = ({ devices, isMobile, toggleSidebar }) => {
 
                 {(form.scheduleType === 'days' || form.scheduleType === 'days_time') && (
                   <div className="input-group">
-                    <label className="input-label">Active Days</label>
+                    <label className="input-label">Active days</label>
                     <div style={styles.daysGrid}>
                       {DAY_OPTIONS.map((day) => (
                         <label key={day.value} style={styles.dayOption}>
@@ -424,18 +424,18 @@ const AutoResponderPage = ({ devices, isMobile, toggleSidebar }) => {
                 {(form.scheduleType === 'time' || form.scheduleType === 'days_time') && (
                   <div style={styles.timeGrid}>
                     <div className="input-group">
-                      <label className="input-label">Start Time</label>
+                      <label className="input-label">Start time</label>
                       <input type="time" className="input-field" value={form.startTime} onChange={(e) => setForm((prev) => ({ ...prev, startTime: e.target.value }))} />
                     </div>
                     <div className="input-group">
-                      <label className="input-label">End Time</label>
+                      <label className="input-label">End time</label>
                       <input type="time" className="input-field" value={form.endTime} onChange={(e) => setForm((prev) => ({ ...prev, endTime: e.target.value }))} />
                     </div>
                   </div>
                 )}
 
                 <div className="input-group">
-                  <label className="input-label">Reply Message</label>
+                  <label className="input-label">Reply message</label>
                   <textarea
                     className="input-field"
                     rows={6}

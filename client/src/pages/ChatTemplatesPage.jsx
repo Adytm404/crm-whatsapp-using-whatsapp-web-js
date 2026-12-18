@@ -30,8 +30,8 @@ const ChatTemplatesPage = ({ devices, isMobile, toggleSidebar }) => {
       setModal({
         isOpen: true,
         type: 'danger',
-        title: 'Load Failed',
-        message: 'Failed to load chat templates.',
+        title: 'Load failed',
+        message: 'Failed to load quick replies.',
         onConfirm: closeModal
       });
     } finally {
@@ -95,8 +95,8 @@ const ChatTemplatesPage = ({ devices, isMobile, toggleSidebar }) => {
       setModal({
         isOpen: true,
         type: 'danger',
-        title: 'Save Failed',
-        message: error.response?.data?.error || 'Failed to save chat template.',
+        title: 'Save failed',
+        message: error.response?.data?.error || 'Failed to save quick reply.',
         onConfirm: closeModal
       });
     } finally {
@@ -108,8 +108,8 @@ const ChatTemplatesPage = ({ devices, isMobile, toggleSidebar }) => {
     setModal({
       isOpen: true,
       type: 'danger',
-      title: 'Delete Template',
-      message: `Delete template "${template.shortcut}"?`,
+      title: 'Delete quick reply',
+      message: `Delete quick reply "${template.shortcut}"?`,
       onConfirm: async () => {
         closeModal();
         try {
@@ -119,8 +119,8 @@ const ChatTemplatesPage = ({ devices, isMobile, toggleSidebar }) => {
           setModal({
             isOpen: true,
             type: 'danger',
-            title: 'Delete Failed',
-            message: error.response?.data?.error || 'Failed to delete chat template.',
+            title: 'Delete failed',
+            message: error.response?.data?.error || 'Failed to delete quick reply.',
             onConfirm: closeModal
           });
         }
@@ -140,7 +140,7 @@ const ChatTemplatesPage = ({ devices, isMobile, toggleSidebar }) => {
             </button>
           )}
           <div>
-            <h1 className="page-title">Chat Templates</h1>
+            <h1 className="page-title">Quick replies</h1>
             <p className="page-subtitle">Create reusable shortcuts and assign them to one or many WhatsApp sessions</p>
           </div>
         </div>
@@ -151,21 +151,21 @@ const ChatTemplatesPage = ({ devices, isMobile, toggleSidebar }) => {
           <div className="card">
             <div style={styles.cardHeader}>
               <div style={styles.cardHeaderText}>
-                <h3 style={styles.cardTitle}><BsCardText color="var(--brand-primary)" /> Templates</h3>
+                <h3 style={styles.cardTitle}><BsCardText color="var(--brand-primary)" /> Quick replies</h3>
                 <p className="text-muted" style={{ margin: '0.5rem 0 0 0', fontSize: '0.875rem' }}>
-                  Type a shortcut in inbox to bring up matching templates for the active device session.
+                  Type a shortcut in inbox to bring up matching quick replies for the active device session.
                 </p>
               </div>
               <button type="button" className="btn btn-primary btn-sm" onClick={() => { setShowForm(true); setEditingId(null); setForm(EMPTY_FORM); }} disabled={devices.length === 0}>
-                <BsPlusLg /> Add template
+                <BsPlusLg /> Add quick reply
               </button>
             </div>
 
-            {loading ? <p className="text-muted">Loading templates...</p> : null}
+            {loading ? <p className="text-muted">Loading quick replies...</p> : null}
             {!loading && templates.length === 0 ? (
               <div style={styles.emptyState}>
                 <BsCardText size={40} color="var(--brand-primary)" />
-                <p className="text-muted" style={{ textAlign: 'center' }}>No chat templates yet. Add your first shortcut for faster replies.</p>
+                <p className="text-muted" style={{ textAlign: 'center' }}>No quick replies yet. Add your first shortcut for faster replies.</p>
               </div>
             ) : null}
 
@@ -194,14 +194,14 @@ const ChatTemplatesPage = ({ devices, isMobile, toggleSidebar }) => {
           </div>
 
           <div className="card">
-            <h3 style={styles.cardTitle}>{editingId ? 'Edit Template' : 'Template Builder'}</h3>
+            <h3 style={styles.cardTitle}>{editingId ? 'Edit quick reply' : 'Quick reply builder'}</h3>
             {!showForm ? (
               <div style={styles.emptyState}><p className="text-muted" style={{ textAlign: 'center' }}>Create a shortcut like `/price` or `/address`, then assign it to one or more sessions.</p></div>
             ) : (
               <form onSubmit={handleSubmit}>
                 <div className="input-group">
-                  <label className="input-label">Template Name</label>
-                  <input className="input-field" value={form.name} onChange={(e) => setForm((prev) => ({ ...prev, name: e.target.value }))} placeholder="Product Price" />
+                  <label className="input-label">Quick reply name</label>
+                  <input className="input-field" value={form.name} onChange={(e) => setForm((prev) => ({ ...prev, name: e.target.value }))} placeholder="Product price" />
                 </div>
 
                 <div className="input-group">
@@ -210,12 +210,12 @@ const ChatTemplatesPage = ({ devices, isMobile, toggleSidebar }) => {
                 </div>
 
                 <div className="input-group">
-                  <label className="input-label">Template Content</label>
+                  <label className="input-label">Quick reply content</label>
                   <textarea className="input-field" rows={8} value={form.content} onChange={(e) => setForm((prev) => ({ ...prev, content: e.target.value }))} style={{ resize: 'vertical' }} />
                 </div>
 
                 <div className="input-group">
-                  <label className="input-label">Assigned Device Sessions</label>
+                  <label className="input-label">Assigned device sessions</label>
                   <div style={styles.deviceGrid}>
                     {devices.map((device) => (
                       <label key={device.id} style={styles.deviceOption}>
@@ -227,7 +227,7 @@ const ChatTemplatesPage = ({ devices, isMobile, toggleSidebar }) => {
                 </div>
 
                 <div style={styles.formActions}>
-                  <button type="submit" className="btn btn-primary" disabled={saving || devices.length === 0}>{saving ? 'Saving...' : editingId ? 'Update template' : 'Save template'}</button>
+                  <button type="submit" className="btn btn-primary" disabled={saving || devices.length === 0}>{saving ? 'Saving...' : editingId ? 'Update quick reply' : 'Save quick reply'}</button>
                   <button type="button" className="btn btn-secondary" onClick={resetForm}>Cancel</button>
                 </div>
               </form>
