@@ -5,7 +5,7 @@ import {
   BsReception4, BsWifi, BsBatteryFull, BsStickies, BsCalendarCheck, BsPeople, BsShop, BsBriefcase,
   BsArrowRight, BsDatabaseCheck, BsChevronDown
 } from 'react-icons/bs';
-import { ACCESS_LINK, CONTACT_EMAIL, CONTACT_PHONE, WAITLIST_LINK, isLoggedIn, useRegistrationOpen } from '../utils/publicAccess';
+import { ACCESS_LINK, CONTACT_EMAIL, CONTACT_PHONE, isLoggedIn, useRegistrationOpen } from '../utils/publicAccess';
 import '../styles/marketing.css';
 
 // Signature: the double read-receipt tick, used as the bullet of every list.
@@ -309,7 +309,7 @@ export default function LandingPage() {
                 <p>AI Assistant membalas pelanggan 24 jam dari nomor resmimu, dengan jawaban dari data bisnismu.</p>
                 <ul className="mk-list">
                   <li><Tick />Harga, jam buka, dan ongkir dari knowledge base</li>
-                  <li><Tick /><span>Stok dan status pesanan dari sistemmu <span className="mk-soon">Segera</span></span></li>
+                  <li><Tick />Stok dan status pesanan dari sistemmu lewat MCP</li>
                   <li><Tick />Lead otomatis masuk ke pipeline</li>
                   <li><Tick />Berhenti sendiri saat admin mengambil alih</li>
                 </ul>
@@ -324,7 +324,7 @@ export default function LandingPage() {
                   <li><Tick />Balasan cepat dan template Meta</li>
                 </ul>
                 <div className="mk-ask">
-                  <div className="mk-ask__head"><span className="mk-soon">Segera</span>Tanya AI dari dalam CRM</div>
+                  <div className="mk-ask__head">Tanya AI dari dalam CRM</div>
                   <p className="mk-ask__q">Siapa saja lead yang belum dibalas sejak kemarin?</p>
                   <p className="mk-ask__q">Stok gamis navy tinggal berapa di semua gudang?</p>
                 </div>
@@ -353,21 +353,20 @@ export default function LandingPage() {
           <div className="mk-panel">
             <div className="mk-feature">
               <div>
-                <span className="mk-soon">Segera</span>
                 <h2 className="mk-integrate__title">Hubungkan sistem bisnismu, AI menjawab dari datanya</h2>
                 <p>
-                  Kami sedang menyiapkan koneksi lewat MCP (Model Context Protocol), standar terbuka untuk menghubungkan AI ke aplikasi lain.
-                  Nantinya AI Assistant bisa mengecek stok, katalog, dan status pesanan langsung dari sistemmu sebelum membalas pelanggan.
+                  Hubungkan sistemmu lewat MCP (Model Context Protocol), standar terbuka untuk menghubungkan AI ke aplikasi lain.
+                  AI Assistant mengecek stok, katalog, ongkir, dan status pesanan langsung dari sistemmu sebelum membalas pelanggan. Sudah ada preset untuk Mayar, Scalev, dan RajaOngkir.
                 </p>
                 <ul className="mk-list">
                   <li><Tick />Kamu yang memilih aksinya: cek stok boleh, ubah harga tidak</li>
                   <li><Tick />Setiap pengecekan data tercatat dan bisa dilihat</li>
                   <li><Tick />Koneksi bisa dicabut kapan saja dari Settings</li>
-                  <li><Tick />Saat rilis langsung terbuka untuk semua akun, bukan fitur tambahan berbayar</li>
+                  <li><Tick />Terbuka untuk semua akun, bukan fitur tambahan berbayar</li>
                 </ul>
                 <div className="mk-integrate__cta">
-                  <a href={WAITLIST_LINK} target="_blank" rel="noopener noreferrer" className="mk-btn mk-btn--accent">Gabung daftar tunggu <BsArrowRight /></a>
-                  <span className="mk-ui__muted">Kami kabari saat koneksi MCP siap dicoba</span>
+                  <ActionLink action={action} className="mk-btn mk-btn--accent">{action.label} <BsArrowRight /></ActionLink>
+                  <span className="mk-ui__muted">Atur koneksinya di menu Connections</span>
                 </div>
               </div>
               <IntegrationArt />
@@ -402,7 +401,7 @@ export default function LandingPage() {
           </div>
           <div className="mk-steps">
             <div className="mk-step"><div className="mk-step__num">1</div><h3>Hubungkan nomor WhatsApp</h3><p>Login dengan Facebook dan pilih nomor bisnismu lewat Embedded Signup resmi Meta.</p></div>
-            <div className="mk-step"><div className="mk-step__num">2</div><h3>Hubungkan sistemmu <span className="mk-soon">Segera</span></h3><p>Tambahkan server MCP untuk stok, katalog, atau pesanan, lalu pilih aksi yang boleh dipakai AI. Sambil menunggu, isi knowledge base teks.</p></div>
+            <div className="mk-step"><div className="mk-step__num">2</div><h3>Hubungkan sistemmu</h3><p>Tambahkan server MCP untuk stok, katalog, atau pesanan, lalu pilih aksi yang boleh dipakai AI. Belum punya sistem? Upload katalog PDF atau Excel, AI mengubahnya jadi knowledge.</p></div>
             <div className="mk-step"><div className="mk-step__num">3</div><h3>AI mulai menjawab</h3><p>Pelanggan chat seperti biasa, AI mengecek data lalu membalas, dan timmu mengambil alih kapan saja.</p></div>
           </div>
           <p className="mk-how__note">Pelanggan langsung chat, kamu tetap pegang kendali penuh.</p>
@@ -429,11 +428,11 @@ export default function LandingPage() {
             <div className="mk-cta">
               <div>
                 <h2>Siapkan AI yang paham produkmu</h2>
-                <p className="mk-cta__lead">Mulai dengan fitur yang sudah ada hari ini, lalu hubungkan sistemmu saat integrasi MCP siap.</p>
+                <p className="mk-cta__lead">Tiga langkah sampai AI menjawab pelanggan dengan data bisnismu.</p>
                 <ol>
                   <li>Hubungkan nomor WhatsApp Business resmi</li>
-                  <li>Isi knowledge base untuk AI Assistant</li>
-                  <li><a href={WAITLIST_LINK} target="_blank" rel="noopener noreferrer">Gabung daftar tunggu integrasi MCP</a></li>
+                  <li>Upload katalog atau isi knowledge base</li>
+                  <li>Hubungkan sistemmu lewat MCP, kalau ada</li>
                 </ol>
                 <div className="mk-hero__actions" style={{ marginTop: 32 }}>
                   <ActionLink action={action} className="mk-btn mk-btn--accent">{action.label} <BsArrowRight /></ActionLink>
