@@ -2,7 +2,8 @@ const path = require('path');
 const fs = require('fs');
 const Database = require('better-sqlite3');
 
-const DATA_DIR = path.join(__dirname, 'data');
+// CRM_DATA_DIR moves the database and backups elsewhere (tests run against a temp dir).
+const DATA_DIR = process.env.CRM_DATA_DIR ? path.resolve(process.env.CRM_DATA_DIR) : path.join(__dirname, 'data');
 const DB_FILE = path.join(DATA_DIR, 'app.db');
 
 if (!fs.existsSync(DATA_DIR)) {
@@ -15,6 +16,16 @@ db.pragma('synchronous = NORMAL');
 db.pragma('foreign_keys = ON');
 
 const SCHEMA = `
+-- One business (tenant). Users, numbers, knowledge bases and quick replies
+-- belong to exactly one workspace; per-number data inherits it from the device.
+CREATE TABLE IF NOT EXISTS workspaces (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active',
+  created_at INTEGER,
+  updated_at INTEGER
+);
+
 CREATE TABLE IF NOT EXISTS devices (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
@@ -103,7 +114,7 @@ CREATE TABLE IF NOT EXISTS ai_knowledge_bases (
 CREATE TABLE IF NOT EXISTS chat_templates (
   id TEXT PRIMARY KEY,
   name TEXT,
-  shortcut TEXT UNIQUE,
+  shortcut TEXT,
   content TEXT,
   device_ids_json TEXT,
   created_at INTEGER,
@@ -238,6 +249,20 @@ function initSchema() {
   for (const col of ['numbers_json TEXT', 'payload_json TEXT', 'delay_min REAL', 'delay_max REAL', 'scheduled_at INTEGER', 'skipped INTEGER', 'created_by TEXT']) {
     addColumnIfMissing(`ALTER TABLE broadcasts ADD COLUMN ${col}`);
   }
+  // Multi-tenant workspaces. Rows that predate them are assigned to the default
+  // workspace by migrate.js (assignDefaultWorkspace).
+  addColumnIfMissing('ALTER TABLE users ADD COLUMN workspace_id TEXT');
+  // Platform (operator) role: owner | support | finance | viewer. NULL = customer user.
+  addColumnIfMissing('ALTER TABLE users ADD COLUMN platform_role TEXT');
+  addColumnIfMissing('ALTER TABLE devices ADD COLUMN workspace_id TEXT');
+  addColumnIfMissing('ALTER TABLE ai_knowledge_bases ADD COLUMN workspace_id TEXT');
+  addColumnIfMissing('ALTER TABLE chat_templates ADD COLUMN workspace_id TEXT');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_users_workspace ON users(workspace_id)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_devices_workspace ON devices(workspace_id)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_kb_workspace ON ai_knowledge_bases(workspace_id)');
+  // Installs created before workspaces still carry the old global UNIQUE on
+  // chat_templates.shortcut (SQLite cannot drop it without a table rebuild).
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_chat_templates_ws_shortcut ON chat_templates(workspace_id, shortcut)');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_devices_phone_number_id ON devices(phone_number_id) WHERE phone_number_id IS NOT NULL');
 }
 
@@ -270,5 +295,6 @@ module.exports = {
   jsonParse,
   toInt,
   fromInt,
-  DB_FILE
+  DB_FILE,
+  DATA_DIR
 };

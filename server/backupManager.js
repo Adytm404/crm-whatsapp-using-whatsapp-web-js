@@ -1,11 +1,12 @@
 const fs = require('fs');
 const path = require('path');
-const { db, toInt, fromInt } = require('./db');
+const { db, toInt, fromInt, DATA_DIR } = require('./db');
 const { getActiveTimezone, getTimePartsInTimezone } = require('./aiSettings');
 const { refreshDevicesFromDatabase } = require('./whatsapp');
 const { seal, open, PREFIX } = require('./secretBox');
+const { assignDefaultWorkspace } = require('./migrate');
 
-const BACKUP_DIR = path.join(__dirname, 'data', 'backups');
+const BACKUP_DIR = path.join(DATA_DIR, 'backups');
 const BACKUP_MARKER = '-- CRM WA Backup v1';
 const DEFAULT_SCHEDULE_TIME = '02:00';
 const DEFAULT_RETENTION_COUNT = 7;
@@ -14,6 +15,7 @@ const MAX_RETENTION_COUNT = 90;
 const SCHEDULER_INTERVAL_MS = 60 * 1000;
 
 const BACKUP_TABLES = [
+  'workspaces',
   'users',
   'devices',
   'wa_platform_settings',
@@ -250,6 +252,8 @@ async function restoreBackupSql(sqlText) {
       }
     }
   }
+  // Backups from before workspaces carry no workspace_id: put those rows in the default workspace.
+  assignDefaultWorkspace();
   await refreshDevicesFromDatabase();
   return {
     restoredAt: Date.now()

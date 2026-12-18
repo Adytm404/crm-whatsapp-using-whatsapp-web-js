@@ -188,8 +188,10 @@ function validateRuleInput(input, deviceIds, existingRule = null) {
   };
 }
 
-function getAutoResponders() {
-  return selectAllStmt.all().map(rowToRule);
+// deviceIds: the caller's workspace numbers. Rules on other numbers are invisible.
+function getAutoResponders(deviceIds = null) {
+  const rules = selectAllStmt.all().map(rowToRule);
+  return Array.isArray(deviceIds) ? rules.filter((rule) => deviceIds.includes(rule.deviceId)) : rules;
 }
 
 function createAutoResponder(input, deviceIds) {
@@ -213,6 +215,9 @@ function updateAutoResponder(id, input, deviceIds) {
   }
 
   const existingRule = rowToRule(existingRow);
+  if (!deviceIds.includes(existingRule.deviceId)) {
+    throw new Error('Auto responder not found');
+  }
   const updatedRule = validateRuleInput({ ...existingRule, ...input }, deviceIds, existingRule);
 
   if (existingRule.media?.path && existingRule.media.path !== updatedRule.media?.path) {
@@ -231,13 +236,16 @@ function updateAutoResponder(id, input, deviceIds) {
   return updatedRule;
 }
 
-function deleteAutoResponder(id) {
+function deleteAutoResponder(id, deviceIds = null) {
   const existingRow = selectByIdStmt.get(id);
   if (!existingRow) {
     throw new Error('Auto responder not found');
   }
 
   const existingRule = rowToRule(existingRow);
+  if (Array.isArray(deviceIds) && !deviceIds.includes(existingRule.deviceId)) {
+    throw new Error('Auto responder not found');
+  }
   if (existingRule.media) {
     removeStoredMedia(existingRule.media);
   }

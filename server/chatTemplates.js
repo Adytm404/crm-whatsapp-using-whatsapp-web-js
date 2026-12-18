@@ -1,9 +1,11 @@
 const { db, jsonStringify, jsonParse } = require('./db');
 
+// Quick replies belong to a workspace (workspace_id); shortcuts are unique per workspace.
 const selectAllStmt = db.prepare('SELECT * FROM chat_templates ORDER BY shortcut ASC');
+const selectByWorkspaceStmt = db.prepare('SELECT * FROM chat_templates WHERE workspace_id = ? ORDER BY shortcut ASC');
 const insertStmt = db.prepare(`
-  INSERT INTO chat_templates (id, name, shortcut, content, device_ids_json, created_at, updated_at)
-  VALUES (?, ?, ?, ?, ?, ?, ?)
+  INSERT INTO chat_templates (id, name, shortcut, content, device_ids_json, created_at, updated_at, workspace_id)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 `);
 const updateStmt = db.prepare(`
   UPDATE chat_templates
@@ -12,7 +14,7 @@ const updateStmt = db.prepare(`
 `);
 const deleteStmt = db.prepare('DELETE FROM chat_templates WHERE id = ?');
 const selectByIdStmt = db.prepare('SELECT * FROM chat_templates WHERE id = ?');
-const selectByShortcutStmt = db.prepare('SELECT * FROM chat_templates WHERE shortcut = ?');
+const selectByShortcutStmt = db.prepare('SELECT * FROM chat_templates WHERE shortcut = ? AND workspace_id = ?');
 
 function rowToTemplate(row) {
   if (!row) return null;
@@ -70,8 +72,9 @@ function validateTemplateInput(input, allowedDeviceIds, existingTemplate = null)
   };
 }
 
-function getChatTemplates(deviceId = null) {
-  const templates = selectAllStmt.all().map(rowToTemplate);
+function getChatTemplates(workspaceId, deviceId = null) {
+  if (!workspaceId) return [];
+  const templates = selectByWorkspaceStmt.all(workspaceId).map(rowToTemplate);
   if (!deviceId) {
     return templates;
   }
@@ -79,51 +82,67 @@ function getChatTemplates(deviceId = null) {
   return templates.filter((template) => Array.isArray(template.deviceIds) && template.deviceIds.includes(deviceId));
 }
 
-function createChatTemplate(input, allowedDeviceIds) {
+// Databases created before workspaces still have a global UNIQUE on shortcut.
+function runShortcutWrite(fn) {
+  try {
+    return fn();
+  } catch (error) {
+    if (/UNIQUE constraint failed: chat_templates\.shortcut/i.test(error.message)) throw new Error('Shortcut already exists');
+    throw error;
+  }
+}
+
+function createChatTemplate(input, allowedDeviceIds, workspaceId) {
+  if (!workspaceId) throw new Error('workspaceId is required');
   const newTemplate = validateTemplateInput(input, allowedDeviceIds);
 
-  if (selectByShortcutStmt.get(newTemplate.shortcut)) {
+  if (selectByShortcutStmt.get(newTemplate.shortcut, workspaceId)) {
     throw new Error('Shortcut already exists');
   }
 
-  insertStmt.run(
+  runShortcutWrite(() => insertStmt.run(
     newTemplate.id,
     newTemplate.name,
     newTemplate.shortcut,
     newTemplate.content,
     jsonStringify(newTemplate.deviceIds),
     newTemplate.createdAt,
-    newTemplate.updatedAt
-  );
+    newTemplate.updatedAt,
+    workspaceId
+  ));
   return newTemplate;
 }
 
-function updateChatTemplate(id, input, allowedDeviceIds) {
+function updateChatTemplate(id, input, allowedDeviceIds, workspaceId) {
   const existingRow = selectByIdStmt.get(id);
-  if (!existingRow) {
+  if (!existingRow || existingRow.workspace_id !== workspaceId) {
     throw new Error('Chat template not found');
   }
 
   const existingTemplate = rowToTemplate(existingRow);
   const updatedTemplate = validateTemplateInput({ ...existingTemplate, ...input }, allowedDeviceIds, existingTemplate);
 
-  const shortcutConflict = selectByShortcutStmt.get(updatedTemplate.shortcut);
+  const shortcutConflict = selectByShortcutStmt.get(updatedTemplate.shortcut, workspaceId);
   if (shortcutConflict && shortcutConflict.id !== id) {
     throw new Error('Shortcut already exists');
   }
 
-  updateStmt.run(
+  runShortcutWrite(() => updateStmt.run(
     updatedTemplate.name,
     updatedTemplate.shortcut,
     updatedTemplate.content,
     jsonStringify(updatedTemplate.deviceIds),
     updatedTemplate.updatedAt,
     id
-  );
+  ));
   return updatedTemplate;
 }
 
-function deleteChatTemplate(id) {
+function deleteChatTemplate(id, workspaceId) {
+  const existingRow = selectByIdStmt.get(id);
+  if (!existingRow || existingRow.workspace_id !== workspaceId) {
+    throw new Error('Chat template not found');
+  }
   const info = deleteStmt.run(id);
   if (info.changes === 0) {
     throw new Error('Chat template not found');

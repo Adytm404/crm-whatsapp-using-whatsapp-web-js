@@ -6,17 +6,16 @@ const { getWaSettings } = require('../waSettings');
 
 const upload = multer({ dest: path.join(__dirname, '..', 'uploads'), limits: { fileSize: 100 * 1024 * 1024 } });
 const { getDeviceCredentials } = require('../whatsapp');
+const { scopedDeviceId } = require('../tenancy');
 const cloud = require('../whatsappCloud');
 const { getTemplates, invalidateTemplates, buildCreatePayload } = require('../waTemplates');
 
 const router = express.Router();
 
+// The device must be in the caller's workspace (404 otherwise) and have a WABA.
 function requireWaba(req, res) {
-  const deviceId = req.query.deviceId || req.body?.deviceId;
-  if (!deviceId) {
-    res.status(400).json({ error: 'deviceId is required' });
-    return null;
-  }
+  const deviceId = scopedDeviceId(req, res, req.query.deviceId || req.body?.deviceId);
+  if (!deviceId) return null;
   const credentials = getDeviceCredentials(deviceId);
   if (!credentials) {
     res.status(400).json({ error: 'WhatsApp number is not connected', code: 'NOT_CONNECTED' });

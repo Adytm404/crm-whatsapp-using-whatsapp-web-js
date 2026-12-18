@@ -6,6 +6,7 @@ const {
   deleteAiKnowledgeBase
 } = require('../aiKnowledgeBases');
 const { getAiChatbots } = require('../aiChatbots');
+const { listWorkspaceDeviceIds } = require('../tenancy');
 
 const router = express.Router();
 
@@ -34,12 +35,12 @@ function buildPayload(body = {}) {
 }
 
 router.get('/', (req, res) => {
-  res.json(getAiKnowledgeBases());
+  res.json(getAiKnowledgeBases(req.user.workspaceId));
 });
 
 router.post('/', (req, res) => {
   try {
-    const knowledgeBase = createAiKnowledgeBase(buildPayload(req.body));
+    const knowledgeBase = createAiKnowledgeBase(buildPayload(req.body), req.user.workspaceId);
     res.json(knowledgeBase);
   } catch (error) {
     res.status(400).json({ error: error.message });
@@ -48,7 +49,7 @@ router.post('/', (req, res) => {
 
 router.put('/:id', (req, res) => {
   try {
-    const knowledgeBase = updateAiKnowledgeBase(req.params.id, buildPayload(req.body));
+    const knowledgeBase = updateAiKnowledgeBase(req.params.id, buildPayload(req.body), req.user.workspaceId);
     res.json(knowledgeBase);
   } catch (error) {
     const status = error.message === 'AI knowledge base not found' ? 404 : 400;
@@ -58,12 +59,13 @@ router.put('/:id', (req, res) => {
 
 router.delete('/:id', (req, res) => {
   try {
-    const isInUse = getAiChatbots().some((chatbot) => chatbot.knowledgeBaseId === req.params.id);
+    const isInUse = getAiChatbots(listWorkspaceDeviceIds(req.user.workspaceId))
+      .some((chatbot) => chatbot.knowledgeBaseId === req.params.id);
     if (isInUse) {
       return res.status(400).json({ error: 'Knowledge base is still used by an AI chatbot' });
     }
 
-    deleteAiKnowledgeBase(req.params.id);
+    deleteAiKnowledgeBase(req.params.id, req.user.workspaceId);
     res.json({ success: true });
   } catch (error) {
     const status = error.message === 'AI knowledge base not found' ? 404 : 400;

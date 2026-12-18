@@ -12,9 +12,18 @@ const {
 const { deleteAutoRespondersByDevice } = require('../autoResponder');
 const { removeDeviceFromChatTemplates } = require('../chatTemplates');
 const { deleteAiChatbotsByDevice } = require('../aiChatbots');
-const { requireAdmin } = require('../middleware/auth');
+const { requireAdmin, requireActiveWorkspace } = require('../middleware/auth');
+const { isDeviceInWorkspace } = require('../tenancy');
 
 const router = express.Router();
+
+// Every /:id route: the device must belong to the caller's workspace (404 otherwise).
+router.param('id', (req, res, next, id) => {
+  if (!isDeviceInWorkspace(id, req.user?.workspaceId)) {
+    return res.status(404).json({ error: 'Device not found', code: 'NOT_FOUND' });
+  }
+  next();
+});
 
 function sendError(res, error) {
   const status = error.status || 500;
@@ -24,15 +33,16 @@ function sendError(res, error) {
 
 // GET /api/device/list
 router.get('/list', (req, res) => {
-  res.json(getAllDevicesState());
+  res.json(getAllDevicesState(req.user.workspaceId));
 });
 
 // POST /api/device/create
-router.post('/create', requireAdmin, (req, res) => {
+router.post('/create', requireAdmin, requireActiveWorkspace, (req, res) => {
   const name = String(req.body?.name || '').trim();
   if (!name) return res.status(400).json({ error: 'Name is required' });
-  const id = 'device_' + Date.now();
-  const device = createDevice(id, name);
+  // Random suffix: two workspaces may create a number in the same millisecond.
+  const id = `device_${Date.now()}${Math.floor(Math.random() * 1000).toString().padStart(3, '0')}`;
+  const device = createDevice(id, name, req.user.workspaceId);
   res.json({ success: true, device: { id: device.id, name: device.name, status: device.status } });
 });
 
@@ -52,7 +62,7 @@ router.delete('/:id', requireAdmin, async (req, res) => {
 
 // POST /api/device/:id/connect — manual credentials from the Meta App Dashboard
 // body: { phoneNumberId, wabaId, accessToken }
-router.post('/:id/connect', requireAdmin, async (req, res) => {
+router.post('/:id/connect', requireAdmin, requireActiveWorkspace, async (req, res) => {
   try {
     if (!getWhatsAppState(req.params.id)) return res.status(404).json({ error: 'Device not found' });
     const state = await connectClient(req.params.id, req.body || {});
@@ -64,7 +74,7 @@ router.post('/:id/connect', requireAdmin, async (req, res) => {
 
 // POST /api/device/:id/embedded-signup — finish the Tech Provider onboarding
 // body: { code, phoneNumberId, wabaId, pin? }
-router.post('/:id/embedded-signup', requireAdmin, async (req, res) => {
+router.post('/:id/embedded-signup', requireAdmin, requireActiveWorkspace, async (req, res) => {
   try {
     if (!getWhatsAppState(req.params.id)) return res.status(404).json({ error: 'Device not found' });
     const state = await connectEmbeddedSignup(req.params.id, req.body || {});

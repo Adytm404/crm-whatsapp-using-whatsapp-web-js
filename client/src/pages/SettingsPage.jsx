@@ -4,7 +4,7 @@ import api from '../services/api';
 import Modal from '../components/Modal';
 import { launchEmbeddedSignup } from '../services/embeddedSignup';
 import UsersPanel from '../components/UsersPanel';
-import { isAdmin as currentUserIsAdmin } from '../services/currentUser';
+import { isAdmin as currentUserIsAdmin, isPlatformOwner as currentUserIsPlatformOwner } from '../services/currentUser';
 
 const DEFAULT_TIMEZONE = 'Asia/Jakarta';
 
@@ -66,7 +66,16 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
     embeddedSignupReady: false
   });
   const [savingWaSettings, setSavingWaSettings] = useState(false);
+  // Embedded Signup config (no secrets) from /wa-settings/public, readable by any workspace admin.
+  const [signupConfig, setSignupConfig] = useState({
+    appId: '',
+    embeddedSignupConfigId: '',
+    graphApiVersion: 'v27.0',
+    embeddedSignupReady: false
+  });
   const isAdmin = currentUserIsAdmin();
+  // WhatsApp API, AI credentials and Backup are platform-wide: the platform owner only.
+  const isPlatformOwner = currentUserIsPlatformOwner();
   const [activeTab, setActiveTab] = useState(isAdmin ? 'devices' : 'account');
   const [aiSettings, setAiSettings] = useState({
     baseURL: '',
@@ -136,8 +145,18 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
       }
     };
 
-    // Agents only get the Account tab; these endpoints are admin-only.
-    if (!currentUserIsAdmin()) return;
+    const fetchSignupConfig = async () => {
+      try {
+        const res = await api.get('/wa-settings/public');
+        setSignupConfig((prev) => ({ ...prev, ...res.data }));
+      } catch (error) {
+        console.error('Error fetching Embedded Signup config:', error);
+      }
+    };
+
+    // Agents only get the Account tab; workspace admins also manage numbers and users.
+    if (currentUserIsAdmin()) fetchSignupConfig();
+    if (!currentUserIsPlatformOwner()) return;
     fetchAiSettings();
     fetchBackupState();
     fetchWaSettings();
@@ -213,9 +232,9 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
     try {
       setConnectingId(id);
       const result = await launchEmbeddedSignup({
-        appId: waSettings.appId,
-        configId: waSettings.embeddedSignupConfigId,
-        graphApiVersion: waSettings.graphApiVersion,
+        appId: signupConfig.appId,
+        configId: signupConfig.embeddedSignupConfigId,
+        graphApiVersion: signupConfig.graphApiVersion,
         coexistence: form.coexistence
       });
       await api.post(`/device/${id}/embedded-signup`, {
@@ -255,6 +274,12 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
         graphApiVersion: waSettings.graphApiVersion
       });
       setWaSettings((prev) => ({ ...prev, ...res.data, appSecret: '' }));
+      setSignupConfig({
+        appId: res.data?.appId || '',
+        embeddedSignupConfigId: res.data?.embeddedSignupConfigId || '',
+        graphApiVersion: res.data?.graphApiVersion || 'v27.0',
+        embeddedSignupReady: Boolean(res.data?.embeddedSignupReady)
+      });
       setModal({ isOpen: true, type: 'alert', title: 'Saved', message: 'WhatsApp API settings saved.', onConfirm: closeModal });
     } catch (error) {
       showError('Save failed', error, 'Could not save WhatsApp API settings.');
@@ -687,10 +712,14 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
 
                         {form.mode === 'signup' ? (
                           <div>
-                            {!waSettings.embeddedSignupReady && (
+                            {!signupConfig.embeddedSignupReady && (
                               <div className="alert alert-warning" style={{ padding: '0.5rem 1rem', marginBottom: '1rem', fontSize: '0.875rem' }}>
                                 <BsExclamationTriangle size={16} style={{ flexShrink: 0 }} />
-                                <span style={{ marginLeft: '0.5rem' }}>Fill App ID, app secret and configuration ID in the WhatsApp API tab first.</span>
+                                <span style={{ marginLeft: '0.5rem' }}>
+                                  {isPlatformOwner
+                                    ? 'Fill App ID, app secret and configuration ID in the WhatsApp API tab first.'
+                                    : 'Embedded Signup is not set up on this server yet. Use a manual token, or ask the platform operator.'}
+                                </span>
                               </div>
                             )}
                             <label style={styles.toggleRowForm}>
@@ -720,7 +749,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
                               type="button"
                               className="btn btn-primary btn-block"
                               onClick={() => handleEmbeddedSignup(device.id)}
-                              disabled={!waSettings.embeddedSignupReady || connectingId === device.id}
+                              disabled={!signupConfig.embeddedSignupReady || connectingId === device.id}
                             >
                               <BsMeta /> Connect with Facebook
                             </button>
@@ -1294,6 +1323,10 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
               <button type="button" role="tab" className="tab" aria-selected={activeTab === 'devices'} onClick={() => setActiveTab('devices')}>
                 <BsPhone /> Devices
               </button>
+            </>
+          )}
+          {isPlatformOwner && (
+            <>
               <button type="button" role="tab" className="tab" aria-selected={activeTab === 'whatsapp'} onClick={() => setActiveTab('whatsapp')}>
                 <BsMeta /> WhatsApp API
               </button>
@@ -1303,6 +1336,10 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
               <button type="button" role="tab" className="tab" aria-selected={activeTab === 'backup'} onClick={() => setActiveTab('backup')}>
                 <BsDatabase /> Backup
               </button>
+            </>
+          )}
+          {isAdmin && (
+            <>
               <button type="button" role="tab" className="tab" aria-selected={activeTab === 'users'} onClick={() => setActiveTab('users')}>
                 <BsPersonCircle /> Users
               </button>
@@ -1314,9 +1351,9 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
         </div>
 
         {isAdmin && activeTab === 'devices' && renderDeviceTab()}
-        {isAdmin && activeTab === 'whatsapp' && renderWaApiTab()}
-        {isAdmin && activeTab === 'ai' && renderAiSettingsTab()}
-        {isAdmin && activeTab === 'backup' && renderBackupTab()}
+        {isPlatformOwner && activeTab === 'whatsapp' && renderWaApiTab()}
+        {isPlatformOwner && activeTab === 'ai' && renderAiSettingsTab()}
+        {isPlatformOwner && activeTab === 'backup' && renderBackupTab()}
         {isAdmin && activeTab === 'users' && (
           <UsersPanel
             isMobile={isMobile}

@@ -92,7 +92,8 @@ function normalizeHistoryCount(value) {
   return 0;
 }
 
-function validateChatbotInput(input, deviceIds, existingChatbot = null) {
+// workspaceId: the knowledge base must belong to the same workspace as the number.
+function validateChatbotInput(input, deviceIds, existingChatbot = null, workspaceId = null) {
   const deviceId = String(input?.deviceId || '').trim();
   if (!deviceId) {
     throw new Error('Device is required');
@@ -108,8 +109,11 @@ function validateChatbotInput(input, deviceIds, existingChatbot = null) {
     throw new Error('Select a knowledge base');
   }
 
-  if (knowledgeBaseId && !getAiKnowledgeBaseById(knowledgeBaseId)) {
-    throw new Error('Selected knowledge base was not found');
+  if (knowledgeBaseId) {
+    const knowledgeBase = getAiKnowledgeBaseById(knowledgeBaseId);
+    if (!knowledgeBase || (workspaceId && knowledgeBase.workspaceId !== workspaceId)) {
+      throw new Error('Selected knowledge base was not found');
+    }
   }
 
   const triggerType = input?.triggerType === 'keyword' ? 'keyword' : 'all';
@@ -174,12 +178,14 @@ function doesChatbotMatchMessage(chatbot, msg) {
   return chatbot.keywords.some((keyword) => body.includes(keyword));
 }
 
-function getAiChatbots() {
-  return selectAllStmt.all().map(rowToChatbot);
+// deviceIds: the caller's workspace numbers. Chatbots on other numbers are invisible.
+function getAiChatbots(deviceIds = null) {
+  const chatbots = selectAllStmt.all().map(rowToChatbot);
+  return Array.isArray(deviceIds) ? chatbots.filter((chatbot) => deviceIds.includes(chatbot.deviceId)) : chatbots;
 }
 
-function createAiChatbot(input, deviceIds) {
-  const chatbot = validateChatbotInput(input, deviceIds);
+function createAiChatbot(input, deviceIds, { workspaceId = null } = {}) {
+  const chatbot = validateChatbotInput(input, deviceIds, null, workspaceId);
   insertStmt.run(
     chatbot.id, chatbot.deviceId, chatbot.name,
     toInt(chatbot.enabled), toInt(chatbot.enableTyping),
@@ -193,14 +199,17 @@ function createAiChatbot(input, deviceIds) {
   return chatbot;
 }
 
-function updateAiChatbot(id, input, deviceIds) {
+function updateAiChatbot(id, input, deviceIds, { workspaceId = null } = {}) {
   const existingRow = selectByIdStmt.get(id);
   if (!existingRow) {
     throw new Error('AI chatbot not found');
   }
 
   const existingChatbot = rowToChatbot(existingRow);
-  const updatedChatbot = validateChatbotInput({ ...existingChatbot, ...input }, deviceIds, existingChatbot);
+  if (!deviceIds.includes(existingChatbot.deviceId)) {
+    throw new Error('AI chatbot not found');
+  }
+  const updatedChatbot = validateChatbotInput({ ...existingChatbot, ...input }, deviceIds, existingChatbot, workspaceId);
   updateStmt.run(
     updatedChatbot.deviceId, updatedChatbot.name,
     toInt(updatedChatbot.enabled), toInt(updatedChatbot.enableTyping),
@@ -214,7 +223,11 @@ function updateAiChatbot(id, input, deviceIds) {
   return updatedChatbot;
 }
 
-function deleteAiChatbot(id) {
+function deleteAiChatbot(id, deviceIds = null) {
+  if (Array.isArray(deviceIds)) {
+    const row = selectByIdStmt.get(id);
+    if (!row || !deviceIds.includes(row.device_id)) throw new Error('AI chatbot not found');
+  }
   const info = deleteStmt.run(id);
   if (info.changes === 0) {
     throw new Error('AI chatbot not found');

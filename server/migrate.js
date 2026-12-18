@@ -1,9 +1,9 @@
 const path = require('path');
 const fs = require('fs');
 const bcrypt = require('bcryptjs');
-const { db, jsonStringify, toInt } = require('./db');
+const crypto = require('crypto');
+const { db, jsonStringify, toInt, DATA_DIR } = require('./db');
 
-const DATA_DIR = path.join(__dirname, 'data');
 const CHAT_CACHE_DIR = path.join(DATA_DIR, 'chat-cache');
 
 function readJsonFile(file) {
@@ -412,6 +412,39 @@ function seedAdminUser() {
   return 1;
 }
 
+// Multi-tenancy: every user, device, knowledge base and quick reply that has no
+// workspace yet (installs from before workspaces, the seed admin, rows from an
+// old backup) goes to the default workspace — the oldest one, created here once.
+// Admins assigned this way become platform owners so the operator who ran the
+// single-tenant install keeps control of the platform settings.
+const WORKSPACE_TABLES = ['users', 'devices', 'ai_knowledge_bases', 'chat_templates'];
+
+function assignDefaultWorkspace() {
+  const pending = WORKSPACE_TABLES.some((table) => db.prepare(`SELECT 1 FROM ${table} WHERE workspace_id IS NULL LIMIT 1`).get());
+  if (!pending) return 0;
+
+  let assigned = 0;
+  db.transaction(() => {
+    let workspace = db.prepare('SELECT id FROM workspaces ORDER BY created_at ASC, rowid ASC LIMIT 1').get();
+    if (!workspace) {
+      const now = Date.now();
+      const name = String(process.env.DEFAULT_WORKSPACE_NAME || '').trim().slice(0, 80) || 'Workspace utama';
+      workspace = { id: `ws_${crypto.randomUUID()}` };
+      db.prepare("INSERT INTO workspaces (id, name, status, created_at, updated_at) VALUES (?, ?, 'active', ?, ?)")
+        .run(workspace.id, name, now, now);
+      console.log(`[migrate] created default workspace "${name}" (${workspace.id})`);
+    }
+    db.prepare(
+      "UPDATE users SET platform_role = 'owner' WHERE workspace_id IS NULL AND role = 'admin' AND (platform_role IS NULL OR platform_role = '')"
+    ).run();
+    for (const table of WORKSPACE_TABLES) {
+      assigned += db.prepare(`UPDATE ${table} SET workspace_id = ? WHERE workspace_id IS NULL`).run(workspace.id).changes;
+    }
+  })();
+  console.log(`[migrate] assigned ${assigned} row(s) without a workspace to the default workspace`);
+  return assigned;
+}
+
 function runMigrations() {
   const summary = {};
   summary.devices = migrateDevices();
@@ -426,6 +459,7 @@ function runMigrations() {
   summary.chats = chatCaches.chats;
   summary.messages = chatCaches.messages;
   summary.users = seedAdminUser();
+  summary.workspaceAssignments = assignDefaultWorkspace();
 
   const anyMigrated = Object.values(summary).some((n) => n > 0);
   if (anyMigrated) {
@@ -436,5 +470,6 @@ function runMigrations() {
 }
 
 module.exports = {
-  runMigrations
+  runMigrations,
+  assignDefaultWorkspace
 };

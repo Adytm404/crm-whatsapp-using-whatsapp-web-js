@@ -46,6 +46,7 @@ const STATUS_LABEL = {
 const Sidebar = ({ devices = [], isMobile, isOpen, onClose, isCollapsed, onToggleCollapse }) => {
   const navigate = useNavigate();
   const user = getCurrentUser();
+  const workspaceName = user?.workspace?.name || '';
   const connected = devices.filter((d) => d.status === 'connected').length;
 
   const handleLogout = () => {
@@ -67,7 +68,10 @@ const Sidebar = ({ devices = [], isMobile, isOpen, onClose, isCollapsed, onToggl
         {!isCollapsed && (
           <NavLink to="/dashboard" className="z-side__logo">
             <span className="z-side__mark"><BsChatDotsFill /></span>
-            Zenhosta CRM
+            <span className="z-side__who">
+              Zenhosta CRM
+              {workspaceName && <span className="z-side__role z-side__workspace" title={workspaceName}>{workspaceName}</span>}
+            </span>
           </NavLink>
         )}
         {isMobile ? (

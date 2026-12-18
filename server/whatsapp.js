@@ -7,15 +7,17 @@
 // messages are cached in per-device Maps and written through to SQLite.
 const path = require('path');
 const fs = require('fs');
-const { db, jsonStringify, jsonParse, toInt, fromInt } = require('./db');
+const { db, jsonStringify, jsonParse, toInt, fromInt, DATA_DIR } = require('./db');
 const { findMatchingAutoResponder, recordAutoResponse } = require('./autoResponder');
 const { findMatchingAiChatbot, generateAiReply } = require('./aiChatbots');
 const { extractDigits, formatPhoneNumber } = require('./phoneNumbers');
 const cloud = require('./whatsappCloud');
+const { emitToWorkspace, listWorkspaces } = require('./tenancy');
 
 let io = null;
 
-// deviceId -> { id, name, status, info, credentials, messagesStore, chatsStore, dirtyChats, dirtyMessages }
+// deviceId -> { id, name, workspaceId, status, info, credentials, messagesStore, chatsStore, dirtyChats, dirtyMessages }
+// Every socket event about a device goes only to its workspace's room (see tenancy.js).
 const devices = new Map();
 
 const SERVICE_WINDOW_SECONDS = 24 * 60 * 60;
@@ -23,15 +25,15 @@ const MEDIA_DIR = path.join(__dirname, 'media');
 const UPLOADS_DIR = path.join(__dirname, 'uploads');
 const persistTimers = new Map();
 
-for (const dir of [path.join(__dirname, 'data'), MEDIA_DIR, UPLOADS_DIR]) {
+for (const dir of [DATA_DIR, MEDIA_DIR, UPLOADS_DIR]) {
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
 }
 
 const selectDevicesStmt = db.prepare(`
-  SELECT id, name, created_at, phone_number_id, waba_id, access_token, connection_type, phone_info_json, connected_at
+  SELECT id, name, workspace_id, created_at, phone_number_id, waba_id, access_token, connection_type, phone_info_json, connected_at
   FROM devices ORDER BY created_at ASC
 `);
-const insertDeviceStmt = db.prepare('INSERT OR IGNORE INTO devices (id, name, created_at) VALUES (?, ?, ?)');
+const insertDeviceStmt = db.prepare('INSERT OR IGNORE INTO devices (id, name, created_at, workspace_id) VALUES (?, ?, ?, ?)');
 const deleteDeviceStmt = db.prepare('DELETE FROM devices WHERE id = ?');
 const updateCredentialsStmt = db.prepare(`
   UPDATE devices SET phone_number_id = ?, waba_id = ?, access_token = ?, connection_type = ?, phone_info_json = ?, connected_at = ?
@@ -276,6 +278,7 @@ function publicState(d) {
   return {
     id: d.id,
     name: d.name,
+    workspaceId: d.workspaceId || null,
     status: d.status,
     info: d.info,
     error: d.error || null,
@@ -311,11 +314,22 @@ function buildInfo(credentials, phoneInfo) {
   };
 }
 
+// Socket events for one device reach only that device's workspace.
+function emitForDevice(device, event, payload) {
+  if (io && device) emitToWorkspace(io, device.workspaceId, event, payload);
+}
+
+// Each workspace gets only its own device list.
+function emitDeviceList(workspaceId) {
+  if (io && workspaceId) emitToWorkspace(io, workspaceId, 'device_list_updated', getAllDevicesState(workspaceId));
+}
+
 function emitDeviceStatus(id) {
   if (!io) return;
   const d = devices.get(id);
-  if (d) io.emit('device_status', { deviceId: id, state: publicState(d) });
-  io.emit('device_list_updated', getAllDevicesState());
+  if (!d) return;
+  emitForDevice(d, 'device_status', { deviceId: id, state: publicState(d) });
+  emitDeviceList(d.workspaceId);
 }
 
 function createDeviceInstance(row) {
@@ -326,6 +340,7 @@ function createDeviceInstance(row) {
   const device = {
     id: row.id,
     name: row.name,
+    workspaceId: row.workspace_id || null,
     // disconnected | connecting | connected | auth_failure
     status: credentials ? 'connecting' : 'disconnected',
     info: buildInfo(credentials, jsonParse(row.phone_info_json, null)),
@@ -377,8 +392,10 @@ function getWhatsAppState(id) {
   return d ? publicState(d) : null;
 }
 
-function getAllDevicesState() {
-  return Array.from(devices.values()).map(publicState);
+// Pass a workspace id to get only that workspace's numbers (what every API caller should do).
+function getAllDevicesState(workspaceId) {
+  const list = Array.from(devices.values());
+  return (workspaceId ? list.filter((d) => d.workspaceId === workspaceId) : list).map(publicState);
 }
 
 function getMessagesStore(id) {
@@ -410,6 +427,7 @@ async function refreshDevicesFromDatabase() {
     const existing = devices.get(row.id);
     if (existing) {
       existing.name = row.name;
+      existing.workspaceId = row.workspace_id || null;
       existing.credentials = rowToCredentials(row);
       const { chatsStore, messagesStore } = loadPersistedStores(row.id);
       existing.chatsStore = chatsStore;
@@ -420,24 +438,25 @@ async function refreshDevicesFromDatabase() {
     } else {
       createDeviceInstance(row);
     }
-    if (io) {
-      const device = devices.get(row.id);
-      io.emit('chats_loaded', { deviceId: row.id, chats: Array.from(device.chatsStore.values()) });
-    }
+    const device = devices.get(row.id);
+    emitForDevice(device, 'chats_loaded', { deviceId: row.id, chats: Array.from(device.chatsStore.values()) });
   }
 
-  if (io) io.emit('device_list_updated', getAllDevicesState());
+  // A restore can move numbers between workspaces or drop them: refresh every list.
+  for (const workspace of listWorkspaces()) emitDeviceList(workspace.id);
 }
 
-function createDevice(id, name) {
-  insertDeviceStmt.run(id, name, Date.now());
+function createDevice(id, name, workspaceId) {
+  if (!workspaceId) throw new WhatsAppError('workspaceId is required', 'VALIDATION');
+  insertDeviceStmt.run(id, name, Date.now(), workspaceId);
   const row = selectDevicesStmt.all().find((r) => r.id === id);
-  const device = createDeviceInstance(row || { id, name });
-  if (io) io.emit('device_list_updated', getAllDevicesState());
+  const device = createDeviceInstance(row || { id, name, workspace_id: workspaceId });
+  emitDeviceList(workspaceId);
   return device;
 }
 
 async function deleteDevice(id) {
+  const workspaceId = devices.get(id)?.workspaceId || null;
   try {
     await disconnectClient(id, { keepHistory: false });
   } catch (e) {
@@ -446,7 +465,7 @@ async function deleteDevice(id) {
   devices.delete(id);
   clearPersistedStores(id);
   deleteDeviceStmt.run(id);
-  if (io) io.emit('device_list_updated', getAllDevicesState());
+  emitDeviceList(workspaceId);
 }
 
 // ---------- Connecting numbers ----------
@@ -678,7 +697,7 @@ function clearUnread(deviceId, chatId) {
   if (!chat || !chat.unreadCount) return chat || null;
   chat.unreadCount = 0;
   markDirty(device, { chatId });
-  if (io) io.emit('chat_updated', { deviceId, chat });
+  emitForDevice(device, 'chat_updated', { deviceId, chat });
   return chat;
 }
 
@@ -718,10 +737,8 @@ function touchChat(device, chat, message, { historical = false } = {}) {
     chat.unreadCount = 0;
   }
   markDirty(device, { chatId: chat.id, message });
-  if (io) {
-    io.emit('new_message', { deviceId: device.id, message });
-    io.emit('chat_updated', { deviceId: device.id, chat });
-  }
+  emitForDevice(device, 'new_message', { deviceId: device.id, message });
+  emitForDevice(device, 'chat_updated', { deviceId: device.id, chat });
 }
 
 // ---------- Outbound ----------
@@ -1004,9 +1021,7 @@ function handleStatus(device, status) {
     message.error = { code: err.code || null, title: err.title || null, message: err.message || err.error_data?.details || null };
   }
   markDirty(device, { message });
-  if (io) {
-    io.emit('message_ack', { deviceId: device.id, chatId: resolvedChatId, messageId: message.id, ack, error: message.error || null });
-  }
+  emitForDevice(device, 'message_ack', { deviceId: device.id, chatId: resolvedChatId, messageId: message.id, ack, error: message.error || null });
   for (const listener of statusListeners) {
     try { listener({ deviceId: device.id, messageId: message.id, ack, error: message.error || null }); } catch (e) { console.warn('[whatsapp] status listener failed:', e.message); }
   }
@@ -1057,7 +1072,13 @@ async function handleWebhookPayload(payload) {
         const device = findDeviceByPhoneNumberId(value.metadata?.phone_number_id);
         if (device) await handleCoexistenceSync(device, field, value);
       } else if (field === 'message_template_status_update' || field === 'message_template_quality_update') {
-        if (io) io.emit('wa_template_updated', { wabaId, event: value.event || null, name: value.message_template_name || null });
+        // Only the workspaces that have a number on this WABA hear about its templates.
+        const workspaceIds = new Set(Array.from(devices.values())
+          .filter((d) => d.credentials?.wabaId === wabaId && d.workspaceId)
+          .map((d) => d.workspaceId));
+        for (const workspaceId of workspaceIds) {
+          if (io) emitToWorkspace(io, workspaceId, 'wa_template_updated', { wabaId, event: value.event || null, name: value.message_template_name || null });
+        }
       } else if (field === 'phone_number_quality_update' || field === 'phone_number_name_update' || field === 'account_update') {
         for (const device of devices.values()) {
           if (device.credentials?.wabaId === wabaId) verifyDevice(device.id).catch(() => {});
@@ -1098,7 +1119,7 @@ async function handleCoexistenceSync(device, field, value) {
       }
       markDirty(device, { chatId: chat.id });
     }
-    if (io) io.emit('chats_loaded', { deviceId: device.id, chats: Array.from(device.chatsStore.values()) });
+    emitForDevice(device, 'chats_loaded', { deviceId: device.id, chats: Array.from(device.chatsStore.values()) });
     return;
   }
   // history: chunks of threads, each thread = one contact
@@ -1116,7 +1137,7 @@ async function handleCoexistenceSync(device, field, value) {
       }
     }
   }
-  if (io) io.emit('chats_loaded', { deviceId: device.id, chats: Array.from(device.chatsStore.values()) });
+  emitForDevice(device, 'chats_loaded', { deviceId: device.id, chats: Array.from(device.chatsStore.values()) });
 }
 
 // ---------- Team workflow: assignment, bot hand-off, marketing opt-out ----------
@@ -1135,7 +1156,7 @@ function getChatForUpdate(deviceId, chatId) {
 
 function saveChatChange(device, chat) {
   markDirty(device, { chatId: chat.id });
-  if (io) io.emit('chat_updated', { deviceId: device.id, chat });
+  emitForDevice(device, 'chat_updated', { deviceId: device.id, chat });
   return chat;
 }
 

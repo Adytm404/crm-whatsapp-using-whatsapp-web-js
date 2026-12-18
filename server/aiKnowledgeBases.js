@@ -1,10 +1,11 @@
 const { db, jsonStringify, jsonParse } = require('./db');
 
-const selectAllStmt = db.prepare('SELECT * FROM ai_knowledge_bases ORDER BY updated_at DESC');
+// Knowledge bases belong to a workspace (workspace_id).
+const selectByWorkspaceStmt = db.prepare('SELECT * FROM ai_knowledge_bases WHERE workspace_id = ? ORDER BY updated_at DESC');
 const selectByIdStmt = db.prepare('SELECT * FROM ai_knowledge_bases WHERE id = ?');
 const insertStmt = db.prepare(`
-  INSERT INTO ai_knowledge_bases (id, name, items_json, created_at, updated_at)
-  VALUES (?, ?, ?, ?, ?)
+  INSERT INTO ai_knowledge_bases (id, name, items_json, created_at, updated_at, workspace_id)
+  VALUES (?, ?, ?, ?, ?, ?)
 `);
 const updateStmt = db.prepare(`
   UPDATE ai_knowledge_bases SET name = ?, items_json = ?, updated_at = ? WHERE id = ?
@@ -17,6 +18,7 @@ function rowToKnowledgeBase(row) {
     id: row.id,
     name: row.name || '',
     items: jsonParse(row.items_json, []),
+    workspaceId: row.workspace_id || null,
     createdAt: row.created_at,
     updatedAt: row.updated_at
   };
@@ -56,29 +58,35 @@ function validateKnowledgeBaseInput(input, existingKnowledgeBase = null) {
   };
 }
 
-function getAiKnowledgeBases() {
-  return selectAllStmt.all().map(rowToKnowledgeBase);
+function getAiKnowledgeBases(workspaceId) {
+  if (!workspaceId) return [];
+  return selectByWorkspaceStmt.all(workspaceId).map(rowToKnowledgeBase);
 }
 
-function getAiKnowledgeBaseById(id) {
-  return rowToKnowledgeBase(selectByIdStmt.get(id));
+// Without workspaceId: any workspace (used when a chatbot replies). With it: only that workspace.
+function getAiKnowledgeBaseById(id, workspaceId = null) {
+  const knowledgeBase = rowToKnowledgeBase(selectByIdStmt.get(id));
+  if (!knowledgeBase || (workspaceId && knowledgeBase.workspaceId !== workspaceId)) return null;
+  return knowledgeBase;
 }
 
-function createAiKnowledgeBase(input) {
+function createAiKnowledgeBase(input, workspaceId) {
+  if (!workspaceId) throw new Error('workspaceId is required');
   const knowledgeBase = validateKnowledgeBaseInput(input);
   insertStmt.run(
     knowledgeBase.id,
     knowledgeBase.name,
     jsonStringify(knowledgeBase.items),
     knowledgeBase.createdAt,
-    knowledgeBase.updatedAt
+    knowledgeBase.updatedAt,
+    workspaceId
   );
-  return knowledgeBase;
+  return { ...knowledgeBase, workspaceId };
 }
 
-function updateAiKnowledgeBase(id, input) {
+function updateAiKnowledgeBase(id, input, workspaceId) {
   const existingRow = selectByIdStmt.get(id);
-  if (!existingRow) {
+  if (!existingRow || existingRow.workspace_id !== workspaceId) {
     throw new Error('AI knowledge base not found');
   }
 
@@ -90,10 +98,14 @@ function updateAiKnowledgeBase(id, input) {
     updatedKnowledgeBase.updatedAt,
     id
   );
-  return updatedKnowledgeBase;
+  return { ...updatedKnowledgeBase, workspaceId };
 }
 
-function deleteAiKnowledgeBase(id) {
+function deleteAiKnowledgeBase(id, workspaceId) {
+  const existingRow = selectByIdStmt.get(id);
+  if (!existingRow || existingRow.workspace_id !== workspaceId) {
+    throw new Error('AI knowledge base not found');
+  }
   const info = deleteStmt.run(id);
   if (info.changes === 0) {
     throw new Error('AI knowledge base not found');

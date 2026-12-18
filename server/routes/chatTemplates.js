@@ -5,12 +5,13 @@ const {
   updateChatTemplate,
   deleteChatTemplate
 } = require('../chatTemplates');
-const { getAllDevicesState } = require('../whatsapp');
+const { listWorkspaceDeviceIds } = require('../tenancy');
 
 const router = express.Router();
 
-function getDeviceIds() {
-  return getAllDevicesState().map((device) => device.id);
+// A quick reply may only be assigned to numbers of the caller's workspace.
+function getDeviceIds(req) {
+  return listWorkspaceDeviceIds(req.user.workspaceId);
 }
 
 function parseDeviceIds(value) {
@@ -31,7 +32,7 @@ function parseDeviceIds(value) {
 }
 
 router.get('/', (req, res) => {
-  res.json(getChatTemplates(req.query.deviceId || null));
+  res.json(getChatTemplates(req.user.workspaceId, req.query.deviceId || null));
 });
 
 router.post('/', (req, res) => {
@@ -41,7 +42,7 @@ router.post('/', (req, res) => {
       shortcut: req.body.shortcut,
       content: req.body.content,
       deviceIds: parseDeviceIds(req.body.deviceIds)
-    }, getDeviceIds());
+    }, getDeviceIds(req), req.user.workspaceId);
     res.json(template);
   } catch (error) {
     res.status(400).json({ error: error.message });
@@ -55,7 +56,7 @@ router.put('/:id', (req, res) => {
       shortcut: req.body.shortcut,
       content: req.body.content,
       deviceIds: parseDeviceIds(req.body.deviceIds)
-    }, getDeviceIds());
+    }, getDeviceIds(req), req.user.workspaceId);
     res.json(template);
   } catch (error) {
     const status = error.message === 'Chat template not found' ? 404 : 400;
@@ -65,7 +66,7 @@ router.put('/:id', (req, res) => {
 
 router.delete('/:id', (req, res) => {
   try {
-    deleteChatTemplate(req.params.id);
+    deleteChatTemplate(req.params.id, req.user.workspaceId);
     res.json({ success: true });
   } catch (error) {
     const status = error.message === 'Chat template not found' ? 404 : 400;

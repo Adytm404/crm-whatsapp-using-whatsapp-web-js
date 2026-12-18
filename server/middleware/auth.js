@@ -1,4 +1,5 @@
 const { verifyToken, findUserById, publicUser } = require('../auth');
+const { getWorkspace, publicWorkspace } = require('../tenancy');
 
 function extractToken(req) {
   const header = req.headers.authorization || req.headers.Authorization;
@@ -8,20 +9,27 @@ function extractToken(req) {
   return token.trim();
 }
 
-function requireAuth(req, res, next) {
-  const token = extractToken(req);
-  if (!token) {
-    return res.status(401).json({ error: 'Authentication required' });
-  }
+// Loads the user and their workspace fresh from the DB on every request/handshake,
+// so role changes, deletions and workspace suspension apply immediately.
+// Returns { user, workspace } or { error, code }.
+function loadAuthContext(token) {
+  if (!token) return { error: 'Authentication required', code: 'AUTH_REQUIRED' };
   const payload = verifyToken(token);
-  if (!payload?.sub) {
-    return res.status(401).json({ error: 'Invalid or expired token' });
-  }
-  const user = findUserById(payload.sub);
-  if (!user) {
-    return res.status(401).json({ error: 'User no longer exists' });
-  }
-  req.user = publicUser(user);
+  if (!payload?.sub) return { error: 'Invalid or expired token', code: 'INVALID_TOKEN' };
+  const row = findUserById(payload.sub);
+  if (!row) return { error: 'User no longer exists', code: 'USER_MISSING' };
+  const workspace = getWorkspace(row.workspace_id);
+  if (!workspace) return { error: 'Workspace not found', code: 'WORKSPACE_MISSING' };
+  if (workspace.status === 'closed') return { error: 'This workspace has been closed', code: 'WORKSPACE_CLOSED' };
+  const { id, email, name, role, workspaceId, platformRole } = publicUser(row);
+  return { user: { id, email, name, role, workspaceId, platformRole }, workspace: publicWorkspace(workspace) };
+}
+
+function requireAuth(req, res, next) {
+  const context = loadAuthContext(extractToken(req));
+  if (context.error) return res.status(401).json({ error: context.error, code: context.code });
+  req.user = context.user;
+  req.workspace = context.workspace;
   next();
 }
 
@@ -30,17 +38,15 @@ function socketAuth(socket, next) {
     || (typeof socket.handshake?.headers?.authorization === 'string'
       ? socket.handshake.headers.authorization.replace(/^Bearer\s+/i, '')
       : null);
-  if (!token) return next(new Error('Authentication required'));
-  const payload = verifyToken(token);
-  if (!payload?.sub) return next(new Error('Invalid or expired token'));
-  const user = findUserById(payload.sub);
-  if (!user) return next(new Error('User no longer exists'));
-  socket.user = publicUser(user);
+  const context = loadAuthContext(token);
+  if (context.error) return next(new Error(context.error));
+  socket.user = context.user;
+  socket.workspace = context.workspace;
   next();
 }
 
-// Use after requireAuth. Agents work the inbox; admins manage numbers, Meta and
-// AI credentials, backups and users.
+// Use after requireAuth. Admin of the user's own workspace: manages its numbers,
+// users, automations. Agents work the inbox.
 function requireAdmin(req, res, next) {
   if (req.user?.role !== 'admin') {
     return res.status(403).json({ error: 'Only admins can do this', code: 'ADMIN_ONLY' });
@@ -48,4 +54,24 @@ function requireAdmin(req, res, next) {
   next();
 }
 
-module.exports = { requireAuth, socketAuth, requireAdmin };
+// Use after requireAuth. Platform staff (the operator of this server), independent
+// of the workspace role: Meta app + AI credentials, backups of the whole DB.
+function requirePlatformRole(...roles) {
+  return (req, res, next) => {
+    if (!req.user?.platformRole || !roles.includes(req.user.platformRole)) {
+      return res.status(403).json({ error: 'Only the platform operator can do this', code: 'PLATFORM_ONLY' });
+    }
+    next();
+  };
+}
+
+// Use after requireAuth on routes that send messages or connect numbers. A
+// suspended workspace can still sign in and read its data.
+function requireActiveWorkspace(req, res, next) {
+  if (req.workspace?.status === 'suspended') {
+    return res.status(423).json({ error: 'This workspace is suspended. Contact support to reactivate it.', code: 'WORKSPACE_SUSPENDED' });
+  }
+  next();
+}
+
+module.exports = { requireAuth, socketAuth, requireAdmin, requirePlatformRole, requireActiveWorkspace, loadAuthContext };

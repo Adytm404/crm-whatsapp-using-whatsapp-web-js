@@ -30,7 +30,10 @@ const waSettingsRouter = require('./routes/waSettings');
 const waTemplatesRouter = require('./routes/waTemplates');
 const whatsappWebhookRouter = require('./routes/whatsappWebhook');
 const { mountLegalPages } = require('./legalPages');
-const { requireAuth, socketAuth, requireAdmin } = require('./middleware/auth');
+const { requireAuth, socketAuth, requirePlatformRole } = require('./middleware/auth');
+const { getPublicWaSettings } = require('./waSettings');
+const { getAiSettings } = require('./aiSettings');
+const { workspaceRoom, PLATFORM_ROOM } = require('./tenancy');
 const usersRouter = require('./routes/users');
 const { startScheduler } = require('./pipelineScheduler');
 const { startBackupScheduler } = require('./backupManager');
@@ -104,12 +107,23 @@ app.use('/api/customers', requireAuth, customersRouter);
 app.use('/api/pipelines', requireAuth, pipelineRouter);
 app.use('/api/auto-responders', requireAuth, autoResponderRouter);
 app.use('/api/chat-templates', requireAuth, chatTemplatesRouter);
-app.use('/api/ai-settings', requireAuth, requireAdmin, aiSettingsRouter);
+// Schedule timezone for auto responder / AI chatbot pages; no credentials.
+app.get('/api/ai-settings/public', requireAuth, (req, res) => {
+  const { timezone, apiKey, model } = getAiSettings();
+  res.json({ timezone, configured: Boolean(apiKey && model) });
+});
+// Platform-wide credentials and whole-DB backups: the platform owner only.
+app.use('/api/ai-settings', requireAuth, requirePlatformRole('owner'), aiSettingsRouter);
 app.use('/api/ai-chatbots', requireAuth, aiChatbotsRouter);
 app.use('/api/ai-knowledge-bases', requireAuth, aiKnowledgeBasesRouter);
 app.use('/api/pipeline-scheduler', requireAuth, pipelineSchedulerRouter);
-app.use('/api/backups', requireAuth, requireAdmin, backupsRouter);
-app.use('/api/whatsapp-settings', requireAuth, requireAdmin, waSettingsRouter);
+app.use('/api/backups', requireAuth, requirePlatformRole('owner'), backupsRouter);
+// What the browser needs to run Embedded Signup — no secrets, any signed-in user.
+app.get('/api/wa-settings/public', requireAuth, (req, res) => {
+  const { appId, embeddedSignupConfigId, graphApiVersion, embeddedSignupReady } = getPublicWaSettings();
+  res.json({ appId, embeddedSignupConfigId, graphApiVersion, embeddedSignupReady });
+});
+app.use('/api/whatsapp-settings', requireAuth, requirePlatformRole('owner'), waSettingsRouter);
 app.use('/api/users', requireAuth, usersRouter);
 app.use('/api/wa-templates', requireAuth, waTemplatesRouter);
 
@@ -135,9 +149,13 @@ io.use(socketAuth);
 io.on('connection', (socket) => {
   console.log('Client connected:', socket.id);
 
+  // Every event is emitted to a workspace room (see tenancy.js), never to everyone.
+  const { workspaceId, platformRole } = socket.user;
+  socket.join(workspaceRoom(workspaceId));
+  if (platformRole === 'owner') socket.join(PLATFORM_ROOM);
+
   // Send current device list status
-  const devices = getAllDevicesState();
-  socket.emit('device_list_updated', devices);
+  socket.emit('device_list_updated', getAllDevicesState(workspaceId));
 
   socket.on('disconnect', () => {
     console.log('Client disconnected:', socket.id);
@@ -152,9 +170,13 @@ initBroadcasts(io);
 startScheduler(io);
 startBackupScheduler();
 
-const PORT = process.env.PORT || 3001;
-server.listen(PORT, () => {
-  console.log(`Server running on port ${PORT}`);
+// PORT=0 picks a free port (used by scripts/smoke-tenancy.js).
+const PORT = String(process.env.PORT ?? '').trim() !== '' ? Number(process.env.PORT) : 3001;
+const ready = new Promise((resolve) => {
+  server.listen(PORT, () => {
+    console.log(`Server running on port ${server.address().port}`);
+    resolve(server.address().port);
+  });
 });
 
 // Graceful shutdown — flush pending chat/message writes to SQLite first.
@@ -174,3 +196,5 @@ async function gracefulShutdown(signal) {
 }
 process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+
+module.exports = { app, server, io, ready };

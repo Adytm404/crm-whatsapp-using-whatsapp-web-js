@@ -1,6 +1,7 @@
 const express = require('express');
 const { db, jsonParse } = require('../db');
 const { normalizeAnyPhoneCandidate, formatPhoneNumber } = require('../phoneNumbers');
+const { scopedDeviceId } = require('../tenancy');
 
 const router = express.Router();
 const DEFAULT_LIMIT = 20;
@@ -110,12 +111,9 @@ function hydrateCustomerPhone(row) {
 
 router.get('/export', async (req, res) => {
   try {
-    const deviceId = req.query.deviceId;
+    const deviceId = scopedDeviceId(req, res, req.query.deviceId);
+    if (!deviceId) return;
     const q = normalizeQuery(req.query.q);
-
-    if (!deviceId) {
-      return res.status(400).json({ error: 'deviceId is required' });
-    }
 
     const filterParams = buildFilterParams(deviceId, q);
     const rows = selectCustomersForExportStmt.all(...filterParams);
@@ -141,14 +139,11 @@ router.get('/export', async (req, res) => {
 
 router.get('/', async (req, res) => {
   try {
-    const deviceId = req.query.deviceId;
+    const deviceId = scopedDeviceId(req, res, req.query.deviceId);
+    if (!deviceId) return;
     const q = normalizeQuery(req.query.q);
     const limit = normalizeLimit(req.query.limit);
     const page = normalizePage(req.query.page);
-
-    if (!deviceId) {
-      return res.status(400).json({ error: 'deviceId is required' });
-    }
 
     const filterParams = buildFilterParams(deviceId, q);
     const total = Number(countCustomersStmt.get(...filterParams)?.total) || 0;

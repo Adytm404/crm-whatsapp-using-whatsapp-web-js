@@ -1,12 +1,18 @@
 const express = require('express');
 const { getChatsStore, persistDeviceStores } = require('../whatsapp');
 const { DEFAULT_STAGES, getPipelines, createPipeline, updatePipeline, findPipeline } = require('../pipelines');
+const { scopedDeviceId, emitToDevice } = require('../tenancy');
 
 const router = express.Router();
 
 function getDeviceId(req) {
-  return req.query.deviceId || req.body.deviceId;
+  return req.query.deviceId || req.body?.deviceId;
 }
+
+// Every pipeline route works on one number: it must be in the caller's workspace.
+router.use((req, res, next) => {
+  if (scopedDeviceId(req, res, getDeviceId(req))) next();
+});
 
 function buildPipelineSummary(pipeline, chats) {
   const assignedChats = chats.filter((chat) => chat.pipeline?.pipelineId === pipeline.id);
@@ -155,10 +161,8 @@ router.patch('/assign', (req, res) => {
     persistDeviceStores(deviceId);
 
     const io = req.app.get('io');
-    if (io) {
-      io.emit('chat_updated', { deviceId, chat: updatedChat });
-      io.emit('pipeline_updated', { deviceId, chat: updatedChat, pipelineId: nextPipeline?.pipelineId || null });
-    }
+    emitToDevice(io, deviceId, 'chat_updated', { deviceId, chat: updatedChat });
+    emitToDevice(io, deviceId, 'pipeline_updated', { deviceId, chat: updatedChat, pipelineId: nextPipeline?.pipelineId || null });
 
     res.json(updatedChat);
   } catch (error) {

@@ -3,44 +3,54 @@ const { Worker } = require('worker_threads');
 const { getAllDevicesState, getChatsStore, getMessagesStore, persistDeviceStores } = require('./whatsapp');
 const { getPipelines, findPipeline } = require('./pipelines');
 const { getAiSettings } = require('./aiSettings');
+const { emitToWorkspace, getDeviceWorkspaceId, listWorkspaces } = require('./tenancy');
 
 const INTERVAL_MS = 60 * 60 * 1000; // 1 hour
 const MAX_CHATS_PER_DEVICE = Number(process.env.PIPELINE_MAX_CHATS) || 200;
 const WORKER_PATH = path.join(__dirname, 'pipelineWorker.js');
 
+// One run at a time across the server (the LLM key is platform-wide), but every
+// workspace only sees its own part of it: whether its numbers are in the
+// current run, its own progress and its own last result.
 const state = {
   isRunning: false,
-  lastRunAt: null,
   nextRunAt: null,
-  lastResult: null,
   currentProgress: null,
-  runId: 0
+  runId: 0,
+  runWorkspaces: new Set(),
+  byWorkspace: new Map() // workspaceId -> { lastRunAt, lastResult }
 };
 
 let io = null;
 let intervalHandle = null;
 const activeWorkers = new Map(); // runId -> Worker
 
-function emitStatus() {
-  if (!io) return;
-  io.emit('pipeline_scheduler_update', {
-    isRunning: state.isRunning,
-    lastRunAt: state.lastRunAt,
-    nextRunAt: state.nextRunAt,
-    lastResult: state.lastResult,
-    currentProgress: state.currentProgress
-  });
-}
-
-function getStatus() {
+function getStatus(workspaceId) {
+  const own = state.byWorkspace.get(workspaceId) || {};
+  const progressWs = state.currentProgress ? getDeviceWorkspaceId(state.currentProgress.deviceId) : null;
   return {
-    isRunning: state.isRunning,
-    lastRunAt: state.lastRunAt,
+    isRunning: state.isRunning && state.runWorkspaces.has(workspaceId),
+    lastRunAt: own.lastRunAt || null,
     nextRunAt: state.nextRunAt,
-    lastResult: state.lastResult,
-    currentProgress: state.currentProgress,
+    lastResult: own.lastResult || null,
+    currentProgress: progressWs && progressWs === workspaceId ? state.currentProgress : null,
     intervalMs: INTERVAL_MS
   };
+}
+
+// Pass the workspaces affected; omitted = every workspace (e.g. the next-run time changed).
+function emitStatus(workspaceIds) {
+  if (!io) return;
+  const targets = workspaceIds ? Array.from(workspaceIds) : listWorkspaces().map((w) => w.id);
+  for (const workspaceId of targets) {
+    if (!workspaceId) continue;
+    const { intervalMs, ...status } = getStatus(workspaceId);
+    emitToWorkspace(io, workspaceId, 'pipeline_scheduler_update', status);
+  }
+}
+
+function recordResult(workspaceId, result) {
+  state.byWorkspace.set(workspaceId, { lastRunAt: result.finishedAt, lastResult: result });
 }
 
 function collectDeviceTask(deviceId, targetPipelineId = null) {
@@ -138,10 +148,9 @@ function applyResults(deviceId, pipeline, results) {
     });
     updatedCount += 1;
 
-    if (io) {
-      io.emit('chat_updated', { deviceId, chat: chatsStore.get(result.chatId) });
-      io.emit('pipeline_updated', { deviceId, chat: chatsStore.get(result.chatId), pipelineId: pipeline.id });
-    }
+    const workspaceId = getDeviceWorkspaceId(deviceId);
+    emitToWorkspace(io, workspaceId, 'chat_updated', { deviceId, chat: chatsStore.get(result.chatId) });
+    emitToWorkspace(io, workspaceId, 'pipeline_updated', { deviceId, chat: chatsStore.get(result.chatId), pipelineId: pipeline.id });
   }
 
   if (updatedCount > 0) {
@@ -182,7 +191,7 @@ function runDeviceWorker(task, runId) {
           chatId: message.chatId,
           stageId: message.stageId
         };
-        emitStatus();
+        emitStatus([getDeviceWorkspaceId(task.deviceId)]);
       } else if (message.type === 'done') {
         summary.updated = applyResults(task.deviceId, task.pipeline, message.results);
         resolve(summary);
@@ -205,8 +214,10 @@ function runDeviceWorker(task, runId) {
   });
 }
 
+// workspaceId: limit the run to one workspace's numbers (manual trigger). The
+// hourly run covers every workspace.
 async function executeRun(options = {}) {
-  const { trigger = 'scheduled', deviceId: targetDeviceId = null, pipelineId: targetPipelineId = null } = options;
+  const { trigger = 'scheduled', deviceId: targetDeviceId = null, pipelineId: targetPipelineId = null, workspaceId = null } = options;
 
   if (state.isRunning) {
     return { skipped: true, reason: 'already running' };
@@ -216,20 +227,21 @@ async function executeRun(options = {}) {
   if (!aiSettings.apiKey || !aiSettings.model) {
     return {
       skipped: true,
-      reason: 'AI settings not configured — set API key, base URL, and model in Settings first'
+      reason: 'AI settings not configured — ask the platform operator to set the AI API key, base URL and model'
     };
   }
 
-  const runId = ++state.runId;
-  state.isRunning = true;
-  state.currentProgress = null;
-  emitStatus();
-
-  const allDevices = getAllDevicesState();
+  const allDevices = getAllDevicesState(workspaceId || undefined);
   const connectedDevices = allDevices.filter((d) => d.status === 'connected');
   const devicesToProcess = targetDeviceId
     ? connectedDevices.filter((d) => d.id === targetDeviceId)
     : connectedDevices;
+
+  const runId = ++state.runId;
+  state.isRunning = true;
+  state.currentProgress = null;
+  state.runWorkspaces = new Set(workspaceId ? [workspaceId] : allDevices.map((d) => d.workspaceId).filter(Boolean));
+  emitStatus(state.runWorkspaces);
 
   const collected = devicesToProcess.map((device) => ({
     device,
@@ -237,55 +249,55 @@ async function executeRun(options = {}) {
   }));
 
   const tasks = collected.filter((item) => item.task).map((item) => item.task);
-  const skippedReasons = collected
-    .filter((item) => !item.task)
-    .map((item) => `${item.device.name}: ${item.reason}`);
-
-  if (tasks.length === 0) {
-    state.isRunning = false;
-    state.lastRunAt = Date.now();
-    state.nextRunAt = state.lastRunAt + INTERVAL_MS;
-
-    let note;
-    if (connectedDevices.length === 0) {
-      note = 'No connected devices';
-    } else if (targetDeviceId && devicesToProcess.length === 0) {
-      note = `Device ${targetDeviceId} is not connected`;
-    } else if (skippedReasons.length > 0) {
-      note = `Nothing to classify — ${skippedReasons.join('; ')}`;
-    } else {
-      note = 'Nothing to classify';
-    }
-
-    state.lastResult = {
-      trigger,
-      finishedAt: state.lastRunAt,
-      devicesProcessed: 0,
-      totalUpdated: 0,
-      summaries: [],
-      note
-    };
-    emitStatus();
-    return state.lastResult;
-  }
-
   const summaries = await Promise.all(tasks.map((task) => runDeviceWorker(task, runId)));
-  const totalUpdated = summaries.reduce((sum, s) => sum + (s.updated || 0), 0);
 
+  const finishedAt = Date.now();
   state.isRunning = false;
   state.currentProgress = null;
-  state.lastRunAt = Date.now();
-  state.nextRunAt = state.lastRunAt + INTERVAL_MS;
-  state.lastResult = {
-    trigger,
-    finishedAt: state.lastRunAt,
-    devicesProcessed: summaries.length,
-    totalUpdated,
-    summaries,
-    note: skippedReasons.length > 0 ? `Skipped: ${skippedReasons.join('; ')}` : undefined
-  };
+  state.nextRunAt = finishedAt + INTERVAL_MS;
+
+  // Each workspace gets a result that only mentions its own numbers.
+  let callerResult = null;
+  for (const wsId of state.runWorkspaces) {
+    const wsConnected = connectedDevices.filter((d) => d.workspaceId === wsId);
+    const wsSummaries = summaries.filter((summary) => getDeviceWorkspaceId(summary.deviceId) === wsId);
+    const wsSkipped = collected
+      .filter((item) => !item.task && item.device.workspaceId === wsId)
+      .map((item) => `${item.device.name}: ${item.reason}`);
+
+    let note;
+    if (wsSummaries.length === 0) {
+      if (wsConnected.length === 0) note = 'No connected devices';
+      else if (targetDeviceId && !wsConnected.some((d) => d.id === targetDeviceId)) note = `Device ${targetDeviceId} is not connected`;
+      else if (wsSkipped.length > 0) note = `Nothing to classify — ${wsSkipped.join('; ')}`;
+      else note = 'Nothing to classify';
+    } else if (wsSkipped.length > 0) {
+      note = `Skipped: ${wsSkipped.join('; ')}`;
+    }
+
+    const result = {
+      trigger,
+      finishedAt,
+      devicesProcessed: wsSummaries.length,
+      totalUpdated: wsSummaries.reduce((sum, item) => sum + (item.updated || 0), 0),
+      summaries: wsSummaries,
+      note
+    };
+    recordResult(wsId, result);
+    if (wsId === workspaceId) callerResult = result;
+  }
+
+  // Everyone's next-run time moved; the run's workspaces also get their new results.
   emitStatus();
-  return state.lastResult;
+  state.runWorkspaces = new Set();
+  return callerResult || {
+    trigger,
+    finishedAt,
+    devicesProcessed: summaries.length,
+    totalUpdated: summaries.reduce((sum, item) => sum + (item.updated || 0), 0),
+    summaries: [],
+    note: workspaceId ? 'No connected devices' : undefined
+  };
 }
 
 function startScheduler(socketIO) {
@@ -299,6 +311,7 @@ function startScheduler(socketIO) {
     executeRun({ trigger: 'scheduled' }).catch((error) => {
       console.error('[pipelineScheduler] scheduled run failed:', error.message);
       state.isRunning = false;
+      state.runWorkspaces = new Set();
       emitStatus();
     });
   }, INTERVAL_MS);

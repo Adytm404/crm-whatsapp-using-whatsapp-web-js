@@ -8,7 +8,7 @@ import { ACCESS_LINK, CONTACT_EMAIL, useRegistrationOpen } from '../utils/public
 
 const RegisterPage = () => {
   const navigate = useNavigate();
-  const [form, setForm] = useState({ name: '', email: '', password: '', confirm: '' });
+  const [form, setForm] = useState({ businessName: '', name: '', email: '', password: '', confirm: '' });
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -23,8 +23,12 @@ const RegisterPage = () => {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
-    if (!form.name.trim() || !form.email.trim() || !form.password) {
-      setError('Nama, email, dan password wajib diisi');
+    if (!form.businessName.trim() || !form.name.trim() || !form.email.trim() || !form.password) {
+      setError('Nama bisnis, nama, email, dan password wajib diisi');
+      return;
+    }
+    if (form.businessName.trim().length > 80) {
+      setError('Nama bisnis maksimal 80 karakter');
       return;
     }
     if (form.password.length < 8) {
@@ -38,6 +42,7 @@ const RegisterPage = () => {
     setSubmitting(true);
     try {
       const res = await api.post('/auth/register', {
+        businessName: form.businessName.trim(),
         name: form.name.trim(),
         email: form.email.trim().toLowerCase(),
         password: form.password
@@ -86,6 +91,19 @@ const RegisterPage = () => {
         <p>Kelola chat WhatsApp bisnismu dari satu inbox.</p>
 
         {error && <div className="mk-alert mk-alert--error" role="alert">{error}</div>}
+
+        <div className="mk-field">
+          <label htmlFor="reg-business">Nama bisnis</label>
+          <input
+            id="reg-business"
+            className="mk-input"
+            autoComplete="organization"
+            maxLength={80}
+            required
+            value={form.businessName}
+            onChange={update('businessName')}
+          />
+        </div>
 
         <div className="mk-field">
           <label htmlFor="reg-name">Nama lengkap</label>

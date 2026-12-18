@@ -5,12 +5,13 @@ const {
   updateAiChatbot,
   deleteAiChatbot
 } = require('../aiChatbots');
-const { getAllDevicesState } = require('../whatsapp');
+const { listWorkspaceDeviceIds } = require('../tenancy');
 
 const router = express.Router();
 
-function getDeviceIds() {
-  return getAllDevicesState().map((device) => device.id);
+// Numbers of the caller's workspace: chatbots can only be read, created or moved within them.
+function getDeviceIds(req) {
+  return listWorkspaceDeviceIds(req.user.workspaceId);
 }
 
 function parseBoolean(value, defaultValue = false) {
@@ -63,12 +64,12 @@ function buildPayload(body = {}) {
 }
 
 router.get('/', (req, res) => {
-  res.json(getAiChatbots());
+  res.json(getAiChatbots(getDeviceIds(req)));
 });
 
 router.post('/', (req, res) => {
   try {
-    const chatbot = createAiChatbot(buildPayload(req.body), getDeviceIds());
+    const chatbot = createAiChatbot(buildPayload(req.body), getDeviceIds(req), { workspaceId: req.user.workspaceId });
     res.json(chatbot);
   } catch (error) {
     res.status(400).json({ error: error.message });
@@ -77,7 +78,7 @@ router.post('/', (req, res) => {
 
 router.put('/:id', (req, res) => {
   try {
-    const chatbot = updateAiChatbot(req.params.id, buildPayload(req.body), getDeviceIds());
+    const chatbot = updateAiChatbot(req.params.id, buildPayload(req.body), getDeviceIds(req), { workspaceId: req.user.workspaceId });
     res.json(chatbot);
   } catch (error) {
     const status = error.message === 'AI chatbot not found' ? 404 : 400;
@@ -87,7 +88,7 @@ router.put('/:id', (req, res) => {
 
 router.delete('/:id', (req, res) => {
   try {
-    deleteAiChatbot(req.params.id);
+    deleteAiChatbot(req.params.id, getDeviceIds(req));
     res.json({ success: true });
   } catch (error) {
     const status = error.message === 'AI chatbot not found' ? 404 : 400;

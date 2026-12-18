@@ -7,7 +7,7 @@ const {
   updateAutoResponder,
   deleteAutoResponder
 } = require('../autoResponder');
-const { getAllDevicesState } = require('../whatsapp');
+const { listWorkspaceDeviceIds } = require('../tenancy');
 
 const router = express.Router();
 
@@ -26,8 +26,9 @@ const upload = multer({
   limits: { fileSize: 64 * 1024 * 1024 }
 });
 
-function getDeviceIds() {
-  return getAllDevicesState().map((device) => device.id);
+// Numbers of the caller's workspace: rules can only be read, created or moved within them.
+function getDeviceIds(req) {
+  return listWorkspaceDeviceIds(req.user.workspaceId);
 }
 
 function parseBoolean(value, defaultValue = false) {
@@ -113,13 +114,13 @@ function attachUploadedMedia(payload, file) {
 }
 
 router.get('/', (req, res) => {
-  res.json(getAutoResponders());
+  res.json(getAutoResponders(getDeviceIds(req)));
 });
 
 router.post('/', upload.single('file'), (req, res) => {
   try {
     const payload = attachUploadedMedia(buildPayload(req), req.file);
-    const rule = createAutoResponder(payload, getDeviceIds());
+    const rule = createAutoResponder(payload, getDeviceIds(req));
     res.json(rule);
   } catch (error) {
     res.status(400).json({ error: error.message });
@@ -129,7 +130,7 @@ router.post('/', upload.single('file'), (req, res) => {
 router.put('/:id', upload.single('file'), (req, res) => {
   try {
     const payload = attachUploadedMedia(buildPayload(req), req.file);
-    const rule = updateAutoResponder(req.params.id, payload, getDeviceIds());
+    const rule = updateAutoResponder(req.params.id, payload, getDeviceIds(req));
     res.json(rule);
   } catch (error) {
     const status = error.message === 'Auto responder not found' ? 404 : 400;
@@ -139,7 +140,7 @@ router.put('/:id', upload.single('file'), (req, res) => {
 
 router.delete('/:id', (req, res) => {
   try {
-    deleteAutoResponder(req.params.id);
+    deleteAutoResponder(req.params.id, getDeviceIds(req));
     res.json({ success: true });
   } catch (error) {
     const status = error.message === 'Auto responder not found' ? 404 : 400;

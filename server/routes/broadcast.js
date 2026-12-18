@@ -10,6 +10,8 @@ const { db, jsonStringify, jsonParse } = require('../db');
 const { getChatsStore, isDeviceConnected, sendTemplateMessage, isOptedOut, onMessageStatus } = require('../whatsapp');
 const { prepareTemplate, parseParams, renderPreview } = require('../waTemplates');
 const { extractDigits } = require('../phoneNumbers');
+const { scopedDeviceId, isDeviceInWorkspace, emitToDevice } = require('../tenancy');
+const { requireActiveWorkspace } = require('../middleware/auth');
 
 const router = express.Router();
 
@@ -31,6 +33,12 @@ const progressStmt = db.prepare('UPDATE broadcasts SET sent = ?, failed = ?, ski
 const selectOneStmt = db.prepare('SELECT * FROM broadcasts WHERE id = ?');
 const selectRecentStmt = db.prepare('SELECT * FROM broadcasts ORDER BY created_at DESC LIMIT ?');
 const selectByStatusStmt = db.prepare('SELECT * FROM broadcasts WHERE status = ?');
+// Campaigns of one workspace = campaigns of its numbers.
+const selectRecentForWorkspaceStmt = db.prepare(`
+  SELECT * FROM broadcasts
+  WHERE device_id IN (SELECT id FROM devices WHERE workspace_id = ?)
+  ORDER BY created_at DESC LIMIT ?
+`);
 
 // Campaigns being sent right now (live counters); everything else comes from SQLite.
 const running = new Map();
@@ -65,11 +73,18 @@ function publicState(state) {
   return rest;
 }
 
-// Used by the dashboard: every campaign, keyed by id.
-function getActiveBroadcasts() {
+// Used by the dashboard: the workspace's campaigns, keyed by id.
+function getActiveBroadcasts(workspaceId) {
   const map = new Map();
-  for (const row of selectRecentStmt.all(1000)) map.set(row.id, rowToBroadcast(row));
+  if (!workspaceId) return map;
+  for (const row of selectRecentForWorkspaceStmt.all(workspaceId, 1000)) map.set(row.id, rowToBroadcast(row));
   return map;
+}
+
+// A campaign row only when its number belongs to the caller's workspace.
+function findWorkspaceBroadcast(req, id) {
+  const row = selectOneStmt.get(id);
+  return row && isDeviceInWorkspace(row.device_id, req.user?.workspaceId) ? row : null;
 }
 
 function save(state) {
@@ -98,7 +113,7 @@ function personalise(input, chat) {
 }
 
 function emitProgress(state, currentNumber) {
-  io?.emit('broadcast_progress', {
+  emitToDevice(io, state.deviceId, 'broadcast_progress', {
     deviceId: state.deviceId,
     broadcastId: state.id,
     sent: state.sent,
@@ -155,7 +170,7 @@ async function processBroadcast(state) {
   state.finishedAt = Date.now();
   save(state);
   running.delete(state.id);
-  io?.emit('broadcast_complete', {
+  emitToDevice(io, state.deviceId, 'broadcast_complete', {
     deviceId: state.deviceId,
     broadcastId: state.id,
     sent: state.sent,
@@ -173,7 +188,7 @@ function start(state) {
     state.finishedAt = Date.now();
     save(state);
     running.delete(state.id);
-    io?.emit('broadcast_complete', {
+    emitToDevice(io, state.deviceId, 'broadcast_complete', {
       deviceId: state.deviceId, broadcastId: state.id, sent: state.sent, failed: state.failed, total: state.total, error: error.message
     });
   });
@@ -244,10 +259,10 @@ function initBroadcasts(socketIO) {
 // POST /api/broadcast/send — multipart:
 //   numbers (JSON array), templateName, language, params (JSON), headerFile?, delayMin, delayMax (seconds),
 //   scheduledAt? (ISO time or ms) — omit to send now
-router.post('/send', upload.single('headerFile'), async (req, res) => {
+router.post('/send', requireActiveWorkspace, upload.single('headerFile'), async (req, res) => {
   try {
-    const deviceId = req.query.deviceId || req.body.deviceId;
-    if (!deviceId) return res.status(400).json({ error: 'deviceId is required' });
+    const deviceId = scopedDeviceId(req, res, req.query.deviceId || req.body?.deviceId);
+    if (!deviceId) return;
     if (!isDeviceConnected(deviceId)) return res.status(400).json({ error: 'WhatsApp number is not connected' });
 
     let numberList;
@@ -273,7 +288,8 @@ router.post('/send', upload.single('headerFile'), async (req, res) => {
     const num = (v, fallback) => (Number.isFinite(parseFloat(v)) ? parseFloat(v) : fallback);
     const delayMin = Math.max(0, num(req.body.delayMin, 1));
     const delayMax = Math.max(delayMin, num(req.body.delayMax, delayMin));
-    const id = Date.now().toString();
+    // Random tail: campaigns from different workspaces can start in the same millisecond.
+    const id = `${Date.now()}${Math.floor(Math.random() * 1000).toString().padStart(3, '0')}`;
     const status = scheduledAt && scheduledAt > Date.now() ? 'scheduled' : 'queued';
     insertStmt.run(
       id, deviceId, prepared.template.name, prepared.template.language, req.user?.id || null, numberList.length, status,
@@ -292,7 +308,7 @@ router.post('/send', upload.single('headerFile'), async (req, res) => {
 
 // POST /api/broadcast/:id/cancel — only for scheduled campaigns
 router.post('/:id/cancel', (req, res) => {
-  const row = selectOneStmt.get(req.params.id);
+  const row = findWorkspaceBroadcast(req, req.params.id);
   if (!row) return res.status(404).json({ error: 'Broadcast not found' });
   if (row.status !== 'scheduled') return res.status(400).json({ error: 'Only scheduled broadcasts can be cancelled' });
   progressStmt.run(0, 0, 0, 'cancelled', '[]', Date.now(), row.id);
@@ -302,8 +318,8 @@ router.post('/:id/cancel', (req, res) => {
 // GET /api/broadcast/import-session — phone numbers of every 1:1 chat this number has
 // (contacts who opted out are left out).
 router.get('/import-session', (req, res) => {
-  const deviceId = req.query.deviceId;
-  if (!deviceId) return res.status(400).json({ error: 'deviceId is required' });
+  const deviceId = scopedDeviceId(req, res, req.query.deviceId);
+  if (!deviceId) return;
   const chats = Array.from(getChatsStore(deviceId)?.values() || []);
   const direct = chats.filter((chat) => !chat.isGroup && !chat.optedOut);
   const numbers = Array.from(new Set(direct.map((chat) => extractDigits(chat.phoneNumber)).filter((d) => /^\d{8,15}$/.test(d)))).sort();
@@ -322,14 +338,14 @@ router.get('/import-session', (req, res) => {
 
 // GET /api/broadcast/status/:id
 router.get('/status/:id', (req, res) => {
-  const row = selectOneStmt.get(req.params.id);
+  const row = findWorkspaceBroadcast(req, req.params.id);
   if (!row) return res.status(404).json({ error: 'Broadcast not found' });
   res.json(rowToBroadcast(row));
 });
 
 // GET /api/broadcast/history?deviceId=
 router.get('/history', (req, res) => {
-  const list = selectRecentStmt.all(200).map(rowToBroadcast)
+  const list = selectRecentForWorkspaceStmt.all(req.user.workspaceId, 200).map(rowToBroadcast)
     .filter((b) => !req.query.deviceId || b.deviceId === req.query.deviceId)
     .map(({ results, ...rest }) => rest);
   res.json(list);

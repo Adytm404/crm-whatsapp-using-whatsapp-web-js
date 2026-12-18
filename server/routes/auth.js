@@ -10,6 +10,7 @@ const {
   registrationEnabled
 } = require('../auth');
 const { requireAuth } = require('../middleware/auth');
+const { getWorkspace, createWorkspace, deleteWorkspace, publicWorkspace } = require('../tenancy');
 
 const router = express.Router();
 
@@ -18,6 +19,13 @@ const router = express.Router();
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_MAX_FAILS = 5;
 const loginFails = new Map(); // key -> { count, first }
+
+// Login/me/register payload: the user plus their workspace and platform role.
+function sessionPayload(row) {
+  const workspace = publicWorkspace(getWorkspace(row.workspace_id));
+  const user = publicUser(row);
+  return { user: { ...user, workspace }, workspace, platformRole: user.platformRole };
+}
 
 function loginKey(req, email) {
   return `${req.ip}|${email}`;
@@ -61,8 +69,11 @@ router.post('/login', async (req, res) => {
     return res.status(401).json({ error: 'Invalid email or password' });
   }
   loginFails.delete(key);
+  const workspace = getWorkspace(user.workspace_id);
+  if (!workspace) return res.status(403).json({ error: 'Akun ini belum terhubung ke workspace. Hubungi admin.', code: 'WORKSPACE_MISSING' });
+  if (workspace.status === 'closed') return res.status(403).json({ error: 'Workspace ini sudah ditutup.', code: 'WORKSPACE_CLOSED' });
   const token = issueToken(user);
-  res.json({ token, user: publicUser(user) });
+  res.json({ token, ...sessionPayload(user) });
 });
 
 router.get('/registration', (req, res) => {
@@ -73,7 +84,14 @@ router.post('/register', async (req, res) => {
   if (!registrationEnabled()) {
     return res.status(403).json({ error: 'Pendaftaran ditutup. Minta admin membuatkan akun.' });
   }
-  const { name, email, password } = req.body || {};
+  const { name, email, password, businessName } = req.body || {};
+  const cleanBusinessName = String(businessName || '').trim();
+  if (!cleanBusinessName) {
+    return res.status(400).json({ error: 'Nama bisnis wajib diisi' });
+  }
+  if (cleanBusinessName.length > 80) {
+    return res.status(400).json({ error: 'Nama bisnis maksimal 80 karakter' });
+  }
   const normalizedEmail = String(email || '').trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
     return res.status(400).json({ error: 'Email tidak valid' });
@@ -84,13 +102,29 @@ router.post('/register', async (req, res) => {
   if (findUserByEmail(normalizedEmail)) {
     return res.status(409).json({ error: 'Email sudah terdaftar' });
   }
-  // Self-registered accounts are always agents; only an admin can promote them.
-  const user = await createUser({ email: normalizedEmail, name: String(name || '').trim().slice(0, 80), password: String(password), role: 'agent' });
-  res.status(201).json({ token: issueToken(user), user: publicUser(user) });
+  // Every sign-up is a new business: its own workspace, with this user as its admin.
+  const workspace = createWorkspace(cleanBusinessName);
+  let user;
+  try {
+    user = await createUser({
+      email: normalizedEmail,
+      name: String(name || '').trim().slice(0, 80),
+      password: String(password),
+      role: 'admin',
+      workspaceId: workspace.id
+    });
+  } catch (error) {
+    deleteWorkspace(workspace.id);
+    if (/UNIQUE/i.test(error.message)) return res.status(409).json({ error: 'Email sudah terdaftar' });
+    console.error('[auth] registration failed:', error);
+    return res.status(500).json({ error: 'Pendaftaran gagal, coba lagi' });
+  }
+  res.status(201).json({ token: issueToken(user), ...sessionPayload(user) });
 });
 
 router.get('/me', requireAuth, (req, res) => {
-  res.json({ user: req.user });
+  const row = findUserById(req.user.id);
+  res.json(sessionPayload(row));
 });
 
 router.post('/logout', requireAuth, (req, res) => {

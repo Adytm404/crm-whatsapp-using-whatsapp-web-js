@@ -100,7 +100,8 @@ function chatPreview(lastMessage) {
 router.get('/stats', (req, res) => {
   try {
     const requestedDeviceId = String(req.query.deviceId || '').trim();
-    const allDevices = getAllDevicesState();
+    // Only the caller's workspace: a foreign deviceId is "not found".
+    const allDevices = getAllDevicesState(req.user.workspaceId);
     const devices = requestedDeviceId
       ? allDevices.filter((device) => device.id === requestedDeviceId)
       : allDevices;
@@ -198,7 +199,7 @@ router.get('/stats', (req, res) => {
       }
     });
 
-    const activeBroadcasts = getActiveBroadcasts();
+    const activeBroadcasts = getActiveBroadcasts(req.user.workspaceId);
     const broadcasts = Array.from(activeBroadcasts.values())
       .filter((broadcast) => !requestedDeviceId || broadcast.deviceId === requestedDeviceId)
       .filter((broadcast) => !broadcast.createdAt || (broadcast.createdAt >= dateRange.startMs && broadcast.createdAt <= dateRange.endMs));

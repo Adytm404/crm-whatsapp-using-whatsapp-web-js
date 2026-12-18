@@ -71,7 +71,7 @@ const AutoResponderPage = ({ devices, isMobile, toggleSidebar }) => {
   useEffect(() => {
     fetchRules();
 
-    api.get('/ai-settings')
+    api.get('/ai-settings/public')
       .then((res) => setTimezone(res.data?.timezone || DEFAULT_TIMEZONE))
       .catch((error) => console.error('Error fetching timezone setting:', error));
   }, []);

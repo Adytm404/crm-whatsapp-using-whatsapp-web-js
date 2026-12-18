@@ -1,4 +1,5 @@
-// The signed-in user as stored at login ({ id, email, name, role }).
+// The signed-in user as stored at login / refreshed by /auth/me:
+// { id, email, name, role, workspaceId, platformRole, workspace: { id, name, status } }.
 export function getCurrentUser() {
   try {
     return JSON.parse(localStorage.getItem('auth_user') || '{}') || {};
@@ -7,8 +8,14 @@ export function getCurrentUser() {
   }
 }
 
+// Admin of the user's own workspace.
 export function isAdmin() {
   return getCurrentUser().role === 'admin';
+}
+
+// Operator of this server: sees the platform-wide settings (Meta app, AI, backups).
+export function isPlatformOwner() {
+  return getCurrentUser().platformRole === 'owner';
 }
 
 export function initialsOf(nameOrEmail) {

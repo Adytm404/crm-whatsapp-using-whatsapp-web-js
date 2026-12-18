@@ -92,6 +92,7 @@
 .z-side__who { min-width: 0; flex: 1; }
 .z-side__name { font-size: 13px; line-height: 18px; font-weight: 500; color: var(--z-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .z-side__role { font-size: 12px; line-height: 16px; color: var(--z-muted); }
+.z-side__workspace { display: block; font-weight: 400; letter-spacing: 0; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---------- Dashboard ---------- */
 
