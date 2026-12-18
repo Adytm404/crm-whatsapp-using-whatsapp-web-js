@@ -4,6 +4,8 @@ import { BsList, BsPlusLg, BsRobot, BsTrash, BsBook, BsTools, BsPersonRaisedHand
 import api from '../services/api';
 import Modal from '../components/Modal';
 import { isAdmin } from '../services/currentUser';
+import { NeedsDepositTag } from '../components/BillingLock';
+import { useEntitlements } from '../services/billing';
 import '../styles/ai.css';
 
 // AI agents (route /ai-chatbot kept). Each agent is an ai_chatbots row: the
@@ -103,6 +105,8 @@ function formFromAgent(agent) {
 
 const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
   const admin = isAdmin();
+  const { can } = useEntitlements();
+  const aiLocked = !can('ai_reply');
   const [agents, setAgents] = useState([]);
   const [collections, setCollections] = useState([]);
   const [connections, setConnections] = useState([]);
@@ -276,6 +280,11 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
         <input type="checkbox" checked={form.enabled} onChange={(e) => set({ enabled: e.target.checked })} />
         <span className="ag-check__text">Agent is active<small>Paused agents never reply.</small></span>
       </label>
+      {aiLocked && (
+        <p className="ag-help" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', margin: '-4px 0 12px' }}>
+          <NeedsDepositTag feature="ai_reply" label="Paused: needs deposit" /> New chats go to "Needs a reply" until the workspace has a balance.
+        </p>
+      )}
       <label className="ag-check">
         <input type="checkbox" checked={form.enableTyping} onChange={(e) => set({ enableTyping: e.target.checked })} />
         <span className="ag-check__text">Show "typing…" and mark messages read while the AI works</span>
@@ -462,7 +471,9 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
               <button key={agent.id} type="button" className="ag-item" aria-current={form?.id === agent.id} onClick={() => { setError(''); setForm(formFromAgent(agent)); }}>
                 <span className="ag-item__top">
                   <span className="ag-item__name">{agent.name}</span>
-                  <span className={`ag-badge${agent.enabled ? ' ag-badge--on' : ''}`}>{agent.enabled ? 'Active' : 'Paused'}</span>
+                  {agent.enabled && aiLocked
+                    ? <span className="ag-badge" title="Needs deposit">Paused: needs deposit</span>
+                    : <span className={`ag-badge${agent.enabled ? ' ag-badge--on' : ''}`}>{agent.enabled ? 'Active' : 'Paused'}</span>}
                 </span>
                 <span className="ag-item__meta">{deviceName(agent.deviceId)} · {agent.triggerType === 'keyword' ? 'Keyword messages' : 'Every message'}</span>
                 <span className="ag-item__meta">

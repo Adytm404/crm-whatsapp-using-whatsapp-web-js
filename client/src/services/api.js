@@ -19,6 +19,10 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (res) => res,
   (err) => {
+    // A locked feature (billing): the app shell opens the "needs deposit" dialog.
+    if (err?.response?.status === 402 && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('billing:locked', { detail: err.response.data || {} }));
+    }
     if (err?.response?.status === 401) {
       localStorage.removeItem('auth_token');
       localStorage.removeItem('auth_user');

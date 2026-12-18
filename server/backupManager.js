@@ -52,7 +52,19 @@ const BACKUP_TABLES = [
   'agent_runs',
   'agent_steps',
   'tool_approvals',
-  'ai_usage_daily'
+  'ai_usage_daily',
+  // Billing: wallet + append-only ledger, prices, trial claims, top-ups and
+  // their payment events, reminders, and the platform Duitku settings (API
+  // key sealed in the dump).
+  'wallets',
+  'wallet_ledger',
+  'prices',
+  'billing_usage_daily',
+  'trial_claims',
+  'topups',
+  'payment_events',
+  'notifications',
+  'billing_settings'
 ];
 
 // Columns written encrypted (see secretBox.js) and decrypted again on restore
@@ -61,13 +73,14 @@ const BACKUP_TABLES = [
 const SECRET_COLUMNS = {
   devices: ['access_token'],
   wa_platform_settings: ['app_secret'],
-  ai_settings: ['api_key']
+  ai_settings: ['api_key'],
+  billing_settings: ['duitku_api_key']
 };
 
 // Identity columns whose sequences continue after the highest restored value.
-const IDENTITY_COLUMNS = { auto_responder_logs: 'id', agent_steps: 'id', messages: 'row_seq' };
+const IDENTITY_COLUMNS = { auto_responder_logs: 'id', agent_steps: 'id', messages: 'row_seq', wallet_ledger: 'id', prices: 'id', payment_events: 'id' };
 // Stable dump order (messages keep their order within the same second).
-const DUMP_ORDER = { messages: 'row_seq', auto_responder_logs: 'id', agent_steps: 'id' };
+const DUMP_ORDER = { messages: 'row_seq', auto_responder_logs: 'id', agent_steps: 'id', wallet_ledger: 'id', payment_events: 'id' };
 const INSERT_CHUNK = 500;
 
 if (!fs.existsSync(BACKUP_DIR)) {

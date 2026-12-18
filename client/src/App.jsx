@@ -14,6 +14,8 @@ import WaTemplatesPage from './pages/WaTemplatesPage';
 import AiChatbotPage from './pages/AiChatbotPage';
 import KnowledgePage from './pages/KnowledgePage';
 import ConnectionsPage from './pages/ConnectionsPage';
+import BillingPage from './pages/BillingPage';
+import { DepositDialog } from './components/BillingLock';
 import AssistantPanel from './components/AssistantPanel';
 import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
@@ -123,6 +125,7 @@ function AuthenticatedShell() {
         onAskAi={() => setIsAssistantOpen(true)}
       />
       <AssistantPanel open={isAssistantOpen} onClose={closeAssistant} />
+      <DepositDialog />
       <main className="main-content">
         <Routes>
           <Route path="/" element={<Navigate to="/dashboard" replace />} />
@@ -139,6 +142,7 @@ function AuthenticatedShell() {
           <Route path="/knowledge" element={<KnowledgePage devices={devices} isMobile={isMobile} toggleSidebar={toggleSidebar} />} />
           <Route path="/connections" element={<ConnectionsPage devices={devices} isMobile={isMobile} toggleSidebar={toggleSidebar} />} />
           <Route path="/settings" element={<SettingsPage devices={devices} isMobile={isMobile} toggleSidebar={toggleSidebar} />} />
+          <Route path="/billing" element={<BillingPage isMobile={isMobile} toggleSidebar={toggleSidebar} />} />
           <Route path="*" element={<Navigate to="/dashboard" replace />} />
         </Routes>
       </main>

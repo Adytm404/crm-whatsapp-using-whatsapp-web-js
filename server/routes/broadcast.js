@@ -10,8 +10,9 @@ const { statement, jsonStringify, jsonParse } = require('../db');
 const { getChatsStore, isDeviceConnected, sendTemplateMessage, isOptedOut, onMessageStatus, getDeviceChannel } = require('../whatsapp');
 const { prepareTemplate, parseParams, renderPreview } = require('../waTemplates');
 const { extractDigits } = require('../phoneNumbers');
-const { scopedDeviceId, isDeviceInWorkspace, emitToDevice } = require('../tenancy');
+const { scopedDeviceId, isDeviceInWorkspace, emitToDevice, getDeviceWorkspaceId } = require('../tenancy');
 const { requireActiveWorkspace } = require('../middleware/auth');
+const { checkEntitlement, recordUsage } = require('../billing/entitlements');
 
 const router = express.Router();
 
@@ -183,6 +184,10 @@ async function processBroadcast(state) {
 
 function start(state) {
   running.set(state.id, state);
+  // Trial quota counts recipients (Meta bills the template messages themselves).
+  getDeviceWorkspaceId(state.deviceId)
+    .then((workspaceId) => recordUsage(workspaceId, 'broadcast_recipient', state.total, { broadcastId: state.id, refType: 'broadcast' }))
+    .catch((error) => console.warn('[broadcast] usage not recorded:', error.message));
   processBroadcast(state).catch((error) => {
     console.error('Error processing broadcast:', error);
     state.status = 'failed';
@@ -223,6 +228,9 @@ async function startDueCampaigns() {
   for (const row of await selectByStatusStmt.all('scheduled')) {
     if (row.scheduled_at > Date.now()) continue;
     if (!isDeviceConnected(row.device_id)) continue;
+    // Locked by billing: stays scheduled and goes out once the workspace has a balance again.
+    const workspaceId = await getDeviceWorkspaceId(row.device_id);
+    if (!(await checkEntitlement(workspaceId, 'broadcast', { quantity: row.total })).allowed) continue;
     // Claim it first so two app instances never send the same campaign.
     const claimed = await claimStmt.run(row.id);
     if (!claimed.changes) continue;
@@ -285,6 +293,14 @@ router.post('/send', requireActiveWorkspace, upload.single('headerFile'), async 
 
     const { templateName, language } = req.body;
     if (!templateName || !language) return res.status(400).json({ error: 'Choose an approved template' });
+
+    const entitlement = await checkEntitlement(req.user.workspaceId, 'broadcast', { quantity: numberList.length });
+    if (!entitlement.allowed) {
+      const message = entitlement.detail === 'trial_quota'
+        ? 'The trial includes 100 broadcast recipients in total. Top up to send to more.'
+        : 'Broadcasts are paused until the balance is topped up.';
+      return res.status(entitlement.reason === 'suspended' ? 423 : 402).json({ error: message, code: entitlement.reason === 'suspended' ? 'WORKSPACE_SUSPENDED' : 'needs_deposit', reason: entitlement.reason, detail: entitlement.detail || null });
+    }
 
     let scheduledAt = null;
     if (req.body.scheduledAt) {

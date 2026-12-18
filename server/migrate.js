@@ -445,7 +445,8 @@ async function assignDefaultWorkspace() {
 const AT_REST_SECRETS = {
   devices: ['access_token'],
   ai_settings: ['api_key'],
-  wa_platform_settings: ['app_secret']
+  wa_platform_settings: ['app_secret'],
+  billing_settings: ['duitku_api_key']
 };
 
 async function sealSecretsAtRest() {

@@ -7,6 +7,8 @@ import api from '../services/api';
 import socket from '../services/socket';
 import { isAdmin } from '../services/currentUser';
 import Modal from '../components/Modal';
+import { NeedsDepositTag } from '../components/BillingLock';
+import { useFeatureGate } from '../services/billing';
 import '../styles/knowledge.css';
 
 const PRICE_FIELDS = new Set(['price', 'cost', 'free_shipping_min']);
@@ -560,6 +562,7 @@ const KnowledgePage = ({ isMobile, toggleSidebar }) => {
   const [sources, setSources] = useState([]);
   const [entryEditor, setEntryEditor] = useState(null);
   const [collectionForm, setCollectionForm] = useState(null);
+  const importGate = useFeatureGate('knowledge_import');
   const [uploadFile, setUploadFile] = useState(null);
   const [uploadCollection, setUploadCollection] = useState('');
   const [uploading, setUploading] = useState(false);
@@ -742,6 +745,7 @@ const KnowledgePage = ({ isMobile, toggleSidebar }) => {
   const upload = async (event) => {
     event.preventDefault();
     if (!uploadFile) return;
+    if (importGate.guard()) return;
     if (uploadFile.size > MAX_UPLOAD) {
       setNotice('Files can be up to 20 MB. Split bigger files.');
       return;
@@ -929,7 +933,7 @@ const KnowledgePage = ({ isMobile, toggleSidebar }) => {
           <div className="kn-import">
             <div>
               <form className="kn-card kn-upload" onSubmit={upload}>
-                <h2 className="kn-card__title">Import a file</h2>
+                <h2 className="kn-card__title" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>Import a file <NeedsDepositTag feature="knowledge_import" /></h2>
                 <p className="kn-small">PDF, Excel (XLSX), CSV, Word (DOCX), TXT or Markdown, up to 20 MB. Nothing is published until you approve it.</p>
                 <input type="file" accept={ACCEPT} aria-label="File to import" onChange={(e) => setUploadFile(e.target.files?.[0] || null)} />
                 <div className="input-group" style={{ marginBottom: 0 }}>

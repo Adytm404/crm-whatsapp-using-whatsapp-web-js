@@ -5,6 +5,8 @@ import socket from '../services/socket';
 import Modal from '../components/Modal';
 import TemplatePicker from '../components/TemplatePicker';
 import { channelOf } from '../utils/channels';
+import { NeedsDepositTag } from '../components/BillingLock';
+import { useFeatureGate } from '../services/billing';
 
 const BROADCAST_IMPORT_STORAGE_KEY = 'broadcast_import_payload';
 
@@ -20,6 +22,7 @@ function mergeNumbers(existing, incoming) {
 }
 
 const BroadcastPage = ({ devices: allDevices, activeDeviceId, setActiveDeviceId, isMobile, toggleSidebar }) => {
+  const broadcastGate = useFeatureGate('broadcast');
   // Broadcasts are template messages: WhatsApp only (Instagram and Facebook have no templates).
   const devices = useMemo(() => allDevices.filter((d) => channelOf(d) === 'whatsapp'), [allDevices]);
   const [numbers, setNumbers] = useState('');
@@ -138,6 +141,7 @@ const BroadcastPage = ({ devices: allDevices, activeDeviceId, setActiveDeviceId,
 
   const handleStartBroadcast = async (e) => {
     e.preventDefault();
+    if (broadcastGate.guard()) return;
     
     if (!numbers.trim() || !templateSelection?.ready) {
       setModal({
@@ -453,6 +457,11 @@ const BroadcastPage = ({ devices: allDevices, activeDeviceId, setActiveDeviceId,
                 </div>
               </div>
 
+              {broadcastGate.locked && (
+                <p style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', margin: '0 0 12px', fontSize: 13, color: 'var(--text-secondary)' }}>
+                  <NeedsDepositTag feature="broadcast" /> Broadcasts start again once the workspace has a balance.
+                </p>
+              )}
               <button 
                 type="submit" 
                 className="btn btn-primary btn-lg btn-block"

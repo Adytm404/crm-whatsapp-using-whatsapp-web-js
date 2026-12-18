@@ -42,6 +42,8 @@ const usersRouter = require('./routes/users');
 const { runsRouter: agentRunsRouter, approvalsRouter, chatAiRouter, assistantRouter } = require('./routes/agent');
 const { router: mcpRouter, callbackRouter: mcpCallbackRouter } = require('./routes/mcp');
 const knowledgeRouter = require('./routes/knowledge');
+const { router: billingRouter, callbackRouter: billingCallbackRouter } = require('./routes/billing');
+const { startBillingScheduler } = require('./billing/scheduler');
 const { setIo } = require('./realtime');
 const { startScheduler } = require('./pipelineScheduler');
 const { startBackupScheduler } = require('./backupManager');
@@ -114,6 +116,9 @@ app.use('/api/whatsapp/webhook', whatsappWebhookRouter);
 // OAuth redirect from an MCP provider (browser navigation, no JWT; bound by state).
 app.use('/api/mcp/oauth', mcpCallbackRouter);
 
+// Duitku payment callback: no JWT, verified by its HMAC signature + a status check.
+app.use('/api/billing/duitku', billingCallbackRouter);
+
 // All other /api routes require a valid token
 app.use('/api/chats', requireAuth, chatAiRouter);
 app.use('/api/chats', requireAuth, messagesRouter);
@@ -151,6 +156,8 @@ app.use('/api/tool-approvals', requireAuth, approvalsRouter);
 app.use('/api/assistant', requireAuth, assistantRouter);
 app.use('/api/mcp', requireAuth, mcpRouter);
 app.use('/api/knowledge', requireAuth, knowledgeRouter);
+// Wallet, top-ups, invoices, feature locks, notifications
+app.use('/api/billing', requireAuth, billingRouter);
 
 // Public Privacy Policy / Data Deletion pages (Meta App Review requires their URLs)
 mountLegalPages(app);
@@ -214,6 +221,8 @@ async function boot() {
   // Start pipeline auto-assignment scheduler (1h interval)
   startScheduler(io);
   startBackupScheduler();
+  // Trial/grace transitions, daily channel meter, top-up reconciliation.
+  if (String(process.env.BILLING_SCHEDULER || '').toLowerCase() !== 'off') startBillingScheduler();
 
   return new Promise((resolve) => {
     server.listen(PORT, () => {

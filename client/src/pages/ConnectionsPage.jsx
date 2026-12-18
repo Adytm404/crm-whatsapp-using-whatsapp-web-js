@@ -5,6 +5,8 @@ import {
 import api from '../services/api';
 import { isAdmin } from '../services/currentUser';
 import Modal from '../components/Modal';
+import { NeedsDepositTag } from '../components/BillingLock';
+import { useFeatureGate } from '../services/billing';
 import '../styles/knowledge.css';
 
 const STATUS_LABEL = { ok: 'Connected', error: 'Error', needs_auth: 'Needs sign-in', untested: 'Not tested yet' };
@@ -400,6 +402,7 @@ const ServerCard = ({ server, devices, onServer, onRemove, onError, onConfirm, o
 
 const ConnectionsPage = ({ devices = [], isMobile, toggleSidebar }) => {
   const admin = isAdmin();
+  const mcpGate = useFeatureGate('mcp');
   const [presets, setPresets] = useState([]);
   const [servers, setServers] = useState(null);
   const [form, setForm] = useState(null); // { preset, server? }
@@ -540,13 +543,13 @@ const ConnectionsPage = ({ devices = [], isMobile, toggleSidebar }) => {
               </div>
             )}
 
-            <h2 className="cn-section-title">Add a connection</h2>
+            <h2 className="cn-section-title" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>Add a connection <NeedsDepositTag feature="mcp" /></h2>
             <div className="cn-presets">
               {presets.map((preset) => (
                 <div className="cn-preset" key={preset.id}>
                   <h3>{preset.name}</h3>
                   <p>{preset.description}</p>
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => setForm({ preset })}>
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => { if (!mcpGate.guard()) setForm({ preset }); }}>
                     {preset.id === 'scalev' ? <><BsShieldLock /> Sign in with Scalev</> : <><BsPlusLg /> Connect</>}
                   </button>
                 </div>

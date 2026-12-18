@@ -4,6 +4,7 @@ const { getAllDevicesState, getChatsStore, getMessagesStore, persistDeviceStores
 const { getPipelines, findPipeline } = require('./pipelines');
 const { getAiSettings } = require('./aiSettings');
 const { emitToWorkspace, getDeviceWorkspaceId, listWorkspaces } = require('./tenancy');
+const { checkEntitlement } = require('./billing/entitlements');
 
 const INTERVAL_MS = 60 * 60 * 1000; // 1 hour
 const MAX_CHATS_PER_DEVICE = Number(process.env.PIPELINE_MAX_CHATS) || 200;
@@ -252,7 +253,15 @@ async function executeRun(options = {}) {
   await emitStatus(state.runWorkspaces);
 
   const collected = [];
+  const entitled = new Map(); // workspaceId -> allowed (billing: AI classification needs trial or balance)
   for (const device of devicesToProcess) {
+    if (!entitled.has(device.workspaceId)) {
+      entitled.set(device.workspaceId, (await checkEntitlement(device.workspaceId, 'pipeline_ai')).allowed);
+    }
+    if (!entitled.get(device.workspaceId)) {
+      collected.push({ device, task: null, reason: 'AI classification is paused until the balance is topped up' });
+      continue;
+    }
     collected.push({ device, ...await collectDeviceTask(device.id, targetPipelineId) });
   }
 

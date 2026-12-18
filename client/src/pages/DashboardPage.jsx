@@ -7,6 +7,7 @@ import api from '../services/api';
 import socket from '../services/socket';
 import { isAdmin } from '../services/currentUser';
 import ChannelIcon from '../components/ChannelIcon';
+import BillingBanner from '../components/BillingBanner';
 import { channelOf } from '../utils/channels';
 import '../styles/app.css';
 import { handoffReasonLabel } from '../services/agentActivity';
@@ -373,6 +374,8 @@ const DashboardPage = ({ devices = [], isMobile, toggleSidebar }) => {
             <input className="z-date" type="date" value={endDate} min={startDate} max={todayInput()} onChange={(e) => setEndDate(e.target.value)} aria-label="End date" />
           </div>
         )}
+
+        <BillingBanner />
 
         <section className="z-stats" aria-label="Summary">
           {statCards.map((card) => (

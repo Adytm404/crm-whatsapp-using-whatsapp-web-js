@@ -354,6 +354,9 @@ async function main() {
   check('dashboard waiting queue carries the channel', waiting.length > 0 && waiting.every((c) => ['whatsapp', 'messenger', 'instagram'].includes(c.channel)) && waiting.some((c) => c.channel === 'messenger'), dash.data?.waiting);
 
   // ----- Facebook Login for Business (code) path with a Page picker -----
+  // Billing: the trial covers one channel of each type, so a second Facebook
+  // Page needs a balance (smoke-billing.js covers the lock itself).
+  await api('POST', '/api/billing/topups/manual', { token: tokenA, body: { workspaceId: loginA.data?.workspace?.id, amount: 100000, note: 'smoke-channels: second Page' } });
   const fb2Res = await api('POST', '/api/device/create', { token: tokenA, body: { name: 'Facebook Dua', channel: 'messenger' } });
   const fb2Id = fb2Res.data?.device?.id;
   const pick = await api('POST', `/api/device/${fb2Id}/connect-meta-page`, { token: tokenA, body: { channel: 'messenger', code: 'login-code' } });

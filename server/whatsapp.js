@@ -20,6 +20,8 @@ const { getAdapter, normalizeChannel, adapterForWebhookObject, channelForChatId,
 const pageMessaging = require('./channels/pageMessaging');
 const { getWaSettings } = require('./waSettings');
 const { sealOnce: sealSecret, openSafe: openSecret } = require('./secretBox');
+const billingHooks = require('./billing/hooks');
+const { checkEntitlement } = require('./billing/entitlements');
 
 let io = null;
 
@@ -646,6 +648,8 @@ async function assertPhoneNumberIdFree(phoneNumberId, deviceId) {
 async function saveCredentials(id, { phoneNumberId, wabaId, accessToken, connectionType }) {
   const device = requireChannel(id, 'whatsapp');
   await assertPhoneNumberIdFree(phoneNumberId, id);
+  // A second number needs balance (the trial covers one of each channel type).
+  await billingHooks.assertCanConnectChannel(device.workspaceId, id, 'whatsapp');
 
   device.status = 'connecting';
   device.error = null;
@@ -671,6 +675,10 @@ async function saveCredentials(id, { phoneNumberId, wabaId, accessToken, connect
   device.status = 'connected';
   device.error = null;
   emitDeviceStatus(id);
+  // First channel starts the 7-day trial (unless this business had one before).
+  await billingHooks.channelConnected(device.workspaceId, {
+    channel: 'whatsapp', phoneNumberId, wabaId, phone: info?.display_phone_number || null
+  });
   return getWhatsAppState(id);
 }
 
@@ -708,8 +716,10 @@ async function connectClient(id, { phoneNumberId, wabaId, accessToken } = {}) {
 // ids reported by the signup popup; we trade the code for the client's business
 // token, subscribe our app to their WABA and register the number if needed.
 async function connectEmbeddedSignup(id, { code, phoneNumberId, wabaId, pin, coexistence = false } = {}) {
-  requireChannel(id, 'whatsapp');
+  const signupDevice = requireChannel(id, 'whatsapp');
   if (!code) throw new WhatsAppError('Missing authorization code from Embedded Signup', 'VALIDATION');
+  // Refuse before onboarding a number we would not connect (saveCredentials checks again).
+  await billingHooks.assertCanConnectChannel(signupDevice.workspaceId, id, 'whatsapp');
   const waba = extractDigits(wabaId);
   let pnid = extractDigits(phoneNumberId);
   if (!waba) throw new WhatsAppError('Embedded Signup did not report a WABA id', 'VALIDATION');
@@ -877,6 +887,7 @@ async function connectMetaPage(id, { channel, code, pageId, pageAccessToken, igU
   }
   try {
     assertPageFree(device, credentials);
+    await billingHooks.assertCanConnectChannel(device.workspaceId, id, device.channel);
   } catch (error) {
     restoreStatusAfterFailedConnect(device);
     throw error;
@@ -899,6 +910,7 @@ async function connectMetaPage(id, { channel, code, pageId, pageAccessToken, igU
     device.error = `Connected, but subscribing the Page to webhooks failed: ${error.message}`;
   }
   emitDeviceStatus(id);
+  await billingHooks.channelConnected(device.workspaceId, { channel: device.channel, pageId: credentials.pageId, igUserId: credentials.igUserId });
   return { state: getWhatsAppState(id) };
 }
 
@@ -2034,7 +2046,10 @@ async function runAutomations(device, chat, message) {
   if (chat.optedOut || (chat.botPausedUntil && chat.botPausedUntil > Date.now())) return;
   // Matchers were written against whatsapp-web.js messages: body / from / fromMe.
   const probe = { body: message.body, from: chat.id, fromMe: false };
-  const autoResponder = await findMatchingAutoResponder(device.id, probe);
+  let autoResponder = await findMatchingAutoResponder(device.id, probe);
+  // Billing: keyword auto-replies pause without trial or balance (the AI agent
+  // checks its own entitlement and hands the chat to a person).
+  if (autoResponder && !(await checkEntitlement(device.workspaceId, 'auto_responder')).allowed) autoResponder = null;
   const aiChatbot = autoResponder ? null : await findMatchingAiChatbot(device.id, probe);
   const responder = autoResponder || aiChatbot;
   if (!responder) return;

@@ -20,8 +20,12 @@ const { prepareTemplate, parseParams, renderPreview } = require('../waTemplates'
 const { findWorkspaceUser } = require('../auth');
 const { scopedDeviceId } = require('../tenancy');
 const { requireActiveWorkspace } = require('../middleware/auth');
+const { requireEntitlement } = require('../billing/entitlements');
 
 const router = express.Router();
+
+// Billing: after the grace period the inbox is read-only (402 READ_ONLY).
+const canSend = requireEntitlement('manual_send', { message: 'The inbox is read-only until the balance is topped up. Top up to reply again.' });
 
 const storage = multer.diskStorage({
   destination: (req, file, cb) => cb(null, path.join(__dirname, '..', 'uploads')),
@@ -130,7 +134,7 @@ router.post('/:chatId/seen', async (req, res) => {
 });
 
 // POST /api/chats/:chatId/send — free-form text (only inside the 24h window)
-router.post('/:chatId/send', requireActiveWorkspace, async (req, res) => {
+router.post('/:chatId/send', requireActiveWorkspace, canSend, async (req, res) => {
   try {
     const deviceId = await scopedDeviceId(req, res, deviceIdOf(req));
     if (!deviceId) return;
@@ -145,7 +149,7 @@ router.post('/:chatId/send', requireActiveWorkspace, async (req, res) => {
 });
 
 // POST /api/chats/:chatId/send-media — multipart: file, caption?, quotedMessageId?
-router.post('/:chatId/send-media', requireActiveWorkspace, upload.single('file'), async (req, res) => {
+router.post('/:chatId/send-media', requireActiveWorkspace, canSend, upload.single('file'), async (req, res) => {
   try {
     const deviceId = await scopedDeviceId(req, res, deviceIdOf(req));
     if (!deviceId) return;
@@ -164,7 +168,7 @@ router.post('/:chatId/send-media', requireActiveWorkspace, upload.single('file')
 
 // POST /api/chats/:chatId/send-template — JSON or multipart (headerFile)
 // body: { name, language, params: { headerValues, bodyValues, buttonValues } }
-router.post('/:chatId/send-template', requireActiveWorkspace, upload.single('headerFile'), async (req, res) => {
+router.post('/:chatId/send-template', requireActiveWorkspace, canSend, upload.single('headerFile'), async (req, res) => {
   try {
     const deviceId = await scopedDeviceId(req, res, deviceIdOf(req));
     if (!deviceId) return;

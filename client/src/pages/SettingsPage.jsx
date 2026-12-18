@@ -1,11 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { BsPhone, BsExclamationTriangle, BsCheckCircle, BsCircle, BsList, BsPlus, BsTrash, BsRobot, BsDatabase, BsDownload, BsUpload, BsClockHistory, BsArrowRepeat, BsPersonCircle, BsShieldLock, BsMeta, BsClipboard, BsChatSquareDots } from 'react-icons/bs';
+import { BsPhone, BsExclamationTriangle, BsCheckCircle, BsCircle, BsList, BsPlus, BsTrash, BsRobot, BsDatabase, BsDownload, BsUpload, BsClockHistory, BsArrowRepeat, BsPersonCircle, BsShieldLock, BsMeta, BsClipboard, BsChatSquareDots, BsCreditCard } from 'react-icons/bs';
 import api from '../services/api';
 import Modal from '../components/Modal';
 import { launchEmbeddedSignup, launchPagesLogin } from '../services/embeddedSignup';
 import { CHANNELS, channelOf, isPageChannel } from '../utils/channels';
 import ChannelIcon from '../components/ChannelIcon';
 import UsersPanel from '../components/UsersPanel';
+import BillingPlatformPanel from '../components/BillingPlatformPanel';
+import { NeedsDepositTag } from '../components/BillingLock';
+import { useEntitlements } from '../services/billing';
 import { isAdmin as currentUserIsAdmin, isPlatformOwner as currentUserIsPlatformOwner } from '../services/currentUser';
 
 const DEFAULT_TIMEZONE = 'Asia/Jakarta';
@@ -89,6 +92,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
   // WhatsApp API, AI credentials and Backup are platform-wide: the platform owner only.
   const isPlatformOwner = currentUserIsPlatformOwner();
   const [activeTab, setActiveTab] = useState(isAdmin ? 'devices' : 'account');
+  const { can } = useEntitlements();
   const [aiSettings, setAiSettings] = useState({
     baseURL: '',
     apiKey: '',
@@ -205,6 +209,8 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
   };
 
   const showError = (title, error, fallback) => {
+    // A billing lock (402) already opened the "needs deposit" dialog.
+    if (error?.response?.status === 402) return;
     setModal({
       isOpen: true,
       type: 'danger',
@@ -830,6 +836,11 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
                 autoFocus
               />
             </div>
+            {!can('extra_channel') && devices.some((d) => channelOf(d) === newDeviceChannel && d.status === 'connected') && (
+              <p style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', margin: '0 0 1rem', fontSize: '13px', color: 'var(--text-secondary)' }}>
+                <NeedsDepositTag feature="extra_channel" /> The trial includes one channel of each type. You can add it now and connect it after a top-up.
+              </p>
+            )}
             <div style={{ display: 'flex', gap: '1rem' }}>
               <button type="submit" className="btn btn-primary" disabled={loading || !newDeviceName.trim()}>Save</button>
               <button type="button" className="btn btn-secondary" onClick={() => setShowAddForm(false)}>Cancel</button>
@@ -1619,6 +1630,9 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
               <button type="button" role="tab" className="tab" aria-selected={activeTab === 'backup'} onClick={() => setActiveTab('backup')}>
                 <BsDatabase /> Backup
               </button>
+              <button type="button" role="tab" className="tab" aria-selected={activeTab === 'payments'} onClick={() => setActiveTab('payments')}>
+                <BsCreditCard /> Payments
+              </button>
             </>
           )}
           {isAdmin && (
@@ -1637,6 +1651,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
         {isPlatformOwner && activeTab === 'whatsapp' && renderWaApiTab()}
         {isPlatformOwner && activeTab === 'ai' && renderAiSettingsTab()}
         {isPlatformOwner && activeTab === 'backup' && renderBackupTab()}
+        {isPlatformOwner && activeTab === 'payments' && <BillingPlatformPanel />}
         {isAdmin && activeTab === 'users' && (
           <UsersPanel
             isMobile={isMobile}

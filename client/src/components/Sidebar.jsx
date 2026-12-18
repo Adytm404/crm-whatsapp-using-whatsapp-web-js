@@ -2,9 +2,11 @@ import React from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import {
   BsChatDotsFill, BsGrid, BsEnvelope, BsCardText, BsBroadcast, BsFileEarmarkText, BsPeople, BsKanban,
-  BsRobot, BsReplyAll, BsGear, BsX, BsLayoutSidebar, BsBoxArrowRight, BsBook, BsPlug, BsStars
+  BsRobot, BsReplyAll, BsGear, BsX, BsLayoutSidebar, BsBoxArrowRight, BsBook, BsPlug, BsStars, BsWallet2
 } from 'react-icons/bs';
 import socket from '../services/socket';
+import { resetBilling } from '../services/billing';
+import NotificationsBell from './NotificationsBell';
 import { getCurrentUser, initialsOf, isAdmin } from '../services/currentUser';
 import '../styles/app.css';
 import '../styles/ai.css';
@@ -36,6 +38,7 @@ const SECTIONS = [
       { to: '/knowledge', label: 'Knowledge', icon: <BsBook aria-hidden="true" /> },
       { to: '/connections', label: 'Connections', icon: <BsPlug aria-hidden="true" />, adminOnly: true },
       { to: '/auto-responder', label: 'Auto responder', icon: <BsReplyAll aria-hidden="true" /> },
+      { to: '/billing', label: 'Billing', icon: <BsWallet2 aria-hidden="true" />, adminOnly: true },
       { to: '/settings', label: 'Settings', icon: <BsGear aria-hidden="true" /> }
     ]
   }
@@ -58,6 +61,7 @@ const Sidebar = ({ devices = [], isMobile, isOpen, onClose, isCollapsed, onToggl
     localStorage.removeItem('auth_token');
     localStorage.removeItem('auth_user');
     socket.disconnect();
+    resetBilling();
     navigate('/login', { replace: true });
   };
 
@@ -143,6 +147,7 @@ const Sidebar = ({ devices = [], isMobile, isOpen, onClose, isCollapsed, onToggl
               <div className="z-side__role">{user.role === 'agent' ? 'Agent' : 'Admin'}</div>
             </div>
           )}
+          <NotificationsBell />
           <button type="button" className="z-side__icon-btn" onClick={handleLogout} aria-label="Log out" title="Log out">
             <BsBoxArrowRight size={16} />
           </button>

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { BsStars, BsX, BsSend, BsTrash } from 'react-icons/bs';
 import api from '../services/api';
+import { NeedsDepositTag } from './BillingLock';
 import '../styles/ai.css';
 
 const SUGGESTIONS = [
@@ -84,7 +85,7 @@ const AssistantPanel = ({ open, onClose }) => {
     <div className="ai-sheet" role="dialog" aria-modal="true" aria-label="Tanya AI" onClick={onClose}>
       <div className="ai-sheet__panel tanya__panel" onClick={(e) => e.stopPropagation()}>
         <div className="tanya__head">
-          <div className="tanya__title"><BsStars aria-hidden="true" /> Tanya AI</div>
+          <div className="tanya__title"><BsStars aria-hidden="true" /> Tanya AI <NeedsDepositTag feature="assistant" /></div>
           <div style={{ display: 'flex', gap: 4 }}>
             {messages.length > 0 && (
               <button type="button" className="btn btn-ghost btn-icon btn-sm" onClick={() => { setMessages([]); setError(''); }} aria-label="Clear conversation" title="Clear conversation">

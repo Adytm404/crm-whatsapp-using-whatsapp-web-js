@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { BsClockHistory, BsList, BsPlusLg, BsTrash, BsPencilSquare, BsRobot, BsPaperclip, BsX } from 'react-icons/bs';
 import api from '../services/api';
 import Modal from '../components/Modal';
+import { NeedsDepositTag } from '../components/BillingLock';
 
 const DAY_OPTIONS = [
   { value: 'mon', label: 'Mon' },
@@ -318,6 +319,7 @@ const AutoResponderPage = ({ devices, isMobile, toggleSidebar }) => {
                       />
                       <span>{rule.enabled !== false ? 'Active' : 'Paused'}</span>
                     </label>
+                    {rule.enabled !== false && <NeedsDepositTag feature="auto_responder" label="Paused: needs deposit" />}
                   </div>
 
                   <div style={styles.badgeRow}>
@@ -506,6 +508,7 @@ const AutoResponderPage = ({ devices, isMobile, toggleSidebar }) => {
                   <input type="checkbox" checked={form.enabled} onChange={(e) => setForm((prev) => ({ ...prev, enabled: e.target.checked }))} />
                   <span>Enable this rule after saving</span>
                 </label>
+                <NeedsDepositTag feature="auto_responder" />
 
                 <label style={styles.toggleRowForm}>
                   <input type="checkbox" checked={form.enableTyping} onChange={(e) => setForm((prev) => ({ ...prev, enableTyping: e.target.checked }))} />
