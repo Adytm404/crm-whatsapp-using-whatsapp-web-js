@@ -545,8 +545,8 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
             <BsPhone color="var(--brand-primary)" /> WhatsApp Devices
           </h3>
           {!showAddForm && (
-            <button className="btn btn-primary" onClick={() => setShowAddForm(true)} style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', padding: '0.5rem 1rem' }}>
-              <BsPlus size={18} /> Add Device
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => setShowAddForm(true)}>
+              <BsPlus /> Add device
             </button>
           )}
         </div>
@@ -567,7 +567,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
             </div>
             <div style={{ display: 'flex', gap: '1rem' }}>
               <button type="submit" className="btn btn-primary" disabled={loading || !newDeviceName.trim()}>Save</button>
-              <button type="button" className="btn btn-outline" onClick={() => setShowAddForm(false)}>Cancel</button>
+              <button type="button" className="btn btn-secondary" onClick={() => setShowAddForm(false)}>Cancel</button>
             </div>
           </form>
         )}
@@ -581,8 +581,8 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
             <p className="text-muted" style={{ textAlign: 'center', marginBottom: '1.5rem' }}>
               Add your first WhatsApp device tag to get started.
             </p>
-            <button className="btn btn-primary" onClick={() => setShowAddForm(true)} style={{ padding: '0.75rem 1.5rem', fontSize: '1rem' }}>
-              Configure Device
+            <button type="button" className="btn btn-primary" onClick={() => setShowAddForm(true)}>
+              Configure device
             </button>
           </div>
         ) : (
@@ -591,7 +591,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
               <div key={device.id} style={{ border: '1px solid var(--border-color)', borderRadius: '12px', padding: '1.5rem', backgroundColor: device.status === 'connected' ? '#f0fdf4' : 'white' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
                   <h4 style={{ margin: 0, fontSize: '1.125rem' }}>{device.name}</h4>
-                  <button className="btn btn-outline" style={{ padding: '0.25rem 0.5rem', color: 'var(--danger)', borderColor: 'var(--danger)' }} onClick={() => handleDelete(device.id)} title="Delete Device">
+                  <button type="button" className="btn btn-danger-ghost btn-icon btn-sm" onClick={() => handleDelete(device.id)} title="Delete device" aria-label={`Delete ${device.name}`}>
                     <BsTrash />
                   </button>
                 </div>
@@ -632,14 +632,15 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
                       <small style={styles.helpText}>{device.error}</small>
                     )}
                     <div style={{ display: 'flex', gap: '0.75rem', marginTop: '1rem' }}>
-                      <button className="btn btn-outline" onClick={() => handleRefreshDevice(device.id)} disabled={connectingId === device.id} style={{ flex: 1 }}>
+                      <button type="button" className="btn btn-secondary" onClick={() => handleRefreshDevice(device.id)} disabled={connectingId === device.id} style={{ flex: 1 }}>
                         <BsArrowRepeat /> Refresh
                       </button>
                       <button
-                        className="btn btn-outline"
+                        type="button"
+                        className="btn btn-secondary btn-danger-text"
                         onClick={() => handleDisconnect(device.id)}
                         disabled={loading}
-                        style={{ flex: 1, borderColor: 'var(--danger)', color: 'var(--danger)' }}
+                        style={{ flex: 1 }}
                       >
                         Disconnect
                       </button>
@@ -709,10 +710,10 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
                               </div>
                             )}
                             <button
-                              className="btn btn-primary"
+                              type="button"
+                              className="btn btn-primary btn-block"
                               onClick={() => handleEmbeddedSignup(device.id)}
                               disabled={!waSettings.embeddedSignupReady || connectingId === device.id}
-                              style={{ width: '100%' }}
                             >
                               <BsMeta /> Connect with Facebook
                             </button>
@@ -751,7 +752,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
                               />
                               <small style={styles.helpText}>Use a permanent system user token with whatsapp_business_messaging and whatsapp_business_management. Temporary tokens from API Setup expire after 24 hours.</small>
                             </div>
-                            <button className="btn btn-primary" onClick={() => handleManualConnect(device.id)} disabled={connectingId === device.id} style={{ width: '100%' }}>
+                            <button type="button" className="btn btn-primary btn-block" onClick={() => handleManualConnect(device.id)} disabled={connectingId === device.id}>
                               Connect number
                             </button>
                           </div>
@@ -858,7 +859,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
           </div>
 
           <button type="submit" className="btn btn-primary" disabled={savingWaSettings}>
-            {savingWaSettings ? 'Saving...' : 'Save WhatsApp API Settings'}
+            {savingWaSettings ? 'Saving...' : 'Save WhatsApp API settings'}
           </button>
         </form>
       </div>
@@ -872,8 +873,8 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
           <strong>Callback URL</strong>
           <span style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', wordBreak: 'break-all' }}>
             <code>{webhookUrl}</code>
-            <button type="button" className="btn btn-outline" style={{ padding: '0.2rem 0.45rem' }} onClick={() => copyText(webhookUrl)} title="Copy">
-              <BsClipboard size={14} />
+            <button type="button" className="btn btn-ghost btn-icon btn-sm" onClick={() => copyText(webhookUrl)} title="Copy" aria-label="Copy callback URL">
+              <BsClipboard />
             </button>
           </span>
         </div>
@@ -882,8 +883,8 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
           <span style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', wordBreak: 'break-all' }}>
             <code>{waSettings.webhookVerifyToken || 'save the form to generate one'}</code>
             {waSettings.webhookVerifyToken && (
-              <button type="button" className="btn btn-outline" style={{ padding: '0.2rem 0.45rem' }} onClick={() => copyText(waSettings.webhookVerifyToken)} title="Copy">
-                <BsClipboard size={14} />
+              <button type="button" className="btn btn-ghost btn-icon btn-sm" onClick={() => copyText(waSettings.webhookVerifyToken)} title="Copy" aria-label="Copy verify token">
+                <BsClipboard />
               </button>
             )}
           </span>
@@ -960,7 +961,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
 
           <div style={{ display: 'flex', gap: '0.75rem' }}>
             <button type="submit" className="btn btn-primary" disabled={savingAiSettings}>
-              {savingAiSettings ? 'Saving...' : 'Save AI Settings'}
+              {savingAiSettings ? 'Saving...' : 'Save AI settings'}
             </button>
           </div>
         </form>
@@ -1006,7 +1007,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
             <strong>Export SQL Backup</strong>
             <span style={styles.backupHelp}>Download a portable SQL snapshot of the selected CRM data.</span>
             <button type="button" className="btn btn-primary" onClick={handleExportBackup} disabled={exportingBackup}>
-              <BsDownload /> {exportingBackup ? 'Exporting...' : 'Download SQL Backup'}
+              <BsDownload /> {exportingBackup ? 'Exporting...' : 'Download SQL backup'}
             </button>
           </div>
 
@@ -1020,16 +1021,16 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
               onChange={(e) => setRestoreFile(e.target.files?.[0] || null)}
             />
             <span style={styles.selectedFileText}>{restoreFile ? restoreFile.name : 'No file selected'}</span>
-            <button type="button" className="btn btn-outline" onClick={handleRestoreBackup} disabled={restoringBackup || !restoreFile}>
-              <BsUpload /> {restoringBackup ? 'Restoring...' : 'Restore Backup'}
+            <button type="button" className="btn btn-secondary" onClick={handleRestoreBackup} disabled={restoringBackup || !restoreFile}>
+              <BsUpload /> {restoringBackup ? 'Restoring...' : 'Restore backup'}
             </button>
           </div>
 
           <div style={styles.backupActionCard}>
             <strong>Manual Local Backup</strong>
             <span style={styles.backupHelp}>Create a local backup file inside `server/data/backups` right now.</span>
-            <button type="button" className="btn btn-outline" onClick={handleRunLocalBackup} disabled={runningLocalBackup}>
-              <BsArrowRepeat /> {runningLocalBackup ? 'Creating...' : 'Run Local Backup Now'}
+            <button type="button" className="btn btn-secondary" onClick={handleRunLocalBackup} disabled={runningLocalBackup}>
+              <BsArrowRepeat /> {runningLocalBackup ? 'Creating...' : 'Run local backup now'}
             </button>
           </div>
         </div>
@@ -1086,7 +1087,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
           </div>
 
           <button type="submit" className="btn btn-primary" disabled={savingBackupSettings}>
-            {savingBackupSettings ? 'Saving...' : 'Save Backup Settings'}
+            {savingBackupSettings ? 'Saving...' : 'Save backup settings'}
           </button>
         </form>
       </div>
@@ -1107,7 +1108,7 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
                 </div>
                 <button
                   type="button"
-                  className="btn btn-outline"
+                  className="btn btn-secondary btn-sm"
                   onClick={() => handleDownloadLocalBackup(file.filename)}
                   disabled={downloadingBackupName === file.filename}
                 >
@@ -1230,15 +1231,15 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
 
             <div style={{ display: 'flex', gap: '0.75rem' }}>
               <button type="submit" className="btn btn-primary" disabled={savingPassword}>
-                {savingPassword ? 'Menyimpan...' : 'Ubah Password'}
+                {savingPassword ? 'Menyimpan...' : 'Ubah password'}
               </button>
               <button
                 type="button"
-                className="btn btn-outline"
+                className="btn btn-secondary"
                 disabled={savingPassword}
                 onClick={() => { setPwForm({ currentPassword: '', newPassword: '', confirmPassword: '' }); setPwError(''); }}
               >
-                Reset Form
+                Reset form
               </button>
             </div>
           </form>
@@ -1280,27 +1281,27 @@ const SettingsPage = ({ devices, isMobile, toggleSidebar }) => {
       </div>
 
       <div style={styles.content}>
-        <div style={styles.tabRow}>
+        <div className="tabs" role="tablist" aria-label="Settings sections">
           {isAdmin && (
             <>
-            <button className={`btn ${activeTab === 'devices' ? 'btn-primary' : 'btn-outline'}`} onClick={() => setActiveTab('devices')}>
-              <BsPhone /> Devices
-            </button>
-            <button className={`btn ${activeTab === 'whatsapp' ? 'btn-primary' : 'btn-outline'}`} onClick={() => setActiveTab('whatsapp')}>
-              <BsMeta /> WhatsApp API
-            </button>
-            <button className={`btn ${activeTab === 'ai' ? 'btn-primary' : 'btn-outline'}`} onClick={() => setActiveTab('ai')}>
-              <BsRobot /> AI Credentials
-            </button>
-            <button className={`btn ${activeTab === 'backup' ? 'btn-primary' : 'btn-outline'}`} onClick={() => setActiveTab('backup')}>
-              <BsDatabase /> Backup
-            </button>
-              <button className={`btn ${activeTab === 'users' ? 'btn-primary' : 'btn-outline'}`} onClick={() => setActiveTab('users')}>
+              <button type="button" role="tab" className="tab" aria-selected={activeTab === 'devices'} onClick={() => setActiveTab('devices')}>
+                <BsPhone /> Devices
+              </button>
+              <button type="button" role="tab" className="tab" aria-selected={activeTab === 'whatsapp'} onClick={() => setActiveTab('whatsapp')}>
+                <BsMeta /> WhatsApp API
+              </button>
+              <button type="button" role="tab" className="tab" aria-selected={activeTab === 'ai'} onClick={() => setActiveTab('ai')}>
+                <BsRobot /> AI credentials
+              </button>
+              <button type="button" role="tab" className="tab" aria-selected={activeTab === 'backup'} onClick={() => setActiveTab('backup')}>
+                <BsDatabase /> Backup
+              </button>
+              <button type="button" role="tab" className="tab" aria-selected={activeTab === 'users'} onClick={() => setActiveTab('users')}>
                 <BsPersonCircle /> Users
               </button>
             </>
           )}
-          <button className={`btn ${activeTab === 'account' ? 'btn-primary' : 'btn-outline'}`} onClick={() => setActiveTab('account')}>
+          <button type="button" role="tab" className="tab" aria-selected={activeTab === 'account'} onClick={() => setActiveTab('account')}>
             <BsPersonCircle /> Account
           </button>
         </div>
@@ -1355,12 +1356,6 @@ const styles = {
   content: {
     padding: '24px var(--page-x) 32px',
     width: '100%'
-  },
-  tabRow: {
-    display: 'flex',
-    flexWrap: 'wrap',
-    gap: '0.75rem',
-    marginBottom: '1.5rem'
   },
   grid: {
     display: 'grid',

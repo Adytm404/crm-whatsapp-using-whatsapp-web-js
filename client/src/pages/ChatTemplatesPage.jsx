@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { BsCardText, BsList, BsPlus, BsTrash, BsPencilSquare } from 'react-icons/bs';
+import { BsCardText, BsList, BsPlusLg, BsTrash, BsPencilSquare } from 'react-icons/bs';
 import api from '../services/api';
 import Modal from '../components/Modal';
 
@@ -150,14 +150,14 @@ const ChatTemplatesPage = ({ devices, isMobile, toggleSidebar }) => {
         <div style={{ ...styles.layout, gridTemplateColumns: isMobile ? '1fr' : '1.2fr 1fr' }}>
           <div className="card">
             <div style={styles.cardHeader}>
-              <div>
+              <div style={styles.cardHeaderText}>
                 <h3 style={styles.cardTitle}><BsCardText color="var(--brand-primary)" /> Templates</h3>
                 <p className="text-muted" style={{ margin: '0.5rem 0 0 0', fontSize: '0.875rem' }}>
                   Type a shortcut in inbox to bring up matching templates for the active device session.
                 </p>
               </div>
-              <button className="btn btn-primary" onClick={() => { setShowForm(true); setEditingId(null); setForm(EMPTY_FORM); }} disabled={devices.length === 0}>
-                <BsPlus /> Add Template
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => { setShowForm(true); setEditingId(null); setForm(EMPTY_FORM); }} disabled={devices.length === 0}>
+                <BsPlusLg /> Add template
               </button>
             </div>
 
@@ -178,8 +178,8 @@ const ChatTemplatesPage = ({ devices, isMobile, toggleSidebar }) => {
                       <div style={styles.templateName}>{template.name}</div>
                     </div>
                     <div style={styles.actions}>
-                      <button className="btn btn-outline" onClick={() => openEditForm(template)}><BsPencilSquare /> Edit</button>
-                      <button className="btn btn-outline" style={styles.deleteBtn} onClick={() => handleDelete(template)}><BsTrash /> Delete</button>
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => openEditForm(template)}><BsPencilSquare /> Edit</button>
+                      <button type="button" className="btn btn-danger-ghost btn-sm" onClick={() => handleDelete(template)}><BsTrash /> Delete</button>
                     </div>
                   </div>
                   <div style={styles.templateBody}>{template.content}</div>
@@ -227,8 +227,8 @@ const ChatTemplatesPage = ({ devices, isMobile, toggleSidebar }) => {
                 </div>
 
                 <div style={styles.formActions}>
-                  <button type="submit" className="btn btn-primary" disabled={saving || devices.length === 0}>{saving ? 'Saving...' : editingId ? 'Update Template' : 'Save Template'}</button>
-                  <button type="button" className="btn btn-outline" onClick={resetForm}>Cancel</button>
+                  <button type="submit" className="btn btn-primary" disabled={saving || devices.length === 0}>{saving ? 'Saving...' : editingId ? 'Update template' : 'Save template'}</button>
+                  <button type="button" className="btn btn-secondary" onClick={resetForm}>Cancel</button>
                 </div>
               </form>
             )}
@@ -253,6 +253,7 @@ const styles = {
   content: { padding: '24px var(--page-x) 32px' },
   layout: { display: 'grid', gap: '1.5rem' },
   cardHeader: { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '1rem', marginBottom: '1.5rem' },
+  cardHeaderText: { flex: 1, minWidth: 0 },
   cardTitle: { display: 'flex', alignItems: 'center', gap: '0.5rem', margin: 0 },
   emptyState: { minHeight: '220px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '0.75rem' },
   templateList: { display: 'flex', flexDirection: 'column', gap: '1rem' },
@@ -264,7 +265,6 @@ const styles = {
   deviceRow: { display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.875rem' },
   deviceChip: { padding: '0.25rem 0.6rem', borderRadius: '999px', backgroundColor: '#dcfce7', color: '#166534', fontSize: '0.75rem', fontWeight: 600 },
   actions: { display: 'flex', gap: '0.75rem' },
-  deleteBtn: { color: 'var(--danger)', borderColor: 'var(--danger)' },
   deviceGrid: { display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0.75rem' },
   deviceOption: { display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.875rem' },
   formActions: { display: 'flex', gap: '0.75rem' }

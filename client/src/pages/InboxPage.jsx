@@ -391,12 +391,17 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
             Connect your device in the Settings page to view your inbox.
           </p>
           {devices.length > 1 && (
-            <button className="btn btn-outline" onClick={() => setActiveDeviceId(null)}>Switch Device</button>
+            <button className="btn btn-secondary" onClick={() => setActiveDeviceId(null)}>Switch device</button>
           )}
         </div>
       </div>
     );
   }
+
+  const notifyLabel = notifyState === 'granted' ? 'Desktop notifications are on for new messages'
+    : notifyState === 'denied' ? 'Notifications are blocked in this browser. Allow them in the site settings.'
+      : notifyState === 'unsupported' ? 'This browser does not support notifications'
+        : 'Turn on desktop notifications for new messages';
 
   return (
     <div style={styles.container}>
@@ -435,17 +440,17 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
 
           <div style={styles.topbarIcons}>
             {devices.length > 1 && (
-              <button className="btn btn-outline hide-on-mobile" style={{ padding: '0.25rem 0.5rem', fontSize: '0.75rem' }} onClick={() => setActiveDeviceId(null)}>
+              <button className="btn btn-secondary btn-sm hide-on-mobile" onClick={() => setActiveDeviceId(null)}>
                 {activeDevice.name} (Switch)
               </button>
             )}
             <button
-              style={{ ...styles.iconBadgeBtn, border: 'none', cursor: notifyState === 'default' ? 'pointer' : 'default' }}
+              type="button"
+              className="btn btn-ghost btn-icon"
+              style={{ position: 'relative', cursor: notifyState === 'default' ? 'pointer' : 'default' }}
               onClick={async () => setNotifyState(await requestNotifications())}
-              title={notifyState === 'granted' ? 'Desktop notifications are on for new messages'
-                : notifyState === 'denied' ? 'Notifications are blocked in this browser. Allow them in the site settings.'
-                  : notifyState === 'unsupported' ? 'This browser does not support notifications'
-                    : 'Turn on desktop notifications for new messages'}
+              title={notifyLabel}
+              aria-label={notifyLabel}
             >
               {notifyState === 'granted' ? <BsBell size={16} color="var(--brand-primary)" /> : <BsBellSlash size={16} color="var(--text-secondary)" />}
               {chats.filter((c) => c.unreadCount > 0).length > 0 && (
@@ -511,7 +516,7 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
           <div style={{ ...styles.modalCard, maxWidth: '520px', maxHeight: '90vh', overflowY: 'auto' }}>
             <div style={styles.modalHeader}>
               <h3 style={styles.modalTitle}>Send template to {activeChat.name}</h3>
-              <button style={styles.modalCloseBtn} onClick={() => setIsTemplateOpen(false)}>
+              <button type="button" className="btn btn-ghost btn-icon" onClick={() => setIsTemplateOpen(false)} aria-label="Close" title="Close">
                 <BsX size={20} />
               </button>
             </div>
@@ -520,7 +525,7 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
               {templateError ? <p style={styles.modalError}>{templateError}</p> : null}
             </div>
             <div style={styles.modalFooter}>
-              <button className="btn btn-outline" onClick={() => setIsTemplateOpen(false)}>Cancel</button>
+              <button className="btn btn-secondary" onClick={() => setIsTemplateOpen(false)}>Cancel</button>
               <button
                 className="btn btn-primary"
                 onClick={handleSendTemplate}
@@ -539,7 +544,10 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
             <div style={styles.modalHeader}>
               <h3 style={styles.modalTitle}>New Chat</h3>
               <button
-                style={styles.modalCloseBtn}
+                type="button"
+                className="btn btn-ghost btn-icon"
+                aria-label="Close"
+                title="Close"
                 onClick={() => {
                   setIsStartChatOpen(false);
                   setNewChatNumber('');
@@ -563,7 +571,7 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
             </div>
             <div style={styles.modalFooter}>
               <button
-                className="btn btn-outline"
+                className="btn btn-secondary"
                 onClick={() => {
                   setIsStartChatOpen(false);
                   setNewChatNumber('');
@@ -577,7 +585,7 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
                 onClick={handleStartChat}
                 disabled={isStartingChat || !newChatNumber.trim()}
               >
-                {isStartingChat ? 'Opening...' : 'Open Chat'}
+                {isStartingChat ? 'Opening...' : 'Open chat'}
               </button>
             </div>
           </div>
@@ -631,47 +639,15 @@ const styles = {
     backgroundColor: 'white',
     flexShrink: 0
   },
-  topbarInputWrapper: {
-    display: 'flex',
-    alignItems: 'center',
-    backgroundColor: 'var(--bg-secondary)',
-    borderRadius: '8px',
-    border: '1px solid var(--border-color)',
-    width: '300px',
-  },
-  topbarInput: {
-    border: 'none',
-    backgroundColor: 'transparent',
-    padding: '0.5rem',
-    fontSize: '0.8125rem',
-    flex: 1,
-    outline: 'none',
-  },
-  topbarShortcut: {
-    fontSize: '0.65rem',
-    border: '1px solid var(--border-color)',
-    borderRadius: '4px',
-    padding: '1px 4px',
-    color: 'var(--text-muted)',
-    marginRight: '0.5rem',
-    backgroundColor: 'white'
-  },
   topbarIcons: {
     display: 'flex',
     alignItems: 'center',
     gap: '1.25rem'
   },
-  iconBadgeBtn: {
-    position: 'relative',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    cursor: 'pointer'
-  },
   notificationBadge: {
     position: 'absolute',
-    top: '-4px',
-    right: '-4px',
+    top: '4px',
+    right: '4px',
     backgroundColor: 'var(--danger)',
     color: 'white',
     fontSize: '0.6rem',
@@ -682,12 +658,6 @@ const styles = {
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center'
-  },
-  langText: {
-    fontSize: '0.8125rem',
-    fontWeight: 600,
-    color: 'var(--text-secondary)',
-    cursor: 'pointer'
   },
   profileAvatar: {
     width: '32px',
@@ -797,15 +767,6 @@ const styles = {
   modalTitle: {
     margin: 0,
     fontSize: '1rem'
-  },
-  modalCloseBtn: {
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    background: 'none',
-    border: 'none',
-    cursor: 'pointer',
-    color: 'var(--text-muted)'
   },
   modalBody: {
     padding: '1rem 1.25rem'

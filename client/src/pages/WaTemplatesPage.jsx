@@ -170,11 +170,11 @@ const WaTemplatesPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile,
                 </select>
               )}
               <div style={{ flex: 1 }} />
-              <button className="btn btn-outline" onClick={() => load(true)} disabled={loading}>
+              <button type="button" className="btn btn-secondary" onClick={() => load(true)} disabled={loading}>
                 <BsArrowRepeat /> {loading ? 'Loading...' : 'Refresh'}
               </button>
-              <button className="btn btn-primary" onClick={() => setShowForm(true)}>
-                <BsPlus size={18} /> New template
+              <button type="button" className="btn btn-primary" onClick={() => setShowForm(true)}>
+                <BsPlus /> New template
               </button>
             </div>
 
@@ -184,7 +184,7 @@ const WaTemplatesPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile,
               <form className="card" onSubmit={handleCreate} style={{ marginBottom: '1.5rem' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
                   <h3 style={{ margin: 0 }}>New template</h3>
-                  <button type="button" style={styles.iconBtn} onClick={() => setShowForm(false)}><BsX size={22} /></button>
+                  <button type="button" className="btn btn-ghost btn-icon btn-sm" onClick={() => setShowForm(false)} aria-label="Close" title="Close"><BsX /></button>
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '2fr 1fr 1fr', gap: '1rem' }}>
                   <div className="input-group">
@@ -298,13 +298,19 @@ const WaTemplatesPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile,
                       {button.type === 'PHONE_NUMBER' && (
                         <input className="input-field" style={{ flex: 1, marginBottom: 0 }} placeholder="+6281234567890" value={button.phoneNumber || ''} onChange={(e) => updateButton(index, { phoneNumber: e.target.value })} />
                       )}
-                      <button type="button" style={styles.iconBtn} onClick={() => setForm((p) => ({ ...p, buttons: p.buttons.filter((_, i) => i !== index) }))}>
-                        <BsX size={20} />
+                      <button
+                        type="button"
+                        className="btn btn-danger-ghost btn-icon"
+                        onClick={() => setForm((p) => ({ ...p, buttons: p.buttons.filter((_, i) => i !== index) }))}
+                        aria-label="Remove button"
+                        title="Remove button"
+                      >
+                        <BsX />
                       </button>
                     </div>
                   ))}
                   {form.buttons.length < 3 && (
-                    <button type="button" className="btn btn-outline" onClick={() => setForm((p) => ({ ...p, buttons: [...p.buttons, { type: 'QUICK_REPLY', text: '' }] }))}>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => setForm((p) => ({ ...p, buttons: [...p.buttons, { type: 'QUICK_REPLY', text: '' }] }))}>
                       <BsPlus /> Add button
                     </button>
                   )}
@@ -336,7 +342,7 @@ const WaTemplatesPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile,
                         <div style={styles.body}>{t.body.text}</div>
                         {t.rejectedReason && <div style={{ color: 'var(--danger)', fontSize: '0.8rem' }}>Rejected: {t.rejectedReason}</div>}
                       </div>
-                      <button style={styles.iconBtn} onClick={() => handleDelete(t)} title="Delete">
+                      <button type="button" className="btn btn-danger-ghost btn-icon btn-sm" onClick={() => handleDelete(t)} aria-label={`Delete ${t.name}`} title="Delete">
                         <BsTrash />
                       </button>
                     </div>
@@ -359,8 +365,7 @@ const styles = {
   toolbar: { display: 'flex', gap: '0.75rem', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap' },
   row: { display: 'flex', gap: '1rem', alignItems: 'flex-start', padding: '1rem 1.25rem', borderBottom: '1px solid var(--border-color)' },
   body: { marginTop: '0.35rem', fontSize: '0.875rem', color: 'var(--text-secondary)', whiteSpace: 'pre-wrap' },
-  badge: { padding: '0.1rem 0.5rem', borderRadius: '999px', fontSize: '0.7rem', fontWeight: 700 },
-  iconBtn: { background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-secondary)', padding: '0.35rem' }
+  badge: { padding: '0.1rem 0.5rem', borderRadius: '999px', fontSize: '0.7rem', fontWeight: 700 }
 };
 
 export default WaTemplatesPage;

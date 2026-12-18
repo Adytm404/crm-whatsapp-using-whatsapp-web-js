@@ -76,7 +76,7 @@ const UsersPanel = ({ isMobile, onError }) => {
           </p>
         </div>
         {!showForm && (
-          <button className="btn btn-primary" onClick={() => setShowForm(true)}><BsPlus size={18} /> Add user</button>
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => setShowForm(true)}><BsPlus /> Add user</button>
         )}
       </div>
 
@@ -106,7 +106,7 @@ const UsersPanel = ({ isMobile, onError }) => {
           </div>
           <div style={{ display: 'flex', gap: '0.75rem' }}>
             <button type="submit" className="btn btn-primary" disabled={busy}>Create user</button>
-            <button type="button" className="btn btn-outline" onClick={() => setShowForm(false)}>Cancel</button>
+            <button type="button" className="btn btn-secondary" onClick={() => setShowForm(false)}>Cancel</button>
           </div>
         </form>
       )}
@@ -128,13 +128,20 @@ const UsersPanel = ({ isMobile, onError }) => {
             >
               {Object.entries(ROLE_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
-            <button className="btn btn-outline" style={styles.iconBtn} title="Set a new password" onClick={() => { setResetFor(user); setResetPassword(''); }}>
+            <button
+              type="button"
+              className="btn btn-ghost btn-icon btn-sm"
+              title="Set a new password"
+              aria-label={`Set a new password for ${user.email}`}
+              onClick={() => { setResetFor(user); setResetPassword(''); }}
+            >
               <BsKey />
             </button>
             <button
-              className="btn btn-outline"
-              style={{ ...styles.iconBtn, color: 'var(--danger)', borderColor: 'var(--danger)' }}
+              type="button"
+              className="btn btn-danger-ghost btn-icon btn-sm"
               title="Delete user"
+              aria-label={`Delete ${user.email}`}
               disabled={busy || user.id === me.id}
               onClick={() => handleDelete(user)}
             >
@@ -152,7 +159,7 @@ const UsersPanel = ({ isMobile, onError }) => {
           </div>
           <div style={{ display: 'flex', gap: '0.75rem' }}>
             <button type="submit" className="btn btn-primary" disabled={busy}>Save password</button>
-            <button type="button" className="btn btn-outline" onClick={() => setResetFor(null)}>Cancel</button>
+            <button type="button" className="btn btn-secondary" onClick={() => setResetFor(null)}>Cancel</button>
           </div>
         </form>
       )}
@@ -163,8 +170,7 @@ const UsersPanel = ({ isMobile, onError }) => {
 const styles = {
   box: { padding: '1rem', borderRadius: '10px', background: 'var(--bg-tertiary)', border: '1px solid var(--border-color)', marginBottom: '1rem' },
   list: { display: 'flex', flexDirection: 'column', border: '1px solid var(--border-color)', borderRadius: '10px', overflow: 'hidden' },
-  row: { display: 'flex', alignItems: 'center', gap: '0.6rem', padding: '0.75rem 1rem', borderBottom: '1px solid var(--border-color)', background: 'white', flexWrap: 'wrap' },
-  iconBtn: { padding: '0.35rem 0.55rem' }
+  row: { display: 'flex', alignItems: 'center', gap: '0.6rem', padding: '0.75rem 1rem', borderBottom: '1px solid var(--border-color)', background: 'white', flexWrap: 'wrap' }
 };
 
 export default UsersPanel;

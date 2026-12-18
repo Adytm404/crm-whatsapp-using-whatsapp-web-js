@@ -105,14 +105,9 @@
 .z-head__controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .z-menu-btn { display: none; }
 
-.z-seg { display: inline-flex; padding: 2px; gap: 2px; border-radius: 10px; background: var(--z-raised); border: 1px solid var(--z-hair); }
-.z-seg button {
-  height: 32px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent; color: var(--z-body);
-  font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; transition: background-color 150ms var(--z-ease), color 150ms var(--z-ease);
-}
-.z-seg button:hover { color: var(--z-ink); }
-.z-seg button[aria-pressed='true'] { background: var(--z-surface); color: var(--z-ink); box-shadow: 0 1px 2px rgba(28, 31, 27, 0.08), 0 0 0 1px var(--z-hair); }
-.z-seg button:focus-visible, .z-select:focus-visible, .z-date:focus-visible { outline: 2px solid var(--z-accent); outline-offset: 1px; }
+/* The period picker uses the global .seg; only its control height matches the select beside it. */
+.z-seg .seg-btn { height: 32px; padding: 0 12px; }
+.z-select:focus-visible, .z-date:focus-visible { outline: 2px solid var(--z-accent); outline-offset: 1px; }
 
 .z-select, .z-date {
   height: 38px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--z-hair-strong); background: var(--z-surface);
@@ -223,7 +218,7 @@
   .z-head { align-items: stretch; flex-direction: column; }
   .z-head__controls { width: 100%; }
   .z-seg { width: 100%; }
-  .z-seg button { flex: 1; padding: 0 6px; }
+  .z-seg .seg-btn { flex: 1; padding: 0 6px; }
   .z-select { max-width: none; width: 100%; }
   .z-stats { gap: 12px; }
   .z-stat { padding: 16px; }
@@ -235,5 +230,5 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .z-side, .z-nav__link, .z-seg button { transition: none; }
+  .z-side, .z-nav__link { transition: none; }
 }

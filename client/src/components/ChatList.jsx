@@ -130,7 +130,7 @@ const ChatList = ({ chats, activeChat, activeDeviceId, onSelectChat, isMobile, t
 
       <div style={styles.searchContainer}>
         <div style={styles.actionsRow}>
-          <button style={styles.newChatBtn} onClick={onStartChat} title="New chat">
+          <button type="button" className="btn btn-secondary btn-icon btn-sm" onClick={onStartChat} title="New chat" aria-label="New chat">
             <BsPlus size={18} />
           </button>
         </div>
@@ -143,16 +143,18 @@ const ChatList = ({ chats, activeChat, activeDeviceId, onSelectChat, isMobile, t
             onChange={(e) => setSearchQuery(e.target.value)}
           />
         </div>
-        <div style={styles.views} role="tablist" aria-label="Filter conversations">
+        <div className="seg" style={styles.views} role="tablist" aria-label="Filter conversations">
           {VIEWS.map((v) => (
             <button
               key={v.id}
+              type="button"
               role="tab"
               aria-selected={view === v.id}
-              style={{ ...styles.viewBtn, ...(view === v.id ? styles.viewBtnActive : {}) }}
+              className="seg-btn"
+              style={styles.viewBtn}
               onClick={() => setView(v.id)}
             >
-              {v.label}{counts[v.id] ? <span style={styles.viewCount}>{counts[v.id]}</span> : null}
+              {v.label}{counts[v.id] ? <span className="tab-count">{counts[v.id]}</span> : null}
             </button>
           ))}
         </div>
@@ -240,10 +242,9 @@ const ChatList = ({ chats, activeChat, activeDeviceId, onSelectChat, isMobile, t
 };
 
 const styles = {
-  views: { display: 'flex', gap: '0.3rem', marginTop: '0.6rem', flexWrap: 'wrap' },
-  viewBtn: { border: '1px solid var(--border-color)', background: 'white', borderRadius: '999px', padding: '0.2rem 0.6rem', fontSize: '0.72rem', cursor: 'pointer', color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '0.3rem' },
-  viewBtnActive: { background: 'var(--brand-primary)', borderColor: 'var(--brand-primary)', color: 'white' },
-  viewCount: { fontSize: '0.65rem', fontWeight: 700, opacity: 0.85 },
+  // Full width, and scrolls sideways instead of overflowing when the counts get long.
+  views: { display: 'flex', width: '100%', marginTop: '0.6rem', overflowX: 'auto', scrollbarWidth: 'none' },
+  viewBtn: { flex: '1 0 auto' },
   assignee: { position: 'absolute', right: '-4px', bottom: '-4px', width: '20px', height: '20px', borderRadius: '50%', background: '#334155', color: 'white', fontSize: '0.55rem', fontWeight: 700, display: 'grid', placeItems: 'center', border: '2px solid white' },
   tagRow: { display: 'flex', gap: '0.25rem', flexWrap: 'wrap', marginTop: '0.2rem' },
   tag: { fontSize: '0.6rem', padding: '0.05rem 0.4rem', borderRadius: '6px', background: '#eef2ff', color: '#3730a3', fontWeight: 600 },
@@ -275,18 +276,6 @@ const styles = {
     display: 'flex',
     justifyContent: 'flex-end',
     marginBottom: '0.75rem'
-  },
-  newChatBtn: {
-    width: '32px',
-    height: '32px',
-    borderRadius: '999px',
-    border: '1px solid var(--border-color)',
-    backgroundColor: '#fff',
-    color: 'var(--brand-primary)',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    cursor: 'pointer'
   },
   searchInputWrapper: {
     marginBottom: '0.75rem',
@@ -329,11 +318,6 @@ const styles = {
     borderRadius: '50%',
     flexShrink: 0,
     backgroundColor: '#e2e8f0'
-  },
-  avatarImg: {
-    width: '100%',
-    height: '100%',
-    objectFit: 'cover'
   },
   avatarPlaceholder: {
     width: '100%',

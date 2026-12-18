@@ -122,7 +122,7 @@ const ChatWindow = ({ messages, chat, onReply, isMobile, onBack, pipelines = [],
       <div style={{ ...styles.header, justifyContent: 'space-between', gap: '0.75rem', flexWrap: 'wrap', height: 'auto', minHeight: styles.header.height }}>
         <div style={styles.headerInfo}>
           {isMobile && (
-            <button onClick={onBack} style={styles.backButton}>
+            <button type="button" className="btn btn-ghost btn-icon" onClick={onBack} aria-label="Back" title="Back">
               <BsArrowLeft size={20} />
             </button>
           )}
@@ -159,19 +159,23 @@ const ChatWindow = ({ messages, chat, onReply, isMobile, onBack, pipelines = [],
             {users.map((u) => <option key={u.id} value={u.id}>{u.name || u.email}</option>)}
           </select>
           <button
-            style={{ ...styles.botBtn, ...(botPaused ? styles.botBtnPaused : {}) }}
+            type="button"
+            className="btn btn-secondary btn-sm"
+            aria-label={botPaused ? 'Bot paused' : 'Bot on'}
             onClick={() => update('bot', botPaused ? { paused: false } : { paused: true, hours: 0 })}
             title={botPaused
               ? (botPausedForever ? 'Bot paused until you resume it. Click to resume.' : `Bot paused until ${formatClock(chat.botPausedUntil)} (an agent replied). Click to resume now.`)
               : 'Auto-replies and AI are active. Click to pause them for this chat.'}
           >
-            {botPaused ? <BsPauseCircle /> : <BsRobot />}
+            {botPaused ? <BsPauseCircle style={{ color: 'var(--warning)' }} /> : <BsRobot style={{ color: 'var(--brand-primary)' }} />}
             <span className="hide-on-mobile">{botPaused ? 'Bot paused' : 'Bot on'}</span>
           </button>
           <button
+            type="button"
+            className="btn btn-ghost btn-icon"
             onClick={() => setShowInfoPanel(true)}
-            style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-secondary)' }}
-            title="Contact Info"
+            title="Contact info"
+            aria-label="Contact info"
           >
             <BsInfoCircle size={20} />
           </button>
@@ -196,9 +200,12 @@ const ChatWindow = ({ messages, chat, onReply, isMobile, onBack, pipelines = [],
             >
               {!isMe && hoveredMsgId === msg.id && (
                 <button
+                  type="button"
+                  className="btn btn-secondary btn-icon btn-sm"
                   style={styles.replyButtonOutside}
                   onClick={() => onReply(msg)}
                   title="Reply"
+                  aria-label="Reply"
                 >
                   <BsReplyFill size={16} />
                 </button>
@@ -267,9 +274,12 @@ const ChatWindow = ({ messages, chat, onReply, isMobile, onBack, pipelines = [],
 
               {isMe && hoveredMsgId === msg.id && (
                 <button
+                  type="button"
+                  className="btn btn-secondary btn-icon btn-sm"
                   style={styles.replyButtonOutside}
                   onClick={() => onReply(msg)}
                   title="Reply"
+                  aria-label="Reply"
                 >
                   <BsReplyFill size={16} />
                 </button>
@@ -287,7 +297,7 @@ const ChatWindow = ({ messages, chat, onReply, isMobile, onBack, pipelines = [],
       }}>
         <div style={styles.infoPanelHeader}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-            <button onClick={() => setShowInfoPanel(false)} style={styles.closeButton}>
+            <button type="button" className="btn btn-ghost btn-icon" onClick={() => setShowInfoPanel(false)} aria-label="Close" title="Close">
               <BsX size={24} />
             </button>
             <h3 style={{ margin: 0, fontSize: '1.125rem' }}>Contact Info</h3>
@@ -337,7 +347,7 @@ const ChatWindow = ({ messages, chat, onReply, isMobile, onBack, pipelines = [],
                   onChange={(e) => setProfileDraft((p) => ({ ...p, notes: e.target.value }))}
                 />
               </div>
-              <button className="btn btn-primary" onClick={saveProfile} disabled={savingProfile} style={{ width: '100%' }}>
+              <button type="button" className="btn btn-primary btn-block" onClick={saveProfile} disabled={savingProfile}>
                 {savingProfile ? 'Saving...' : 'Save contact'}
               </button>
               <label style={styles.optOutRow}>
@@ -360,9 +370,11 @@ const ChatWindow = ({ messages, chat, onReply, isMobile, onBack, pipelines = [],
                   <div style={{ fontWeight: 500, fontSize: '1rem' }}>{displayPhoneNumber}</div>
                 </div>
                 <button
+                  type="button"
+                  className="btn btn-ghost btn-icon btn-sm"
                   onClick={() => handleCopy(displayPhoneNumber)}
-                  style={styles.copyButton}
-                  title="Copy Phone Number"
+                  title="Copy phone number"
+                  aria-label="Copy phone number"
                   disabled={!displayPhoneNumber}
                 >
                   {copied ? <BsCheckCircle color="var(--brand-primary)" size={20} /> : <BsFiles size={18} />}
@@ -375,9 +387,11 @@ const ChatWindow = ({ messages, chat, onReply, isMobile, onBack, pipelines = [],
                 <div style={{ fontWeight: 400, fontSize: '0.875rem', wordBreak: 'break-all' }}>{chat.id}</div>
               </div>
               <button
+                type="button"
+                className="btn btn-ghost btn-icon btn-sm"
                 onClick={() => handleCopy(chat.id)}
-                style={styles.copyButton}
                 title="Copy ID"
+                aria-label="Copy ID"
               >
                 <BsFiles size={18} />
               </button>
@@ -417,12 +431,12 @@ const ChatWindow = ({ messages, chat, onReply, isMobile, onBack, pipelines = [],
               </div>
 
               <button
-                className="btn btn-primary"
+                type="button"
+                className="btn btn-primary btn-block"
                 onClick={handleSavePipeline}
                 disabled={isAssigningPipeline || (!!selectedPipelineId && !selectedStageId)}
-                style={{ width: '100%' }}
               >
-                {isAssigningPipeline ? 'Menyimpan...' : 'Simpan Pipeline'}
+                {isAssigningPipeline ? 'Saving...' : 'Save pipeline'}
               </button>
             </div>
           )}
@@ -435,8 +449,6 @@ const ChatWindow = ({ messages, chat, onReply, isMobile, onBack, pipelines = [],
 const styles = {
   headerActions: { display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', justifyContent: 'flex-end', minWidth: 0 },
   assignSelect: { width: 'auto', maxWidth: '150px', marginBottom: 0, padding: '0.3rem 0.5rem', fontSize: '0.8rem' },
-  botBtn: { display: 'flex', alignItems: 'center', gap: '0.3rem', padding: '0.3rem 0.6rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'white', fontSize: '0.78rem', cursor: 'pointer', color: '#047857' },
-  botBtnPaused: { color: '#b45309', background: '#fffbeb', borderColor: '#fcd34d' },
   stopBadge: { display: 'flex', alignItems: 'center', gap: '0.25rem', fontSize: '0.7rem', fontWeight: 700, color: '#b91c1c', background: '#fee2e2', padding: '0.2rem 0.5rem', borderRadius: '6px' },
   optOutRow: { display: 'flex', gap: '0.5rem', alignItems: 'flex-start', marginTop: '1rem', fontSize: '0.85rem', cursor: 'pointer' },
   container: {
@@ -458,23 +470,6 @@ const styles = {
     display: 'flex',
     alignItems: 'center',
     gap: '1rem'
-  },
-  backButton: {
-    background: 'none',
-    border: 'none',
-    cursor: 'pointer',
-    color: 'var(--text-primary)',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: '0.25rem',
-    marginRight: '-0.25rem'
-  },
-  avatarImg: {
-    width: '40px',
-    height: '40px',
-    borderRadius: '50%',
-    objectFit: 'cover'
   },
   avatarPlaceholder: {
     width: '40px',
@@ -580,20 +575,8 @@ const styles = {
     fontSize: '0.875rem'
   },
   replyButtonOutside: {
-    background: 'white',
-    border: '1px solid var(--border-color)',
-    borderRadius: '50%',
-    width: '28px',
-    height: '28px',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    cursor: 'pointer',
-    color: 'var(--text-secondary)',
     alignSelf: 'center',
-    margin: '0 0.5rem',
-    boxShadow: '0 1px 2px rgba(0,0,0,0.1)',
-    transition: 'all 0.2s',
+    margin: '0 0.5rem'
   },
   quotedMessageBox: {
     backgroundColor: 'rgba(0,0,0,0.05)',
@@ -633,16 +616,6 @@ const styles = {
     borderBottom: '1px solid var(--border-color)',
     flexShrink: 0
   },
-  closeButton: {
-    background: 'none',
-    border: 'none',
-    cursor: 'pointer',
-    color: 'var(--text-secondary)',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: '0'
-  },
   infoPanelBody: {
     flex: 1,
     overflowY: 'auto'
@@ -655,12 +628,6 @@ const styles = {
     alignItems: 'center',
     marginBottom: '0.5rem',
     boxShadow: '0 1px 2px rgba(0,0,0,0.05)'
-  },
-  infoPanelAvatar: {
-    width: '120px',
-    height: '120px',
-    borderRadius: '50%',
-    objectFit: 'cover'
   },
   infoPanelSection: {
     backgroundColor: 'white',
@@ -675,18 +642,6 @@ const styles = {
     marginBottom: '1rem',
     paddingBottom: '1rem',
     borderBottom: '1px solid #f0f2f5'
-  },
-  copyButton: {
-    background: 'none',
-    border: 'none',
-    color: 'var(--text-muted)',
-    cursor: 'pointer',
-    padding: '0.5rem',
-    borderRadius: '50%',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    transition: 'background-color 0.2s',
   }
 };
 

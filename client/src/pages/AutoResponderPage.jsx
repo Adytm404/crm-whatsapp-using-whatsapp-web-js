@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { BsClockHistory, BsList, BsPlus, BsTrash, BsPencilSquare, BsRobot, BsPaperclip, BsX } from 'react-icons/bs';
+import { BsClockHistory, BsList, BsPlusLg, BsTrash, BsPencilSquare, BsRobot, BsPaperclip, BsX } from 'react-icons/bs';
 import api from '../services/api';
 import Modal from '../components/Modal';
 
@@ -258,14 +258,14 @@ const AutoResponderPage = ({ devices, isMobile, toggleSidebar }) => {
         <div style={{ ...styles.layout, gridTemplateColumns: isMobile ? '1fr' : '1.3fr 1fr' }}>
           <div className="card">
             <div style={styles.cardHeader}>
-              <div>
+              <div style={styles.cardHeaderText}>
                 <h3 style={styles.cardTitle}><BsRobot color="var(--brand-primary)" /> Rules</h3>
                 <p className="text-muted" style={{ margin: '0.5rem 0 0 0', fontSize: '0.875rem' }}>
                   Incoming messages only. Each rule is pinned to one device session.
                 </p>
               </div>
-              <button className="btn btn-primary" onClick={openCreateForm} disabled={!hasConfiguredDevices}>
-                <BsPlus /> Add Rule
+              <button type="button" className="btn btn-primary btn-sm" onClick={openCreateForm} disabled={!hasConfiguredDevices}>
+                <BsPlusLg /> Add rule
               </button>
             </div>
 
@@ -339,10 +339,10 @@ const AutoResponderPage = ({ devices, isMobile, toggleSidebar }) => {
                   <div style={styles.replyPreview}>{rule.replyText}</div>
 
                   <div style={styles.ruleActions}>
-                    <button className="btn btn-outline" onClick={() => openEditForm(rule)}>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => openEditForm(rule)}>
                       <BsPencilSquare /> Edit
                     </button>
-                    <button className="btn btn-outline" style={styles.deleteBtn} onClick={() => handleDelete(rule)}>
+                    <button type="button" className="btn btn-danger-ghost btn-sm" onClick={() => handleDelete(rule)}>
                       <BsTrash /> Delete
                     </button>
                   </div>
@@ -468,10 +468,12 @@ const AutoResponderPage = ({ devices, isMobile, toggleSidebar }) => {
                       </a>
                       <button
                         type="button"
-                        style={styles.clearMediaBtn}
+                        className="btn btn-danger-ghost btn-icon btn-sm"
                         onClick={() => setForm((prev) => ({ ...prev, removeMedia: true, existingMedia: prev.existingMedia, uploadedFile: null }))}
+                        aria-label="Remove attachment"
+                        title="Remove attachment"
                       >
-                        <BsX size={16} />
+                        <BsX />
                       </button>
                     </div>
                   ) : null}
@@ -480,10 +482,12 @@ const AutoResponderPage = ({ devices, isMobile, toggleSidebar }) => {
                       <span style={styles.mediaName}>{form.uploadedFile.name}</span>
                       <button
                         type="button"
-                        style={styles.clearMediaBtn}
+                        className="btn btn-danger-ghost btn-icon btn-sm"
                         onClick={() => setForm((prev) => ({ ...prev, uploadedFile: null }))}
+                        aria-label="Remove selected file"
+                        title="Remove selected file"
                       >
-                        <BsX size={16} />
+                        <BsX />
                       </button>
                     </div>
                   ) : null}
@@ -515,9 +519,9 @@ const AutoResponderPage = ({ devices, isMobile, toggleSidebar }) => {
 
                 <div style={styles.formActions}>
                   <button type="submit" className="btn btn-primary" disabled={saving || !hasConfiguredDevices}>
-                    {saving ? 'Saving...' : editingId ? 'Update Rule' : 'Save Rule'}
+                    {saving ? 'Saving...' : editingId ? 'Update rule' : 'Save rule'}
                   </button>
-                  <button type="button" className="btn btn-outline" onClick={resetForm}>
+                  <button type="button" className="btn btn-secondary" onClick={resetForm}>
                     Cancel
                   </button>
                 </div>
@@ -560,6 +564,10 @@ const styles = {
     justifyContent: 'space-between',
     gap: '1rem',
     marginBottom: '1.5rem'
+  },
+  cardHeaderText: {
+    flex: 1,
+    minWidth: 0
   },
   cardTitle: {
     display: 'flex',
@@ -662,10 +670,6 @@ const styles = {
     gap: '0.75rem',
     marginTop: '1rem'
   },
-  deleteBtn: {
-    color: 'var(--danger)',
-    borderColor: 'var(--danger)'
-  },
   builderEmpty: {
     minHeight: '280px',
     display: 'flex',
@@ -706,15 +710,6 @@ const styles = {
   mediaName: {
     fontSize: '0.875rem',
     color: 'var(--text-primary)'
-  },
-  clearMediaBtn: {
-    background: 'none',
-    border: 'none',
-    cursor: 'pointer',
-    color: 'var(--danger)',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center'
   },
   daysGrid: {
     display: 'grid',

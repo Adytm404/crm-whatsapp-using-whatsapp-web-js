@@ -338,9 +338,9 @@ const DashboardPage = ({ devices = [], isMobile, toggleSidebar }) => {
             </div>
           </div>
           <div className="z-head__controls">
-            <div className="z-seg" role="group" aria-label="Period">
+            <div className="seg z-seg" role="group" aria-label="Period">
               {RANGES.map((r) => (
-                <button key={r.key} type="button" aria-pressed={range === r.key} onClick={() => setRange(r.key)}>{r.label}</button>
+                <button key={r.key} type="button" className="seg-btn" aria-pressed={range === r.key} onClick={() => setRange(r.key)}>{r.label}</button>
               ))}
             </div>
             {devices.length > 1 && (

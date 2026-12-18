@@ -373,17 +373,15 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
                   <label className="input-label" style={{ marginBottom: 0 }}>Target Numbers (One per line)</label>
                   <button
                     type="button"
-                    className="btn btn-outline"
-                    style={styles.importButton}
+                    className="btn btn-secondary btn-sm"
                     onClick={handleImportSessionNumbers}
                     disabled={isSending || isImportingSession || !activeDeviceId}
                   >
-                    <BsDownload /> {isImportingSession ? 'Importing...' : 'Import Device Customers'}
+                    <BsDownload /> {isImportingSession ? 'Importing...' : 'Import device customers'}
                   </button>
                   <button
                     type="button"
-                    className="btn btn-outline"
-                    style={styles.importButton}
+                    className="btn btn-secondary btn-sm"
                     onClick={() => csvInputRef.current?.click()}
                     disabled={isSending}
                   >
@@ -454,14 +452,13 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
 
               <button 
                 type="submit" 
-                className="btn btn-primary" 
-                style={{width: '100%', padding: '0.75rem', fontSize: '1rem'}}
+                className="btn btn-primary btn-lg btn-block"
                 disabled={isSending || !numbers.trim() || !templateSelection?.ready}
               >
                 {isSending ? (
-                  <><BsPauseFill /> Sending Broadcast...</>
+                  <><BsPauseFill /> Sending broadcast...</>
                 ) : (
-                  <><BsPlay size={20} /> {scheduleAt ? 'Schedule Broadcast' : 'Start Broadcast'}</>
+                  <><BsPlay /> {scheduleAt ? 'Schedule broadcast' : 'Start broadcast'}</>
                 )}
               </button>
             </form>
@@ -560,7 +557,7 @@ const BroadcastPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
                       <td style={styles.td}>{b.skipped || 0}</td>
                       <td style={styles.td}>
                         {b.status === 'scheduled' && (
-                          <button className="btn btn-outline" style={{ padding: '0.2rem 0.5rem', fontSize: '0.75rem' }} onClick={() => cancelScheduled(b.id)}>
+                          <button type="button" className="btn btn-danger-ghost btn-sm" onClick={() => cancelScheduled(b.id)}>
                             <BsXCircle /> Cancel
                           </button>
                         )}
@@ -653,11 +650,6 @@ const styles = {
     marginBottom: '0.5rem',
     flexWrap: 'wrap'
   },
-  importButton: {
-    padding: '0.5rem 0.75rem',
-    fontSize: '0.8125rem',
-    whiteSpace: 'nowrap'
-  },
   filePreview: {
     display: 'flex',
     alignItems: 'center',
@@ -674,13 +666,6 @@ const styles = {
     gap: '0.5rem',
     fontSize: '0.875rem',
     fontWeight: 500
-  },
-  removeBtn: {
-    background: 'none',
-    border: 'none',
-    cursor: 'pointer',
-    color: 'var(--text-muted)',
-    display: 'flex'
   },
   emptyStatus: {
     textAlign: 'center',

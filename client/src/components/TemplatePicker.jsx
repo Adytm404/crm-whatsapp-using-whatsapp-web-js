@@ -102,7 +102,7 @@ const TemplatePicker = ({ deviceId, onChange }) => {
       <div className="input-group">
         <label className="input-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <span>Approved template</span>
-          <button type="button" className="btn btn-outline" style={{ padding: '0.15rem 0.5rem', fontSize: '0.75rem' }} onClick={() => load(true)} disabled={loading}>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => load(true)} disabled={loading}>
             <BsArrowRepeat /> {loading ? 'Loading' : 'Refresh'}
           </button>
         </label>
@@ -197,13 +197,19 @@ const styles = {
     gap: '0.4rem',
     marginTop: '0.6rem'
   },
+  // WhatsApp's own quick-reply look, not an app button.
   previewButton: {
-    padding: '0.25rem 0.6rem',
-    borderRadius: '999px',
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    height: '28px',
+    padding: '0 12px',
+    borderRadius: '8px',
     backgroundColor: 'white',
     color: '#0284c7',
-    fontSize: '0.8rem',
-    fontWeight: 600
+    fontSize: '13px',
+    fontWeight: 600,
+    whiteSpace: 'nowrap'
   }
 };
 

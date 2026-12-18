@@ -186,7 +186,7 @@ const MessageInput = ({ onSendMessage, replyTo, onCancelReply, templates = [], w
               The customer hasn't messaged in the last 24 hours. Start the conversation with an approved template.
             </div>
           </div>
-          <button type="button" className="btn btn-primary" onClick={onOpenTemplatePicker} style={{ whiteSpace: 'nowrap' }}>
+          <button type="button" className="btn btn-primary" onClick={onOpenTemplatePicker}>
             <BsFileEarmarkText /> Send template
           </button>
         </div>
@@ -212,7 +212,7 @@ const MessageInput = ({ onSendMessage, replyTo, onCancelReply, templates = [], w
           <div style={styles.replyBody}>
             {replyTo.hasMedia ? '📷 Media' : replyTo.body}
           </div>
-          <button style={styles.cancelReplyBtn} onClick={onCancelReply}>
+          <button type="button" className="btn btn-ghost btn-icon btn-sm" style={styles.cancelReplyBtn} onClick={onCancelReply} aria-label="Cancel reply" title="Cancel reply">
             <BsX size={18} />
           </button>
         </div>
@@ -224,7 +224,7 @@ const MessageInput = ({ onSendMessage, replyTo, onCancelReply, templates = [], w
             <BsPaperclip size={16} color="var(--text-secondary)" />
             <span style={styles.fileName}>{file.name}</span>
           </div>
-          <button style={styles.removeFileBtn} onClick={() => setFile(null)}>
+          <button type="button" className="btn btn-ghost btn-icon btn-sm" onClick={() => setFile(null)} aria-label="Remove file" title="Remove file">
             <BsX size={20} />
           </button>
         </div>
@@ -279,19 +279,22 @@ const MessageInput = ({ onSendMessage, replyTo, onCancelReply, templates = [], w
           style={{ display: 'none' }}
           onChange={handleFileChange}
         />
-        <button 
-          type="button" 
-          style={styles.attachBtn}
+        <button
+          type="button"
+          className="btn btn-ghost btn-icon"
           onClick={() => fileInputRef.current?.click()}
+          aria-label="Attach file"
+          title="Attach file"
         >
           <BsPaperclip size={20} />
         </button>
         {onOpenTemplatePicker && (
           <button
             type="button"
-            style={styles.attachBtn}
+            className="btn btn-ghost btn-icon"
             onClick={onOpenTemplatePicker}
             title="Send a WhatsApp template"
+            aria-label="Send a WhatsApp template"
           >
             <BsFileEarmarkText size={19} />
           </button>
@@ -332,13 +335,13 @@ const MessageInput = ({ onSendMessage, replyTo, onCancelReply, templates = [], w
           rows="1"
         />
         
-        <button 
-          type="submit" 
-          style={{
-            ...styles.sendBtn,
-            opacity: (isSending || (!message.trim() && !file)) ? 0.5 : 1
-          }}
+        <button
+          type="submit"
+          className="btn btn-primary btn-icon"
+          style={styles.sendBtn}
           disabled={isSending || (!message.trim() && !file)}
+          aria-label="Send"
+          title="Send"
         >
           <BsSend size={18} />
         </button>
@@ -416,11 +419,7 @@ const styles = {
   cancelReplyBtn: {
     position: 'absolute',
     right: '0.5rem',
-    top: '0.5rem',
-    background: 'none',
-    border: 'none',
-    cursor: 'pointer',
-    color: 'var(--text-muted)'
+    top: '0.5rem'
   },
   filePreview: {
     display: 'flex',
@@ -493,14 +492,6 @@ const styles = {
     textOverflow: 'ellipsis',
     whiteSpace: 'nowrap'
   },
-  removeFileBtn: {
-    background: 'none',
-    border: 'none',
-    cursor: 'pointer',
-    color: 'var(--text-muted)',
-    display: 'flex',
-    alignItems: 'center'
-  },
   inputArea: {
     display: 'flex',
     alignItems: 'center',
@@ -509,19 +500,6 @@ const styles = {
     padding: '0.5rem',
     borderRadius: '24px',
     border: '1px solid var(--border-color)'
-  },
-  attachBtn: {
-    background: 'none',
-    border: 'none',
-    cursor: 'pointer',
-    color: 'var(--text-secondary)',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    width: '40px',
-    height: '40px',
-    borderRadius: '50%',
-    transition: 'background-color 0.2s'
   },
   textInput: {
     flex: 1,
@@ -535,18 +513,9 @@ const styles = {
     lineHeight: '1.5',
     backgroundColor: 'transparent'
   },
+  // Round like WhatsApp's send button; size and colour come from .btn-primary.
   sendBtn: {
-    backgroundColor: 'var(--brand-primary)',
-    color: 'white',
-    border: 'none',
-    cursor: 'pointer',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    width: '40px',
-    height: '40px',
-    borderRadius: '50%',
-    transition: 'background-color 0.2s'
+    borderRadius: '50%'
   },
   typingIndicator: {
     display: 'inline-flex',

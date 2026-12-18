@@ -16,29 +16,29 @@ const Modal = ({ isOpen, title, message, type = 'alert', onConfirm, onCancel }) 
             )}
             <h3 style={styles.title}>{title}</h3>
           </div>
-          <button style={styles.closeBtn} onClick={onCancel}>
-            <BsX size={24} />
+          <button type="button" className="btn btn-ghost btn-icon btn-sm" onClick={onCancel} aria-label="Close" title="Close">
+            <BsX />
           </button>
         </div>
-        
+
         <div style={styles.body}>
           <p style={styles.message}>{message}</p>
         </div>
-        
+
         <div style={styles.footer}>
           {type !== 'alert' && (
-            <button 
-              className="btn btn-outline" 
+            <button
+              type="button"
+              className="btn btn-secondary"
               onClick={onCancel}
-              style={{ padding: '0.5rem 1rem' }}
             >
               Cancel
             </button>
           )}
-          <button 
-            className={type === 'danger' ? 'btn btn-danger' : 'btn btn-primary'} 
+          <button
+            type="button"
+            className={type === 'danger' ? 'btn btn-danger' : 'btn btn-primary'}
             onClick={onConfirm}
-            style={{ padding: '0.5rem 1rem' }}
           >
             {type === 'alert' ? 'OK' : 'Confirm'}
           </button>
@@ -86,13 +86,6 @@ const styles = {
   title: {
     margin: 0,
     fontSize: '1.125rem'
-  },
-  closeBtn: {
-    background: 'none',
-    border: 'none',
-    cursor: 'pointer',
-    color: 'var(--text-muted)',
-    display: 'flex'
   },
   body: {
     padding: '1.5rem 1.25rem'

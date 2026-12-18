@@ -564,8 +564,7 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
         </div>
         <button
           type="button"
-          className="btn btn-outline"
-          style={styles.schedulerButton}
+          className="btn btn-secondary btn-sm"
           onClick={handleRefreshScheduler}
           disabled={isTriggeringScheduler || schedulerStatus?.isRunning}
         >
@@ -616,8 +615,7 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
         <div style={styles.toolbarActions}>
           <button
             type="button"
-            className="btn btn-outline"
-            style={styles.toolbarBtn}
+            className="btn btn-secondary"
             onClick={handleStartEdit}
             disabled={!selectedPipelineId}
             title="Edit pipeline"
@@ -627,11 +625,10 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
           <button
             type="button"
             className="btn btn-primary"
-            style={styles.toolbarBtn}
             onClick={() => setIsCreateOpen(true)}
             disabled={!selectedDeviceId}
           >
-            <BsPlus size={16} /> New Pipeline
+            <BsPlus size={16} /> New pipeline
           </button>
         </div>
       </div>
@@ -651,7 +648,7 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
         {!loading && selectedDeviceId && !selectedPipelineId ? (
           <div className="card" style={styles.emptyBoard}>
             {pipelines.length === 0
-              ? 'No pipelines exist for this device yet. Click "New Pipeline" in the toolbar to create one.'
+              ? 'No pipelines exist for this device yet. Click "New pipeline" in the toolbar to create one.'
               : 'Select a pipeline in the toolbar to view the kanban board.'}
           </div>
         ) : null}
@@ -687,18 +684,19 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
                     style={styles.searchInput}
                   />
                   {search ? (
-                    <button type="button" onClick={() => setSearch('')} style={styles.searchClear} aria-label="Clear">
+                    <button type="button" className="btn btn-ghost btn-icon btn-sm" onClick={() => setSearch('')} aria-label="Clear search" title="Clear search">
                       <BsX size={14} />
                     </button>
                   ) : null}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setOnlyUnread((v) => !v)}
-                  style={{ ...styles.filterChip, ...(onlyUnread ? styles.filterChipActive : {}) }}
-                >
-                  <BsFilter size={13} /> Only unread
-                </button>
+                <div className="seg" role="group" aria-label="Filter contacts">
+                  <button type="button" className="seg-btn" aria-pressed={!onlyUnread} onClick={() => setOnlyUnread(false)}>
+                    All
+                  </button>
+                  <button type="button" className="seg-btn" aria-pressed={onlyUnread} onClick={() => setOnlyUnread(true)}>
+                    <BsFilter size={13} /> Only unread
+                  </button>
+                </div>
                 <div style={styles.sortWrap}>
                   <BsSortDown size={13} color="var(--text-secondary)" />
                   <select value={sortBy} onChange={(e) => setSortBy(e.target.value)} style={styles.sortSelect}>
@@ -812,7 +810,7 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
                                   <div style={styles.contactActions}>
                                     <button
                                       type="button"
-                                      style={styles.contactIconBtn}
+                                      className="btn btn-ghost btn-icon btn-sm"
                                       onClick={() => handleOpenInInbox(contact.id)}
                                       title="Open in Inbox"
                                       aria-label="Open in Inbox"
@@ -854,7 +852,7 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
                   <h3 style={{ margin: 0 }}>Create New Pipeline</h3>
                   <div style={styles.modalSubtitle}>Define the stages and descriptions so the AI can classify chats accurately.</div>
                 </div>
-                <button type="button" style={styles.modalCloseBtn} onClick={() => !submitting && setIsCreateOpen(false)} aria-label="Close">
+                <button type="button" className="btn btn-ghost btn-icon" onClick={() => !submitting && setIsCreateOpen(false)} aria-label="Close" title="Close">
                   <BsX size={20} />
                 </button>
               </div>
@@ -901,10 +899,11 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
                       />
                       <button
                         type="button"
-                        style={styles.stageRemoveBtn}
+                        className="btn btn-danger-ghost btn-icon btn-sm"
                         disabled={createStages.length <= 1}
                         onClick={() => setCreateStages(createStages.filter((_, i) => i !== idx))}
                         title="Remove stage"
+                        aria-label="Remove stage"
                       >
                         <BsTrash size={14} />
                       </button>
@@ -927,19 +926,19 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
 
                 <button
                   type="button"
-                  className="btn btn-outline"
+                  className="btn btn-secondary"
                   style={{ marginBottom: '1rem' }}
                   onClick={() => setCreateStages([...createStages, { name: '', description: '' }])}
                 >
-                  <BsPlus /> Add Stage
+                  <BsPlus /> Add stage
                 </button>
 
                 <div style={styles.modalFooter}>
-                  <button className="btn btn-outline" type="button" onClick={() => setIsCreateOpen(false)} disabled={submitting}>
+                  <button className="btn btn-secondary" type="button" onClick={() => setIsCreateOpen(false)} disabled={submitting}>
                     Cancel
                   </button>
                   <button className="btn btn-primary" type="submit" disabled={submitting || !createName.trim()}>
-                    {submitting ? 'Saving...' : 'Create Pipeline'}
+                    {submitting ? 'Saving...' : 'Create pipeline'}
                   </button>
                 </div>
               </form>
@@ -957,7 +956,7 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
                     {board.pipeline.name} · {board.columns.reduce((total, column) => total + column.contacts.length, 0)} contacts
                   </div>
                 </div>
-                <button type="button" style={styles.modalCloseBtn} onClick={handleCancelEdit} disabled={isSavingEdit} aria-label="Close">
+                <button type="button" className="btn btn-ghost btn-icon" onClick={handleCancelEdit} disabled={isSavingEdit} aria-label="Close" title="Close">
                   <BsX size={20} />
                 </button>
               </div>
@@ -1000,9 +999,11 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
                       />
                       <button
                         type="button"
-                        style={styles.stageRemoveBtn}
+                        className="btn btn-danger-ghost btn-icon btn-sm"
                         disabled={editStages.length <= 1}
                         onClick={() => setEditStages(editStages.filter((_, i) => i !== idx))}
+                        title="Remove stage"
+                        aria-label="Remove stage"
                       >
                         <BsTrash size={14} />
                       </button>
@@ -1025,19 +1026,19 @@ const PipelinePage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, to
 
                 <button
                   type="button"
-                  className="btn btn-outline"
+                  className="btn btn-secondary"
                   style={{ marginBottom: '1rem' }}
                   onClick={() => setEditStages([...editStages, { name: '', description: '' }])}
                 >
-                  <BsPlus /> Add Stage
+                  <BsPlus /> Add stage
                 </button>
 
                 <div style={styles.modalFooter}>
-                  <button className="btn btn-outline" type="button" onClick={handleCancelEdit} disabled={isSavingEdit}>
+                  <button className="btn btn-secondary" type="button" onClick={handleCancelEdit} disabled={isSavingEdit}>
                     Cancel
                   </button>
                   <button className="btn btn-primary" type="submit" disabled={isSavingEdit || !editName.trim()}>
-                    <BsCheck2 size={14} /> {isSavingEdit ? 'Saving...' : 'Save Changes'}
+                    <BsCheck2 size={14} /> {isSavingEdit ? 'Saving...' : 'Save changes'}
                   </button>
                 </div>
               </form>
@@ -1076,11 +1077,9 @@ const styles = {
     flex: '1 1 200px'
   },
   toolbarLabel: {
-    fontSize: '0.7rem',
-    fontWeight: 600,
-    color: 'var(--text-muted)',
-    textTransform: 'uppercase',
-    letterSpacing: '0.03em'
+    fontSize: '0.8rem',
+    fontWeight: 500,
+    color: 'var(--text-secondary)'
   },
   toolbarSelect: {
     height: '38px',
@@ -1091,15 +1090,6 @@ const styles = {
     alignItems: 'center',
     gap: '0.5rem',
     marginLeft: 'auto'
-  },
-  toolbarBtn: {
-    height: '38px',
-    padding: '0 0.875rem',
-    fontSize: '0.825rem',
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: '0.35rem',
-    whiteSpace: 'nowrap'
   },
   inlineNotice: {
     padding: '0.65rem 0.9rem',
@@ -1140,19 +1130,6 @@ const styles = {
     marginTop: '0.25rem',
     fontSize: '0.8rem',
     color: 'var(--text-secondary)'
-  },
-  modalCloseBtn: {
-    width: 32,
-    height: 32,
-    border: 'none',
-    background: 'transparent',
-    color: 'var(--text-muted)',
-    cursor: 'pointer',
-    borderRadius: 6,
-    display: 'inline-flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0
   },
   modalBody: {
     padding: '1rem 1.25rem',
@@ -1247,81 +1224,6 @@ const styles = {
     marginTop: '0.15rem',
     lineHeight: 1.4
   },
-  schedulerButton: {
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: '0.4rem',
-    fontSize: '0.8125rem',
-    padding: '0.4rem 0.85rem',
-    whiteSpace: 'nowrap'
-  },
-  layout: {
-    display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
-    gap: '1.5rem',
-    minHeight: 0
-  },
-  sidebarCard: {
-    padding: '1.25rem',
-    height: 'fit-content'
-  },
-  pipelineList: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '0.75rem',
-    marginBottom: '1.25rem'
-  },
-  pipelineButton: {
-    width: '100%',
-    textAlign: 'left',
-    border: '1px solid var(--border-color)',
-    borderRadius: '10px',
-    backgroundColor: '#fff',
-    padding: '0.875rem',
-    cursor: 'pointer'
-  },
-  pipelineButtonActive: {
-    borderColor: 'var(--brand-primary)',
-    backgroundColor: 'var(--bg-secondary)'
-  },
-  pipelineMeta: {
-    marginTop: '0.25rem',
-    fontSize: '0.8125rem',
-    color: 'var(--text-secondary)'
-  },
-  createForm: {
-    borderTop: '1px solid var(--border-color)',
-    paddingTop: '1rem'
-  },
-  tabRow: {
-    display: 'flex',
-    gap: '0.5rem',
-    marginBottom: '1rem',
-    flexWrap: 'wrap'
-  },
-  tabButton: {
-    border: '1px solid var(--border-color)',
-    backgroundColor: '#fff',
-    color: 'var(--text-secondary)',
-    borderRadius: '999px',
-    padding: '0.45rem 0.8rem',
-    fontSize: '0.8125rem',
-    cursor: 'pointer'
-  },
-  tabButtonActive: {
-    borderColor: 'var(--brand-primary)',
-    backgroundColor: '#eff6ff',
-    color: '#1d4ed8'
-  },
-  tabPanel: {
-    minHeight: '180px'
-  },
-  panelHeader: {
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: '1rem'
-  },
   inputHint: {
     display: 'inline-block',
     marginTop: '0.35rem',
@@ -1401,34 +1303,6 @@ const styles = {
     color: 'var(--text-primary)',
     fontFamily: 'inherit'
   },
-  searchClear: {
-    border: 'none',
-    background: 'transparent',
-    color: 'var(--text-muted)',
-    cursor: 'pointer',
-    padding: '0.25rem',
-    display: 'flex',
-    alignItems: 'center'
-  },
-  filterChip: {
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: '0.35rem',
-    padding: '0 0.75rem',
-    height: '38px',
-    borderRadius: '8px',
-    border: '1px solid var(--border-color)',
-    background: 'white',
-    color: 'var(--text-secondary)',
-    cursor: 'pointer',
-    fontSize: '0.825rem',
-    fontWeight: 500
-  },
-  filterChipActive: {
-    borderColor: 'var(--brand-primary)',
-    background: 'var(--sidebar-active-bg)',
-    color: 'var(--sidebar-active-text)'
-  },
   sortWrap: {
     display: 'flex',
     alignItems: 'center',
@@ -1504,10 +1378,6 @@ const styles = {
     height: '10px',
     borderRadius: '50%',
     flexShrink: 0
-  },
-  columnCount: {
-    fontSize: '0.8125rem',
-    color: 'var(--text-secondary)'
   },
   columnCountBadge: {
     display: 'inline-flex',
@@ -1636,18 +1506,6 @@ const styles = {
     alignItems: 'center',
     gap: '0.375rem'
   },
-  contactIconBtn: {
-    width: '28px',
-    height: '28px',
-    borderRadius: '6px',
-    border: '1px solid var(--border-color)',
-    background: 'white',
-    color: 'var(--text-secondary)',
-    cursor: 'pointer',
-    display: 'inline-flex',
-    alignItems: 'center',
-    justifyContent: 'center'
-  },
   mobileStageSelect: {
     padding: '0.25rem 0.5rem',
     fontSize: '0.75rem',
@@ -1672,44 +1530,6 @@ const styles = {
     fontSize: '0.7rem',
     color: 'var(--brand-primary)',
     fontWeight: 600
-  },
-  selectedPipelineCard: {
-    border: '1px solid var(--border-color)',
-    borderRadius: '12px',
-    padding: '1rem',
-    backgroundColor: 'var(--bg-secondary)'
-  },
-  stageSummaryList: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '0.5rem',
-    marginTop: '1rem'
-  },
-  stageSummaryItem: {
-    display: 'flex',
-    alignItems: 'flex-start',
-    gap: '0.5rem',
-    fontSize: '0.875rem'
-  },
-  stageSummaryDesc: {
-    fontSize: '0.75rem',
-    color: 'var(--text-secondary)',
-    marginTop: '0.1rem',
-    lineHeight: 1.4
-  },
-  detailHeader: {
-    display: 'flex',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    gap: '0.5rem'
-  },
-  detailEditBtn: {
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: '0.3rem',
-    fontSize: '0.75rem',
-    padding: '0.3rem 0.6rem',
-    whiteSpace: 'nowrap'
   },
   stageRow: {
     display: 'flex',
@@ -1738,40 +1558,10 @@ const styles = {
     justifyContent: 'center',
     flexShrink: 0
   },
-  stageRemoveBtn: {
-    width: '28px',
-    height: '28px',
-    borderRadius: '6px',
-    border: '1px solid var(--border-color)',
-    backgroundColor: 'white',
-    color: 'var(--danger, #dc2626)',
-    cursor: 'pointer',
-    display: 'inline-flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0
-  },
-  contactMeta: {
-    marginTop: '0.35rem',
-    fontSize: '0.8125rem',
-    color: 'var(--text-secondary)',
-    wordBreak: 'break-word'
-  },
   emptyBoard: {
     padding: '2rem',
     textAlign: 'center',
     color: 'var(--text-secondary)'
-  },
-  emptyStage: {
-    color: 'var(--text-secondary)',
-    fontSize: '0.875rem'
-  },
-  emptyInlineState: {
-    padding: '1rem',
-    border: '1px dashed var(--border-color)',
-    borderRadius: '10px',
-    color: 'var(--text-secondary)',
-    fontSize: '0.875rem'
   },
   errorBanner: {
     marginBottom: '1rem',
@@ -1780,15 +1570,6 @@ const styles = {
     backgroundColor: '#fef2f2',
     color: '#b91c1c',
     border: '1px solid #fecaca'
-  },
-  infoBanner: {
-    marginBottom: '1rem',
-    padding: '0.875rem 1rem',
-    borderRadius: '10px',
-    backgroundColor: '#eff6ff',
-    color: '#1d4ed8',
-    border: '1px solid #bfdbfe',
-    fontSize: '0.875rem'
   },
   emptyShell: {
     height: '100%',

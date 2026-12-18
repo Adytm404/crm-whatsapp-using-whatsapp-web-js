@@ -283,19 +283,18 @@ const CustomersPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
               style={styles.searchInput}
             />
             {search ? (
-              <button type="button" style={styles.clearButton} onClick={() => handleSearchChange('')} aria-label="Clear search">
-                <BsX size={16} />
+              <button type="button" className="btn btn-ghost btn-icon btn-sm" style={styles.clearButton} onClick={() => handleSearchChange('')} aria-label="Clear search" title="Clear search">
+                <BsX />
               </button>
             ) : null}
           </div>
           <button
             type="button"
-            className="btn btn-outline"
-            style={styles.broadcastButton}
+            className="btn btn-secondary"
             onClick={handleImportToBroadcast}
             disabled={!selectedDeviceId || isImportingToBroadcast}
           >
-            <BsBroadcast size={15} /> {isImportingToBroadcast ? 'Importing...' : 'Import to Broadcast'}
+            <BsBroadcast /> {isImportingToBroadcast ? 'Importing...' : 'Import to broadcast'}
           </button>
         </div>
 
@@ -320,22 +319,24 @@ const CustomersPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
             <div style={styles.paginationControls}>
               <button
                 type="button"
-                className="btn btn-outline"
-                style={styles.paginationButton}
+                className="btn btn-secondary btn-sm btn-icon"
                 onClick={() => setPage((value) => Math.max(1, value - 1))}
                 disabled={loading || !pagination.hasPrev}
+                aria-label="Previous page"
+                title="Previous page"
               >
-                <BsArrowLeft size={13} /> Prev
+                <BsArrowLeft />
               </button>
               <span style={styles.paginationText}>Page {pagination.page} / {pagination.totalPages}</span>
               <button
                 type="button"
-                className="btn btn-outline"
-                style={styles.paginationButton}
+                className="btn btn-secondary btn-sm btn-icon"
                 onClick={() => setPage((value) => value + 1)}
                 disabled={loading || !pagination.hasNext}
+                aria-label="Next page"
+                title="Next page"
               >
-                Next <BsArrowRight size={13} />
+                <BsArrowRight />
               </button>
             </div>
           </div>
@@ -395,12 +396,12 @@ const CustomersPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, t
                       <td style={{ ...styles.td, textAlign: 'right' }}>
                         <button
                           type="button"
-                          style={styles.messageButton}
+                          className="btn btn-ghost btn-icon btn-sm"
                           onClick={() => handleOpenChat(customer.chatId)}
-                          title="Buka chat"
-                          aria-label="Buka chat"
+                          title="Open chat"
+                          aria-label="Open chat"
                         >
-                          <BsChatDots size={16} />
+                          <BsChatDots />
                         </button>
                       </td>
                     </tr>
@@ -466,10 +467,6 @@ const styles = {
     borderRadius: '10px',
     backgroundColor: '#fff'
   },
-  broadcastButton: {
-    height: '42px',
-    whiteSpace: 'nowrap'
-  },
   searchInput: {
     border: 'none',
     outline: 'none',
@@ -478,12 +475,7 @@ const styles = {
     minWidth: 0
   },
   clearButton: {
-    border: 'none',
-    background: 'transparent',
-    color: 'var(--text-muted)',
-    cursor: 'pointer',
-    display: 'flex',
-    alignItems: 'center'
+    margin: '-6px -4px -6px 0'
   },
   notice: {
     padding: '0.875rem 1rem',
@@ -533,10 +525,6 @@ const styles = {
     alignItems: 'center',
     gap: '0.5rem',
     flexWrap: 'wrap'
-  },
-  paginationButton: {
-    padding: '0.45rem 0.75rem',
-    fontSize: '0.8125rem'
   },
   paginationText: {
     color: 'var(--text-secondary)',
@@ -625,18 +613,6 @@ const styles = {
     whiteSpace: 'nowrap',
     overflow: 'hidden',
     textOverflow: 'ellipsis'
-  },
-  messageButton: {
-    width: '34px',
-    height: '34px',
-    borderRadius: '999px',
-    border: '1px solid rgba(34, 197, 94, 0.25)',
-    backgroundColor: '#f0fdf4',
-    color: 'var(--brand-primary-hover)',
-    display: 'inline-flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    cursor: 'pointer'
   },
   emptyCell: {
     padding: '3rem 1rem',

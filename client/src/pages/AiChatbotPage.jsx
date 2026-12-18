@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { BsBook, BsClockHistory, BsList, BsPlus, BsTrash, BsPencilSquare, BsRobot } from 'react-icons/bs';
+import { BsBook, BsClockHistory, BsList, BsPlusLg, BsTrash, BsPencilSquare, BsRobot } from 'react-icons/bs';
 import api from '../services/api';
 import Modal from '../components/Modal';
 
@@ -351,12 +351,12 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
       </div>
 
       <div style={styles.content}>
-        <div style={styles.tabRow}>
-          <button className={`btn ${activeTab === 'chatbots' ? 'btn-primary' : 'btn-outline'}`} onClick={() => setActiveTab('chatbots')}>
+        <div className="tabs" role="tablist" aria-label="AI chatbot sections">
+          <button type="button" role="tab" className="tab" aria-selected={activeTab === 'chatbots'} onClick={() => setActiveTab('chatbots')}>
             <BsRobot /> Chatbots
           </button>
-          <button className={`btn ${activeTab === 'knowledge' ? 'btn-primary' : 'btn-outline'}`} onClick={() => setActiveTab('knowledge')}>
-            <BsBook /> Knowledge Base
+          <button type="button" role="tab" className="tab" aria-selected={activeTab === 'knowledge'} onClick={() => setActiveTab('knowledge')}>
+            <BsBook /> Knowledge base
           </button>
         </div>
 
@@ -364,14 +364,14 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
           <div style={{ ...styles.layout, gridTemplateColumns: isMobile ? '1fr' : '1.3fr 1fr' }}>
             <div className="card">
               <div style={styles.cardHeader}>
-                <div>
+                <div style={styles.cardHeaderText}>
                   <h3 style={styles.cardTitle}><BsRobot color="var(--brand-primary)" /> Chatbots</h3>
                   <p className="text-muted" style={{ margin: '0.5rem 0 0 0', fontSize: '0.875rem' }}>
                     Each chatbot selects one knowledge base, device, trigger, schedule, and typing behavior.
                   </p>
                 </div>
-                <button className="btn btn-primary" onClick={openCreateChatbotForm} disabled={!hasConfiguredDevices || knowledgeBases.length === 0}>
-                  <BsPlus /> Add Chatbot
+                <button type="button" className="btn btn-primary btn-sm" onClick={openCreateChatbotForm} disabled={!hasConfiguredDevices || knowledgeBases.length === 0}>
+                  <BsPlusLg /> Add chatbot
                 </button>
               </div>
 
@@ -443,10 +443,10 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
                     {chatbot.systemPrompt ? <div style={styles.replyPreview}>{chatbot.systemPrompt}</div> : null}
 
                     <div style={styles.ruleActions}>
-                      <button className="btn btn-outline" onClick={() => openEditChatbotForm(chatbot)}>
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => openEditChatbotForm(chatbot)}>
                         <BsPencilSquare /> Edit
                       </button>
-                      <button className="btn btn-outline" style={styles.deleteBtn} onClick={() => handleDeleteChatbot(chatbot)}>
+                      <button type="button" className="btn btn-danger-ghost btn-sm" onClick={() => handleDeleteChatbot(chatbot)}>
                         <BsTrash /> Delete
                       </button>
                     </div>
@@ -575,9 +575,9 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
 
                   <div style={styles.formActions}>
                     <button type="submit" className="btn btn-primary" disabled={savingChatbot || !hasConfiguredDevices || knowledgeBases.length === 0}>
-                      {savingChatbot ? 'Saving...' : editingChatbotId ? 'Update Chatbot' : 'Save Chatbot'}
+                      {savingChatbot ? 'Saving...' : editingChatbotId ? 'Update chatbot' : 'Save chatbot'}
                     </button>
-                    <button type="button" className="btn btn-outline" onClick={resetChatbotForm}>Cancel</button>
+                    <button type="button" className="btn btn-secondary" onClick={resetChatbotForm}>Cancel</button>
                   </div>
                 </form>
               )}
@@ -587,14 +587,14 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
           <div style={{ ...styles.layout, gridTemplateColumns: isMobile ? '1fr' : '1.2fr 1fr' }}>
             <div className="card">
               <div style={styles.cardHeader}>
-                <div>
+                <div style={styles.cardHeaderText}>
                   <h3 style={styles.cardTitle}><BsBook color="var(--brand-primary)" /> Knowledge Base</h3>
                   <p className="text-muted" style={{ margin: '0.5rem 0 0 0', fontSize: '0.875rem' }}>
                     Set a knowledge base title, then fill it with several knowledge items. Add new items with the plus button.
                   </p>
                 </div>
-                <button className="btn btn-primary" onClick={openCreateKnowledgeForm}>
-                  <BsPlus /> Add Knowledge Base
+                <button type="button" className="btn btn-primary btn-sm" onClick={openCreateKnowledgeForm}>
+                  <BsPlusLg /> Add knowledge base
                 </button>
               </div>
 
@@ -633,10 +633,10 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
                     </div>
 
                     <div style={styles.ruleActions}>
-                      <button className="btn btn-outline" onClick={() => openEditKnowledgeForm(knowledgeBase)}>
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => openEditKnowledgeForm(knowledgeBase)}>
                         <BsPencilSquare /> Edit
                       </button>
-                      <button className="btn btn-outline" style={styles.deleteBtn} onClick={() => handleDeleteKnowledge(knowledgeBase)}>
+                      <button type="button" className="btn btn-danger-ghost btn-sm" onClick={() => handleDeleteKnowledge(knowledgeBase)}>
                         <BsTrash /> Delete
                       </button>
                     </div>
@@ -663,8 +663,8 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
                   <div className="input-group">
                     <div style={styles.knowledgeHeader}>
                       <label className="input-label" style={{ marginBottom: 0 }}>Knowledge Items</label>
-                      <button type="button" className="btn btn-outline" onClick={addKnowledgeItem} style={styles.smallButton}>
-                        <BsPlus /> Add Item
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={addKnowledgeItem}>
+                        <BsPlusLg /> Add item
                       </button>
                     </div>
 
@@ -673,8 +673,8 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
                         <div key={item.id} style={styles.knowledgeCard}>
                           <div style={styles.knowledgeCardHeader}>
                             <strong>Item #{index + 1}</strong>
-                            <button type="button" style={styles.removeKnowledgeBtn} onClick={() => removeKnowledgeItem(item.id)} disabled={knowledgeForm.items.length === 1}>
-                              <BsTrash size={14} />
+                            <button type="button" className="btn btn-danger-ghost btn-sm btn-icon" onClick={() => removeKnowledgeItem(item.id)} disabled={knowledgeForm.items.length === 1} aria-label={`Remove item ${index + 1}`} title="Remove item">
+                              <BsTrash />
                             </button>
                           </div>
                            <input className="input-field" placeholder="Knowledge title" value={item.title} onChange={(e) => updateKnowledgeItem(item.id, 'title', e.target.value)} />
@@ -686,9 +686,9 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
 
                   <div style={styles.formActions}>
                     <button type="submit" className="btn btn-primary" disabled={savingKnowledge}>
-                      {savingKnowledge ? 'Saving...' : editingKnowledgeId ? 'Update Knowledge Base' : 'Save Knowledge Base'}
+                      {savingKnowledge ? 'Saving...' : editingKnowledgeId ? 'Update knowledge base' : 'Save knowledge base'}
                     </button>
-                    <button type="button" className="btn btn-outline" onClick={resetKnowledgeForm}>Cancel</button>
+                    <button type="button" className="btn btn-secondary" onClick={resetKnowledgeForm}>Cancel</button>
                   </div>
                 </form>
               )}
@@ -705,9 +705,9 @@ const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
 const styles = {
   container: { display: 'flex', flexDirection: 'column', height: '100%', overflowY: 'auto' },
   content: { padding: '24px var(--page-x) 32px' },
-  tabRow: { display: 'flex', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1.5rem' },
   layout: { display: 'grid', gridTemplateColumns: '1.3fr 1fr', gap: '1.5rem' },
   cardHeader: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '1rem', marginBottom: '1.5rem' },
+  cardHeaderText: { flex: 1, minWidth: 0 },
   cardTitle: { display: 'flex', alignItems: 'center', gap: '0.5rem', margin: 0 },
   emptyState: { minHeight: '220px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '0.75rem' },
   infoBanner: { marginBottom: '1rem', padding: '0.875rem 1rem', borderRadius: '10px', backgroundColor: '#eff6ff', color: '#1d4ed8', border: '1px solid #93c5fd', fontSize: '0.875rem' },
@@ -725,7 +725,6 @@ const styles = {
   knowledgePreview: { display: 'flex', flexDirection: 'column', gap: '0.75rem', marginTop: '0.9rem' },
   knowledgeCardMini: { display: 'flex', flexDirection: 'column', gap: '0.35rem', padding: '0.75rem', borderRadius: '10px', backgroundColor: '#f8fafc', border: '1px solid var(--border-color)', fontSize: '0.85rem' },
   ruleActions: { display: 'flex', gap: '0.75rem', marginTop: '1rem' },
-  deleteBtn: { color: 'var(--danger)', borderColor: 'var(--danger)' },
   builderEmpty: { minHeight: '280px', display: 'flex', alignItems: 'center', justifyContent: 'center' },
   helpText: { display: 'block', marginTop: '0.35rem', color: 'var(--text-muted)' },
   daysGrid: { display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '0.75rem' },
@@ -736,9 +735,7 @@ const styles = {
   knowledgeHeader: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '1rem', marginBottom: '0.75rem' },
   knowledgeList: { display: 'flex', flexDirection: 'column', gap: '0.75rem' },
   knowledgeCard: { padding: '0.9rem', border: '1px solid var(--border-color)', borderRadius: '10px', backgroundColor: '#fbfdff' },
-  knowledgeCardHeader: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.75rem' },
-  removeKnowledgeBtn: { background: 'none', border: 'none', color: 'var(--danger)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' },
-  smallButton: { padding: '0.45rem 0.75rem', fontSize: '0.8125rem' }
+  knowledgeCardHeader: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.75rem' }
 };
 
 export default AiChatbotPage;
