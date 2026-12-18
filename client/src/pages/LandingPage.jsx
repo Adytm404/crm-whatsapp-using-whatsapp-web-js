@@ -1,16 +1,46 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  BsWhatsapp, BsChatDotsFill, BsCheck, BsCheckAll, BsChevronLeft, BsCameraVideo, BsTelephone, BsPlusLg, BsCamera, BsMicFill, BsReception4, BsWifi, BsBatteryFull, BsStickies, BsRobot, BsCalendarCheck, BsPeople, BsShop, BsBriefcase, BsBuilding,
-  BsMegaphone, BsKanban, BsShieldCheck, BsLightningCharge, BsBook, BsArrowRight, BsInboxes, BsPatchCheck
+  BsChatDotsFill, BsCheckAll, BsChevronLeft, BsCameraVideo, BsTelephone, BsPlusLg, BsCamera, BsMicFill,
+  BsReception4, BsWifi, BsBatteryFull, BsStickies, BsCalendarCheck, BsPeople, BsShop, BsBriefcase,
+  BsKanban, BsShieldCheck, BsLightningCharge, BsArrowRight, BsPatchCheck, BsQrCode, BsPhone
 } from 'react-icons/bs';
+import api from '../services/api';
 import '../styles/marketing.css';
 
-const Check = () => <span className="mk-check"><BsCheck /></span>;
+// Signature: the double read-receipt tick, used as the bullet of every list.
+const Tick = () => <BsCheckAll className="mk-tick" aria-hidden="true" />;
+
+const CONTACT_EMAIL = 'admin@mail.zenhosta.com';
+const CONTACT_PHONE = '0851-5531-3144';
+const ACCESS_LINK = 'https://wa.me/6285155313144?text=' + encodeURIComponent('Halo, saya ingin mencoba Zenhosta CRM untuk bisnis saya.');
 
 const isLoggedIn = () => Boolean(localStorage.getItem('auth_token'));
 
-function Nav() {
+// Self sign-up is off on most deployments, so the main call to action follows
+// what a visitor can actually do: open the app, register, or ask for access.
+function usePrimaryAction() {
+  const [registrationOpen, setRegistrationOpen] = useState(false);
+  useEffect(() => {
+    if (isLoggedIn()) return undefined;
+    let alive = true;
+    api.get('/auth/registration')
+      .then((res) => { if (alive) setRegistrationOpen(Boolean(res.data?.enabled)); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, []);
+
+  if (isLoggedIn()) return { label: 'Buka dashboard', to: '/dashboard' };
+  if (registrationOpen) return { label: 'Daftar', to: '/register' };
+  return { label: 'Minta akses', href: ACCESS_LINK };
+}
+
+function ActionLink({ action, className, children }) {
+  if (action.to) return <Link to={action.to} className={className}>{children}</Link>;
+  return <a href={action.href} className={className} target="_blank" rel="noopener noreferrer">{children}</a>;
+}
+
+function Nav({ action }) {
   return (
     <header className="mk-nav">
       <div className="mk-wrap mk-nav__inner">
@@ -24,14 +54,8 @@ function Nav() {
           <a href="/privacy">Privasi</a>
         </nav>
         <div className="mk-nav__cta">
-          {isLoggedIn() ? (
-            <Link to="/dashboard" className="mk-btn mk-btn--green">Buka Dashboard</Link>
-          ) : (
-            <>
-              <Link to="/login" className="mk-btn mk-btn--outline">Masuk</Link>
-              <Link to="/register" className="mk-btn mk-btn--green">Mulai Sekarang</Link>
-            </>
-          )}
+          {!isLoggedIn() && <Link to="/login" className="mk-nav__login">Masuk</Link>}
+          <ActionLink action={action} className="mk-btn mk-btn--accent mk-btn--sm">{action.label}</ActionLink>
         </div>
       </div>
     </header>
@@ -100,11 +124,11 @@ function HeroPhone() {
         </div>
       </div>
       <div className="mk-float" style={{ left: '-2%', top: '38%' }}>
-        <span className="mk-float__icon" style={{ background: '#e7f6ee', color: '#0e6b47' }}><BsLightningCharge /></span>
+        <span className="mk-float__icon"><BsLightningCharge /></span>
         Dibalas AI dalam 4 detik
       </div>
       <div className="mk-float" style={{ right: '-4%', top: '22%' }}>
-        <span className="mk-float__icon" style={{ background: '#fff4d6', color: '#a16207' }}><BsKanban /></span>
+        <span className="mk-float__icon"><BsKanban /></span>
         Lead masuk tahap “Tertarik”
       </div>
     </div>
@@ -113,33 +137,29 @@ function HeroPhone() {
 
 const FEATURES = [
   {
-    num: '01',
+    key: 'chat',
     title: 'Jawab pertanyaan otomatis',
-    body: 'AI Assistant menjawab chat pelanggan berdasarkan pengetahuan bisnismu, siang maupun malam. Auto-responder kata kunci jalan duluan, AI mengambil sisanya.',
-    points: ['Harga, stok, jam buka, ongkir', 'Indikator “mengetik” seperti admin sungguhan', 'Bisa diatur hari & jam aktifnya'],
-    art: 'chat'
+    body: 'AI Assistant menjawab chat pelanggan dari knowledge base bisnismu, siang maupun malam. Auto-responder kata kunci jalan duluan, AI mengambil sisanya.',
+    points: ['Harga, stok, jam buka, ongkir', 'Indikator “mengetik” sebelum membalas', 'Hari dan jam aktif bisa diatur']
   },
   {
-    num: '02',
+    key: 'inbox',
     title: 'Satu inbox untuk semua nomor',
-    body: 'Hubungkan beberapa nomor WhatsApp Business sekaligus. Tim membalas dari satu layar, lengkap dengan balasan cepat dan riwayat chat.',
-    points: ['Multi-nomor dalam satu dashboard', 'Quick reply dengan shortcut “/”', 'Status terkirim, dibaca, gagal'],
-    art: 'inbox',
+    body: 'Hubungkan beberapa nomor WhatsApp Business. Tim membalas dari satu layar, lengkap dengan balasan cepat dan riwayat chat.',
+    points: ['Banyak nomor dalam satu dashboard', 'Balasan cepat dengan shortcut “/”', 'Status terkirim, dibaca, gagal'],
     flip: true
   },
   {
-    num: '03',
+    key: 'pipeline',
     title: 'Pipeline penjualan yang mengisi sendiri',
-    body: 'Setiap jam, AI membaca percakapan dan memindahkan lead ke tahap yang tepat, dari pertanyaan pertama sampai closing.',
-    points: ['Tahap pipeline bisa diatur', 'Klasifikasi otomatis per jam', 'Data pelanggan siap diekspor'],
-    art: 'pipeline'
+    body: 'Setiap jam AI membaca percakapan dan memindahkan lead ke tahap yang tepat, dari pertanyaan pertama sampai closing.',
+    points: ['Tahap pipeline bisa diatur', 'Klasifikasi otomatis setiap jam', 'Data pelanggan bisa diekspor']
   },
   {
-    num: '04',
+    key: 'broadcast',
     title: 'Broadcast resmi, tanpa trik WhatsApp Web',
     body: 'Kirim promo dan notifikasi lewat template yang disetujui Meta, dari API resmi. Jaga kualitas pesan supaya nomor bisnismu tetap sehat.',
-    points: ['Template marketing & utility', 'Variabel personal per penerima', 'Progres pengiriman real-time'],
-    art: 'broadcast',
+    points: ['Template marketing dan utility', 'Variabel per penerima', 'Progres pengiriman langsung terlihat'],
     flip: true
   }
 ];
@@ -147,13 +167,13 @@ const FEATURES = [
 function FeatureArt({ type }) {
   if (type === 'chat') {
     return (
-      <div className="mk-feature__art mk-art--navy">
-        <div className="mk-bubble mk-bubble--in" style={{ maxWidth: '70%' }}>Jam buka toko sampai jam berapa ya?</div>
-        <div className="mk-bubble mk-bubble--out" style={{ maxWidth: '75%' }}>
+      <div className="mk-feature__art mk-art--chat" aria-hidden="true">
+        <div className="mk-bubble mk-bubble--out" style={{ maxWidth: '72%' }}>Jam buka toko sampai jam berapa ya?</div>
+        <div className="mk-bubble mk-bubble--in" style={{ maxWidth: '78%' }}>
           <span className="mk-bubble__tag">AI Assistant</span><br />Kami buka setiap hari 08.00–21.00 WIB kak 😊
         </div>
-        <div className="mk-bubble mk-bubble--in" style={{ maxWidth: '60%' }}>Bisa COD?</div>
-        <div className="mk-bubble mk-bubble--out" style={{ maxWidth: '75%' }}>
+        <div className="mk-bubble mk-bubble--out" style={{ maxWidth: '60%' }}>Bisa COD?</div>
+        <div className="mk-bubble mk-bubble--in" style={{ maxWidth: '78%' }}>
           <span className="mk-bubble__tag">Auto-responder</span><br />Bisa kak, COD tersedia untuk area Malang Raya.
         </div>
       </div>
@@ -161,19 +181,22 @@ function FeatureArt({ type }) {
   }
   if (type === 'inbox') {
     const rows = [
-      ['Budi Santoso', 'Sudah ditransfer ya kak', 'mk-pill--green', 'Dibaca'],
-      ['Sari (Reseller)', 'Minta katalog terbaru dong', 'mk-pill--amber', 'Baru'],
-      ['Klinik Sehat', 'Jadwal hari Sabtu kosong?', 'mk-pill--blue', 'AI membalas']
+      ['Budi Santoso', 'Sudah ditransfer ya kak', '10.24', <span className="mk-ui__state"><BsCheckAll />Dibaca</span>],
+      ['Sari (Reseller)', 'Minta katalog terbaru dong', '10.19', <span className="mk-unread">2</span>],
+      ['Klinik Sehat', 'Jadwal hari Sabtu kosong?', '10.07', <span className="mk-ui__state">AI membalas</span>]
     ];
     return (
-      <div className="mk-feature__art mk-art--soft">
-        {rows.map(([name, msg, pill, label]) => (
+      <div className="mk-feature__art" aria-hidden="true">
+        {rows.map(([name, msg, time, state]) => (
           <div className="mk-ui" key={name}>
             <div className="mk-ui__row">
               <span className="mk-ui__title">{name}</span>
-              <span className={`mk-pill ${pill}`}>{label}</span>
+              <span className="mk-ui__time">{time}</span>
             </div>
-            <div className="mk-ui__muted" style={{ marginTop: '.25rem' }}>{msg}</div>
+            <div className="mk-ui__row" style={{ marginTop: 4 }}>
+              <span className="mk-ui__muted">{msg}</span>
+              {state}
+            </div>
           </div>
         ))}
       </div>
@@ -181,16 +204,19 @@ function FeatureArt({ type }) {
   }
   if (type === 'pipeline') {
     const cols = [
-      ['Bertanya', '#60a5fa', ['Rina — ukuran', 'Doni — ongkir']],
-      ['Tertarik', '#f59e0b', ['Sari — katalog', 'Andi — warna']],
-      ['Closing', '#22c55e', ['Budi — lunas']]
+      ['Bertanya', false, ['Rina · ukuran', 'Doni · ongkir']],
+      ['Tertarik', false, ['Sari · katalog', 'Andi · warna']],
+      ['Closing', true, ['Budi · lunas']]
     ];
     return (
-      <div className="mk-feature__art mk-art--panel">
+      <div className="mk-feature__art" aria-hidden="true">
         <div className="mk-kanban">
-          {cols.map(([title, color, cards]) => (
+          {cols.map(([title, on, cards]) => (
             <div className="mk-kanban__col" key={title}>
-              <div className="mk-kanban__head"><span className="mk-kanban__dot" style={{ background: color }} />{title}</div>
+              <div className="mk-kanban__head">
+                <span className={`mk-kanban__dot${on ? ' mk-kanban__dot--on' : ''}`} />{title}
+                <span className="mk-kanban__count">{cards.length}</span>
+              </div>
               {cards.map((c) => <div className="mk-kanban__card" key={c}>{c}</div>)}
             </div>
           ))}
@@ -199,18 +225,18 @@ function FeatureArt({ type }) {
     );
   }
   return (
-    <div className="mk-feature__art mk-art--sky">
+    <div className="mk-feature__art" aria-hidden="true">
       <div className="mk-ui">
         <div className="mk-ui__row">
           <span className="mk-ui__title">promo_akhir_tahun</span>
-          <span className="mk-pill mk-pill--green">Disetujui Meta</span>
+          <span className="mk-ui__state">Disetujui Meta</span>
         </div>
-        <div className="mk-ui__muted" style={{ marginTop: '.35rem' }}>Halo {'{{1}}'}, diskon 30% khusus pelanggan setia berlaku sampai 31 Desember.</div>
+        <div className="mk-ui__muted" style={{ marginTop: 4 }}>Halo {'{{1}}'}, diskon 30% khusus pelanggan setia berlaku sampai 31 Desember.</div>
       </div>
       <div className="mk-ui">
         <div className="mk-ui__row">
-          <span className="mk-ui__title">Mengirim ke 1.240 pelanggan</span>
-          <span className="mk-ui__muted">78%</span>
+          <span className="mk-ui__title">Terkirim ke 967 dari 1.240 pelanggan</span>
+          <span className="mk-ui__time">78%</span>
         </div>
         <div className="mk-progress"><span style={{ width: '78%' }} /></div>
       </div>
@@ -219,75 +245,69 @@ function FeatureArt({ type }) {
 }
 
 export default function LandingPage() {
-  const primaryCta = isLoggedIn() ? '/dashboard' : '/register';
+  const action = usePrimaryAction();
 
   return (
     <div className="mk">
-      <Nav />
+      <Nav action={action} />
 
       <main>
         <section className="mk-wrap">
           <div className="mk-hero">
             <div>
-              <span className="mk-hero__badge"><BsPatchCheck /> WhatsApp Business Platform resmi</span>
-              <h1>Jangan biarkan pelanggan <em>menunggu</em> di WhatsApp</h1>
-              <p>AI Assistant yang menjawab chat, mencatat lead, dan mengirim broadcast resmi, langsung dari nomor WhatsApp bisnismu.</p>
+              <h1>Jangan biarkan pelanggan menunggu di WhatsApp</h1>
+              <p>AI Assistant menjawab chat, mencatat lead ke pipeline, dan mengirim broadcast resmi dari nomor WhatsApp bisnismu.</p>
               <div className="mk-hero__actions">
-                <Link to={primaryCta} className="mk-btn mk-btn--green">Mulai Sekarang <BsArrowRight /></Link>
+                <ActionLink action={action} className="mk-btn mk-btn--green">{action.label} <BsArrowRight /></ActionLink>
                 <a href="#cara-kerja" className="mk-btn mk-btn--ghost">Lihat cara kerjanya</a>
               </div>
             </div>
             <HeroPhone />
           </div>
-          <div className="mk-chips">
-            <div className="mk-chip"><span className="mk-chip__icon" style={{ background: '#fff0f0', color: '#e5484d' }}><BsRobot /></span>AI Assistant</div>
-            <div className="mk-chip"><span className="mk-chip__icon" style={{ background: '#e7f6ee', color: '#0e6b47' }}><BsInboxes /></span>Shared Inbox</div>
-            <div className="mk-chip"><span className="mk-chip__icon" style={{ background: '#fff4d6', color: '#a16207' }}><BsMegaphone /></span>Broadcast Resmi</div>
-          </div>
         </section>
 
         <section className="mk-section" id="untuk-siapa">
-          <div className="mk-wrap" style={{ textAlign: 'center' }}>
-            <span className="mk-eyebrow">Untuk siapa</span>
-            <h2 className="mk-section-title">Dibuat untuk bisnis yang hidup di WhatsApp</h2>
-            <div className="mk-audience" style={{ textAlign: 'left' }}>
-              <div className="mk-tile"><div className="mk-tile__icon"><BsShop /></div><h3>Toko online & UMKM</h3><p>Jawab stok, harga, dan ongkir tanpa admin begadang.</p></div>
-              <div className="mk-tile"><div className="mk-tile__icon"><BsCalendarCheck /></div><h3>Klinik & layanan</h3><p>Terima pertanyaan jadwal dan kirim pengingat resmi.</p></div>
-              <div className="mk-tile"><div className="mk-tile__icon"><BsBriefcase /></div><h3>Agensi & properti</h3><p>Kelola banyak lead dan pantau prosesnya di pipeline.</p></div>
-              <div className="mk-tile"><div className="mk-tile__icon"><BsPeople /></div><h3>Tim CS & penjualan</h3><p>Satu inbox untuk beberapa nomor dan banyak admin.</p></div>
+          <div className="mk-wrap">
+            <div className="mk-head">
+              <h2>Dibuat untuk bisnis yang hidup di WhatsApp</h2>
             </div>
-            <p className="mk-center-note">Kalau bisnismu sudah ramai di WhatsApp, Zenhosta CRM <b>langsung cocok</b>.</p>
+            <div className="mk-audience">
+              <div className="mk-tile"><BsShop className="mk-tile__icon" /><h3>Toko online dan UMKM</h3><p>Jawab stok, harga, dan ongkir tanpa admin begadang.</p></div>
+              <div className="mk-tile"><BsCalendarCheck className="mk-tile__icon" /><h3>Klinik dan layanan</h3><p>Terima pertanyaan jadwal dan kirim pengingat resmi.</p></div>
+              <div className="mk-tile"><BsBriefcase className="mk-tile__icon" /><h3>Agensi dan properti</h3><p>Kelola banyak lead dan pantau prosesnya di pipeline.</p></div>
+              <div className="mk-tile"><BsPeople className="mk-tile__icon" /><h3>Tim CS dan penjualan</h3><p>Satu inbox untuk beberapa nomor dan banyak admin.</p></div>
+            </div>
+            <p className="mk-note">Kalau bisnismu sudah ramai di WhatsApp, Zenhosta CRM langsung cocok.</p>
           </div>
         </section>
 
         <section className="mk-wrap">
           <div className="mk-panel">
-            <div style={{ textAlign: 'center' }}>
-              <span className="mk-eyebrow mk-eyebrow--blue">Dua cara pakai</span>
-              <h2 className="mk-section-title">Otomatis saat ramai, tetap manusiawi saat perlu</h2>
+            <div className="mk-head">
+              <h2>Otomatis saat ramai, tetap manusiawi saat perlu</h2>
             </div>
             <div className="mk-compare">
               <div className="mk-card">
                 <span className="mk-card__kicker">Untuk pelanggan</span>
-                <h3>Mode Otomatis</h3>
+                <h3>Mode otomatis</h3>
                 <p>AI dan auto-responder membalas pelanggan 24/7 dari nomor resmimu.</p>
                 <ul className="mk-list">
-                  <li><Check />Balas instan untuk pertanyaan umum</li>
-                  <li><Check />Jawaban diambil dari knowledge base bisnismu</li>
-                  <li><Check />Lead otomatis masuk ke pipeline</li>
-                  <li><Check />Aktif di luar jam kerja</li>
+                  <li><Tick />Balas instan untuk pertanyaan umum</li>
+                  <li><Tick />Jawaban diambil dari knowledge base bisnismu</li>
+                  <li><Tick />Lead otomatis masuk ke pipeline</li>
+                  <li><Tick />Aktif di luar jam kerja</li>
                 </ul>
                 <div className="mk-tags"><span className="mk-tag">Toko online</span><span className="mk-tag">Klinik</span><span className="mk-tag">Properti</span></div>
               </div>
               <div className="mk-card">
                 <span className="mk-card__kicker">Untuk tim</span>
-                <h3>Mode Tim</h3>
+                <h3>Mode tim</h3>
                 <p>Admin mengambil alih percakapan penting dari satu inbox bersama.</p>
                 <ul className="mk-list">
-                  <li><Check />Inbox multi-nomor dan multi-admin</li>
-                  <li><Check />Quick reply dan template Meta</li>
-                  <li><Check />Riwayat chat & data pelanggan rapi</li>
-                  <li><Check />Broadcast dengan laporan pengiriman</li>
+                  <li><Tick />Inbox untuk banyak nomor dan banyak admin</li>
+                  <li><Tick />Balasan cepat dan template Meta</li>
+                  <li><Tick />Riwayat chat dan data pelanggan tersimpan rapi</li>
+                  <li><Tick />Broadcast dengan laporan pengiriman</li>
                 </ul>
                 <div className="mk-tags"><span className="mk-tag">CS</span><span className="mk-tag">Sales</span><span className="mk-tag">Reseller</span></div>
               </div>
@@ -299,38 +319,30 @@ export default function LandingPage() {
           <div className="mk-wrap mk-strip">
             <span><BsShieldCheck /> WhatsApp Cloud API resmi</span>
             <span><BsPatchCheck /> Bisnis terverifikasi Meta</span>
-            <span><BsLightningCharge /> Tanpa scan QR</span>
-            <span><BsBuilding /> Multi-nomor dalam satu akun</span>
+            <span><BsQrCode /> Tanpa scan QR</span>
+            <span><BsPhone /> Banyak nomor dalam satu akun</span>
           </div>
         </section>
 
         <section className="mk-wrap">
-          <div className="mk-banner">
-            <div>
-              <h2>Tanpa aplikasi baru. Tanpa sistem ribet.<b>Cukup WhatsApp, dengan AI di belakangnya.</b></h2>
-              <a href="#fitur" className="mk-btn mk-btn--dark">Lihat fitur</a>
-            </div>
-            <div className="mk-banner__art" aria-hidden="true">
-              <div className="mk-banner__circle"><div className="mk-banner__wa"><BsWhatsapp /></div></div>
-            </div>
+          <div className="mk-statement">
+            <h2>Tanpa aplikasi baru, tanpa sistem ribet. <b>Pelanggan tetap chat lewat WhatsApp, AI membantu di belakangnya.</b></h2>
+            <a href="#fitur" className="mk-link">Lihat fitur <BsArrowRight /></a>
           </div>
         </section>
 
         <section className="mk-section" id="fitur">
           <div className="mk-wrap">
-            <div style={{ textAlign: 'center' }}>
-              <span className="mk-eyebrow mk-eyebrow--blue">Fitur utama</span>
-              <h2 className="mk-section-title">Apa saja yang dikerjakan Zenhosta CRM?</h2>
+            <div className="mk-head">
+              <h2>Apa saja yang dikerjakan Zenhosta CRM</h2>
             </div>
             {FEATURES.map((f) => (
-              <div className={`mk-feature ${f.flip ? 'mk-feature--flip' : ''}`} key={f.num}>
-                <FeatureArt type={f.art} />
+              <div className={`mk-feature${f.flip ? ' mk-feature--flip' : ''}`} key={f.key}>
+                <FeatureArt type={f.key} />
                 <div>
-                  <div className="mk-feature__num">{f.num}</div>
                   <h3>{f.title}</h3>
                   <p>{f.body}</p>
-                  <ul className="mk-list">{f.points.map((p) => <li key={p}><Check />{p}</li>)}</ul>
-                  <p className="mk-feature__foot">Konsisten. Selalu siap.</p>
+                  <ul className="mk-list">{f.points.map((p) => <li key={p}><Tick />{p}</li>)}</ul>
                 </div>
               </div>
             ))}
@@ -338,18 +350,15 @@ export default function LandingPage() {
         </section>
 
         <section className="mk-wrap" id="cara-kerja">
-          <div className="mk-how">
-            <h2 className="mk-section-title">Bagaimana cara kerjanya?</h2>
-            <div className="mk-steps">
-              <div className="mk-step"><div className="mk-step__num">1</div><h3>Hubungkan nomor WhatsApp</h3><p>Login dengan Facebook dan pilih nomor bisnismu lewat Embedded Signup resmi Meta.</p></div>
-              <div className="mk-step"><div className="mk-step__num">2</div><h3>Atur AI Assistant</h3><p>Isi knowledge base, auto-responder, dan tahap pipeline sesuai alur bisnismu.</p></div>
-              <div className="mk-step"><div className="mk-step__num">3</div><h3>Mulai terima chat</h3><p>Pelanggan chat seperti biasa, AI membalas, tim mengambil alih kapan saja.</p></div>
-            </div>
-            <div className="mk-how__note"><BsCheck /> Pelanggan langsung chat, kamu tetap pegang kendali penuh.</div>
-            <div style={{ marginTop: '1.6rem' }}>
-              <Link to={primaryCta} className="mk-btn mk-btn--green">Mulai Sekarang</Link>
-            </div>
+          <div className="mk-head">
+            <h2>Cara kerjanya</h2>
           </div>
+          <div className="mk-steps">
+            <div className="mk-step"><div className="mk-step__num">1</div><h3>Hubungkan nomor WhatsApp</h3><p>Login dengan Facebook dan pilih nomor bisnismu lewat Embedded Signup resmi Meta.</p></div>
+            <div className="mk-step"><div className="mk-step__num">2</div><h3>Atur AI Assistant</h3><p>Isi knowledge base, auto-responder, dan tahap pipeline sesuai alur bisnismu.</p></div>
+            <div className="mk-step"><div className="mk-step__num">3</div><h3>Mulai terima chat</h3><p>Pelanggan chat seperti biasa, AI membalas, tim mengambil alih kapan saja.</p></div>
+          </div>
+          <p className="mk-how__note">Pelanggan langsung chat, kamu tetap pegang kendali penuh.</p>
         </section>
 
         <section className="mk-section">
@@ -357,17 +366,21 @@ export default function LandingPage() {
             <div className="mk-cta">
               <div>
                 <h2>Mulai dengan Zenhosta CRM</h2>
-                <ul>
+                <ol>
                   <li>Hubungkan nomor WhatsApp Business resmi</li>
-                  <li>Aktifkan AI Assistant dalam hitungan menit</li>
+                  <li>Isi knowledge base untuk AI Assistant</li>
                   <li>Kirim broadcast pertama dengan template Meta</li>
-                </ul>
-                <div className="mk-hero__actions">
-                  <Link to={primaryCta} className="mk-btn mk-btn--white">Daftar sekarang</Link>
-                  <Link to="/login" className="mk-btn mk-btn--ghost">Saya sudah punya akun</Link>
+                </ol>
+                <div className="mk-hero__actions" style={{ marginTop: 32 }}>
+                  <ActionLink action={action} className="mk-btn mk-btn--accent">{action.label} <BsArrowRight /></ActionLink>
+                  {!isLoggedIn() && <Link to="/login" className="mk-btn mk-btn--quiet">Masuk</Link>}
                 </div>
               </div>
-              <div className="mk-cta__art" aria-hidden="true"><BsBook /></div>
+              <div className="mk-cta__contact">
+                Lebih suka bicara dulu?<br />
+                <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a><br />
+                <a href={ACCESS_LINK} target="_blank" rel="noopener noreferrer">{CONTACT_PHONE}</a>
+              </div>
             </div>
           </div>
         </section>
@@ -377,7 +390,7 @@ export default function LandingPage() {
         <div className="mk-wrap">
           <div className="mk-footer__grid">
             <div>
-              <div className="mk-logo" style={{ color: '#fff', marginBottom: '.8rem' }}>
+              <div className="mk-logo">
                 <span className="mk-logo__mark"><BsChatDotsFill /></span> Zenhosta CRM
               </div>
               <p>CRM WhatsApp di atas WhatsApp Business Platform resmi dari Meta.</p>
@@ -385,14 +398,14 @@ export default function LandingPage() {
             <div>
               <h4>Produk</h4>
               <a href="#fitur">Fitur</a>
+              <a href="#untuk-siapa">Untuk siapa</a>
               <a href="#cara-kerja">Cara kerja</a>
               <Link to="/login">Masuk</Link>
             </div>
             <div>
-              <h4>Solusi</h4>
-              <a href="#untuk-siapa">Toko online</a>
-              <a href="#untuk-siapa">Klinik & layanan</a>
-              <a href="#untuk-siapa">Tim penjualan</a>
+              <h4>Kontak</h4>
+              <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>
+              <a href={ACCESS_LINK} target="_blank" rel="noopener noreferrer">{CONTACT_PHONE}</a>
             </div>
             <div>
               <h4>Legal</h4>
