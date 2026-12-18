@@ -29,6 +29,10 @@ const MessageInput = ({ onSendMessage, replyTo, onCancelReply, templates = [], w
   const [file, setFile] = useState(null);
   const [templateState, setTemplateState] = useState({ query: '', tokenStart: 0, tokenEnd: 0, selectedIndex: 0 });
   const [isTyping, setIsTyping] = useState(false);
+  const [isSending, setIsSending] = useState(false);
+  // Guards against a second Enter/click while the first send is still in flight
+  // (the draft is only cleared once the server confirms, so it would be sent twice).
+  const sendingRef = useRef(false);
   const fileInputRef = useRef(null);
   const textInputRef = useRef(null);
   const typingTimeoutRef = useRef(null);
@@ -61,8 +65,17 @@ const MessageInput = ({ onSendMessage, replyTo, onCancelReply, templates = [], w
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!message.trim() && !file) return;
+    if (sendingRef.current) return;
 
-    const ok = await onSendMessage(message, file);
+    sendingRef.current = true;
+    setIsSending(true);
+    let ok;
+    try {
+      ok = await onSendMessage(message, file);
+    } finally {
+      sendingRef.current = false;
+      setIsSending(false);
+    }
     if (ok === false) return; // keep the draft so the user can retry
     setMessage('');
     setFile(null);
@@ -323,9 +336,9 @@ const MessageInput = ({ onSendMessage, replyTo, onCancelReply, templates = [], w
           type="submit" 
           style={{
             ...styles.sendBtn,
-            opacity: (!message.trim() && !file) ? 0.5 : 1
+            opacity: (isSending || (!message.trim() && !file)) ? 0.5 : 1
           }}
-          disabled={!message.trim() && !file}
+          disabled={isSending || (!message.trim() && !file)}
         >
           <BsSend size={18} />
         </button>
