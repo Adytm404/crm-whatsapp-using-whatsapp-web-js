@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { BsChatDotsFill, BsCheckAll } from 'react-icons/bs';
+import { BsChatDotsFill, BsCheckAll, BsDatabaseCheck } from 'react-icons/bs';
 import '../styles/marketing.css';
 
 // Shared split layout for /login and /register, in the landing page's system:
@@ -14,23 +14,23 @@ const AuthLayout = ({ children }) => (
       </Link>
 
       <div className="mk-auth__story">
-        <h2>Semua chat pelanggan dalam satu inbox, dibantu AI</h2>
-        <p>Balas lebih cepat, catat setiap lead, dan kirim broadcast resmi dari nomor WhatsApp Business-mu.</p>
+        <h2>CRM WhatsApp yang paham produkmu</h2>
+        <p>Balas pelanggan dari satu inbox, catat setiap lead, dan siapkan AI yang menjawab dari data bisnismu.</p>
 
         <div className="mk-auth__chat" aria-hidden="true">
-          <div className="mk-bubble mk-bubble--out">Kak, pesanan saya sudah dikirim?</div>
+          <div className="mk-bubble mk-bubble--out">Kak, gamis navy ukuran L masih ada?</div>
+          <span className="mk-toolchip"><BsDatabaseCheck />Cek stok · Gudang utama<BsCheckAll className="mk-toolchip__ok" /></span>
           <div className="mk-bubble mk-bubble--in">
             <span className="mk-bubble__tag">AI Assistant</span><br />
-            Sudah kak, resi JNE 0812345 dikirim pagi ini 📦
+            Masih ada 3 kak, harganya Rp189.000. Mau saya buatkan pesanan?
           </div>
-          <div className="mk-bubble mk-bubble--out">Wah cepat, makasih ya</div>
         </div>
       </div>
 
       <ul className="mk-auth__points">
         <li><BsCheckAll aria-hidden="true" />WhatsApp Cloud API resmi</li>
         <li><BsCheckAll aria-hidden="true" />Banyak nomor dalam satu inbox</li>
-        <li><BsCheckAll aria-hidden="true" />AI Assistant dan auto-responder</li>
+        <li><BsCheckAll aria-hidden="true" />Integrasi MCP ke sistem stok, segera</li>
       </ul>
     </aside>
 
