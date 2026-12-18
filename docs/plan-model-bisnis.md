@@ -1,0 +1,278 @@
+# Rencana model bisnis Zenhosta CRM + user journey
+
+Ditulis 18 Desember 2026. Melanjutkan positioning yang sudah live di landing: **tanpa paket, semua fitur terbuka, cukup satu deposit** (`docs/landing-copy-tanpa-paket.md`), dan roadmap produk AI/MCP (`docs/plan-ai-agent-mcp-knowledge.md`).
+
+Angka rupiah di dokumen ini adalah **usulan awal untuk dihitung ulang**, bukan harga final. Semuanya ditandai *(usulan)*. Tarif Meta dan provider AI berubah dari waktu ke waktu, jadi wajib dicek ulang sebelum dipakai.
+
+---
+
+## 1. Ringkasan
+
+| Hal | Keputusan yang diusulkan |
+|---|---|
+| Model | **Saldo prabayar (deposit) yang terpakai sesuai pemakaian**. Tidak ada paket, tidak ada langganan wajib |
+| Yang didapat | Semua fitur untuk semua akun: inbox multi-nomor, multi-admin, AI Assistant, auto-responder, broadcast, pipeline, backup, dan nanti MCP serta Knowledge Importer |
+| Yang dibayar | (1) **Biaya nomor aktif per hari**, (2) **biaya AI per balasan**. Hanya dua meteran, mudah dipahami |
+| Biaya Meta | **Dibayar pelanggan langsung ke Meta** (kartu di WhatsApp Manager). Tidak lewat deposit di fase awal |
+| Deposit minimal | Rp100.000 *(usulan)* |
+| Saldo hangus? | Tidak hangus selama akun aktif. Akun tanpa aktivitas dan tanpa top-up 12 bulan masuk proses penutupan dengan pemberitahuan *(usulan)* |
+| Saat saldo habis | **Inbox tetap jalan** (lihat dan balas manual). Yang berhenti hanya AI, auto-responder, dan broadcast terjadwal. Pelanggan bisnis tidak pernah terputus dari chat pelanggannya |
+| Target awal | UMKM dan tim CS Indonesia yang sudah ramai di WhatsApp: toko online, distributor, klinik, properti |
+
+Alasan model ini:
+- Sesuai janji landing: fitur tidak dikunci, dan yang dibayar adalah *pemakaian*, bukan *akses*.
+- Margin tetap sehat karena dua sumber biaya terbesar kita (server per nomor dan token AI) langsung ditutup oleh dua meteran itu.
+- Pelanggan kecil bisa mulai murah, dan pelanggan besar otomatis membayar lebih karena pemakaiannya lebih banyak. Tidak perlu tabel paket.
+
+---
+
+## 2. Struktur pendapatan
+
+### 2.1 Meteran yang memotong saldo
+
+| Meteran | Satuan | Harga *(usulan)* | Kenapa |
+|---|---|---|---|
+| **Nomor aktif** | per nomor WhatsApp yang tersambung, per hari | Rp3.000/hari (≈ Rp90.000/bulan) | Menutup server, penyimpanan media, backup, dan dukungan. Mudah diprediksi, dan dipotong harian supaya adil (nomor dicabut = berhenti terpotong) |
+| **Balasan AI** | per balasan yang dikirim AI ke pelanggan, atau per jawaban Tanya AI | Rp150/balasan | Menutup token LLM plus margin. Satuan "per balasan" jauh lebih mudah dipahami daripada "per token" |
+| **Impor knowledge** *(saat fitur rilis)* | per halaman PDF atau per 100 baris spreadsheet yang diproses AI | Rp500/halaman | Ekstraksi memakai banyak token. Dipotong sekali saat impor |
+
+Yang **tidak** dipotong:
+- jumlah admin atau pengguna;
+- jumlah kontak dan chat;
+- pesan yang dibalas manual oleh staf;
+- auto-responder kata kunci (tidak memakai AI);
+- membuat template, pipeline, quick replies, dan backup.
+
+Ini konsisten dengan janji "semua fitur terbuka": memakai fitur tidak berbayar, yang dibayar hanya sumber daya yang benar-benar memakan biaya.
+
+### 2.2 Biaya dari Meta (di luar deposit)
+
+- Per Juli 2025, Meta menagih **per pesan template yang terkirim** (marketing, utility, authentication), dengan tarif per negara tujuan.
+  - Balasan dalam window 24 jam (service message) **tidak ditagih**.
+  - Template utility yang dikirim di dalam window juga tidak ditagih.
+  - **Cek ulang rate card terbaru Meta sebelum menulis angka apa pun.**
+- Fase awal: pelanggan memasang metode pembayaran sendiri di WhatsApp Manager. Tagihan Meta tidak lewat kita.
+- Teks di **Settings → Devices** yang menyebut "monthly free tier for service messages" berasal dari model lama dan **perlu diperbarui** agar sesuai model per pesan.
+- Fase lanjut (opsional): menjadi **Meta Solution Partner** dengan credit line, sehingga biaya Meta bisa dipotong dari deposit. Ini butuh status partner dan modal kerja (kita menalangi tagihan Meta), jadi jangan dijanjikan sekarang.
+
+### 2.3 Pendapatan tambahan (opsional, tidak melanggar "tanpa paket")
+
+| Sumber | Bentuk | Catatan |
+|---|---|---|
+| Jasa setup | Sekali bayar: bantu sambungkan nomor, isi knowledge, atur AI | Bukan fitur, tapi tenaga. Cocok untuk pelanggan yang tidak mau repot |
+| Jasa buat server MCP | Per proyek | Sesuai keputusan D5 di plan AI |
+| Bonus top-up | Top-up Rp1.000.000 dapat bonus 5% saldo *(usulan)* | Mendorong deposit besar tanpa membuat paket |
+
+---
+
+## 3. Unit economics
+
+### 3.1 Komponen biaya kita
+
+| Biaya | Sifat | Cara menghitung |
+|---|---|---|
+| Server | Per instalasi atau per tenant | Satu instance saat ini memakai sekitar 60 MB RAM saat idle; CT 106 diberi 1 core dan 1 GB. Kalau tetap satu instalasi per bisnis (D1), hitung biaya CT per pelanggan. Kalau multi-tenant, satu server menampung banyak bisnis dan biaya per nomor jauh turun |
+| Token AI | Per balasan | (token masuk × harga input) + (token keluar × harga output). **Knowledge yang ditempel utuh ke prompt membuat token masuk besar.** Pencarian knowledge (K2 di plan AI) langsung menurunkan biaya per balasan |
+| Penyimpanan media | Per GB | Media masuk diunduh ke server. Butuh batas retensi atau kompresi bila membesar |
+| Payment gateway | Per transaksi top-up | QRIS dan Virtual Account biasanya kecil per transaksi. Cek tarif gateway yang dipilih |
+| Pajak | Per transaksi | Cek status PKP CV dan kewajiban PPN atas jasa digital dengan konsultan pajak |
+| Dukungan | Per pelanggan | Waktu tim untuk onboarding dan pertanyaan. Kurangi lewat importer dan konsol uji agent |
+
+### 3.2 Contoh perhitungan (ganti dengan angka nyata)
+
+Asumsi *(usulan)*:
+- **Toko kecil:** 1 nomor, 600 balasan AI per bulan.
+- **Tim CS menengah:** 3 nomor, 5.000 balasan AI per bulan.
+- Biaya AI rata-rata Rp40 per balasan setelah pencarian knowledge aktif (prompt pendek).
+- Biaya server per nomor Rp15.000 per bulan (multi-tenant) atau Rp60.000 per bulan (satu CT per bisnis).
+
+| | Toko kecil | Tim CS menengah |
+|---|---|---|
+| Pendapatan nomor | 1 × Rp90.000 = Rp90.000 | 3 × Rp90.000 = Rp270.000 |
+| Pendapatan AI | 600 × Rp150 = Rp90.000 | 5.000 × Rp150 = Rp750.000 |
+| **Total pendapatan/bulan** | **Rp180.000** | **Rp1.020.000** |
+| Biaya AI | 600 × Rp40 = Rp24.000 | 5.000 × Rp40 = Rp200.000 |
+| Biaya server (multi-tenant) | Rp15.000 | Rp45.000 |
+| **Margin kotor (multi-tenant)** | **≈ Rp141.000 (78%)** | **≈ Rp775.000 (76%)** |
+| Biaya server (satu CT per bisnis) | Rp60.000 | Rp60.000 |
+| **Margin kotor (satu CT per bisnis)** | **≈ Rp96.000 (53%)** | **≈ Rp760.000 (75%)** |
+
+Pelajaran dari tabel:
+- **Satu CT per bisnis memakan margin pelanggan kecil.** Kalau target utamanya UMKM kecil, multi-tenant (D1) layak diprioritaskan.
+- **Biaya AI per balasan adalah tuas terbesar.** Pencarian knowledge (alih-alih menempel seluruh knowledge) harus masuk sebelum harga AI dikunci.
+- Harga balasan AI sebaiknya ditinjau setelah 1–2 bulan data nyata dari `agent_runs` (token per balasan sebenarnya).
+
+### 3.3 Pengaman biaya
+
+- **Batas pemakaian harian** (H2 di plan AI): pelanggan bisa memasang batas, dan sistem juga punya batas wajar untuk mencegah biaya AI meledak karena loop atau spam.
+- **Pembatasan untuk chat spam:** balasan AI ke nomor yang sama dibatasi per menit.
+- **Peringatan saldo** dengan estimasi "cukup untuk ±N hari" dari rata-rata pemakaian 7 hari terakhir.
+
+---
+
+## 4. Aturan deposit dan saldo
+
+| Aturan | Usulan | Alasan |
+|---|---|---|
+| Deposit pertama | Minimal Rp100.000 | Cukup untuk ±1 bulan pemakaian kecil. Sekaligus menyaring akun iseng yang bisa merusak kualitas nomor dengan spam |
+| Top-up berikutnya | Minimal Rp50.000, kelipatan bebas | Fleksibel |
+| Metode | QRIS, Virtual Account, e-wallet lewat payment gateway. Transfer manual + konfirmasi admin selama gateway belum ada | Kebiasaan pembayaran di Indonesia |
+| Masa berlaku | Tidak hangus selama akun aktif | "Hangus" adalah keberatan pertama calon pelanggan |
+| Refund | Sisa saldo bisa dikembalikan saat menutup akun, dikurangi biaya transfer *(putuskan)* | Membangun kepercayaan untuk model deposit |
+| Bonus top-up | Opsional (lihat 2.3) | — |
+| Saldo rendah | Notifikasi di dashboard + email/WhatsApp saat saldo < 7 hari pemakaian, dan lagi saat < 2 hari | Mencegah AI berhenti tiba-tiba |
+| Saldo habis | AI, auto-responder, dan broadcast terjadwal dijeda. **Inbox dan balasan manual tetap jalan.** Nomor tetap tersambung selama masa tenggang 14 hari, lalu meteran nomor menumpuk sebagai saldo minus maksimal 14 hari | Tidak memutus komunikasi bisnis dengan pelanggannya. Masa tenggang adalah keputusan bisnis yang perlu dikonfirmasi |
+| Saldo minus | Dibayar otomatis dari top-up berikutnya | — |
+| Faktur | Setiap top-up menghasilkan invoice PDF atas nama CV, dan setiap bulan ada ringkasan pemakaian | Kebutuhan pembukuan pelanggan |
+
+---
+
+## 5. Sistem yang perlu dibangun
+
+Saat ini aplikasi **belum punya** saldo, meteran, pembayaran, maupun pendaftaran mandiri. Ini daftar minimal agar model di atas berjalan.
+
+| # | Komponen | Isi | Tergantung |
+|---|---|---|---|
+| B0 | Keputusan tenancy (D1) | Satu instalasi per bisnis, atau multi-tenant dengan `workspace_id` di semua tabel | — |
+| B1 | Workspace dan pendaftaran | Daftar → buat workspace → jadi admin workspace. Membuka `ALLOW_REGISTRATION` hanya setelah B0 aman | B0 |
+| B2 | Dompet dan ledger | Tabel `wallets` (saldo per workspace) dan `wallet_ledger` (setiap top-up, potongan, refund, bonus; tidak pernah diubah, hanya ditambah). Saldo dihitung dari ledger | B1 |
+| B3 | Meteran | Hook di titik pemakaian: tiap tengah malam memotong biaya nomor aktif; setiap balasan AI terkirim memotong biaya AI (dicatat di `agent_runs`); setiap impor knowledge memotong biaya per halaman | B2, plan AI A6 |
+| B4 | Harga | Tabel `prices` (meteran, harga, berlaku sejak) supaya harga bisa berubah tanpa deploy dan riwayat potongan tetap benar | B2 |
+| B5 | Top-up | Integrasi payment gateway: buat tagihan → webhook lunas → entri ledger → saldo bertambah. Sementara gateway belum ada: tombol "Konfirmasi transfer manual" khusus admin Zenhosta | B2 |
+| B6 | Penegakan saldo | Fungsi `canSpend(workspace, meter)` dipanggil sebelum AI membalas, broadcast jalan, atau impor diproses. Kalau saldo tidak cukup: jeda dengan alasan yang terlihat di inbox | B2, B3 |
+| B7 | Halaman Billing | Saldo, estimasi hari tersisa, grafik pemakaian per meteran, riwayat transaksi, tombol top-up, unduh invoice | B2–B5 |
+| B8 | Notifikasi saldo | Socket event `wallet_updated`, banner di dashboard, email/WhatsApp ke admin workspace | B2 |
+| B9 | Panel operator (internal) | Untuk tim Zenhosta: daftar workspace, saldo, pemakaian, top-up manual, refund, suspend | B2 |
+| B10 | Dokumen legal | Syarat layanan, kebijakan refund, rincian harga meteran di halaman Harga; Privasi diperbarui (data pembayaran) | — |
+
+Urutan yang disarankan: B0 → B1 → B2 → B4 → B3 → B6 → B5 (manual dulu) → B7 → B8 → B9 → B5 (gateway) → B10 sebelum pendaftaran dibuka untuk umum.
+
+---
+
+## 6. User journey
+
+### 6.1 Persona
+
+| Persona | Siapa | Yang dia mau | Yang dia takutkan |
+|---|---|---|---|
+| **Pemilik bisnis** (Rina, toko gamis online) | Mengurus sendiri atau dengan 1–2 admin; chat WhatsApp 50–300 per hari | Pelanggan dibalas cepat walau dia sibuk; tidak salah info stok/harga | Biaya tak terduga, nomor diblokir, ribet setup |
+| **Admin CS** (Dimas, role agent) | Membalas chat harian | Inbox rapi, tahu chat mana yang harus dibalas, AI membantu bukan menggantikan | AI menjawab salah lalu dia yang disalahkan |
+| **Operator Zenhosta** (tim kita) | Onboarding, dukungan, keuangan | Pelanggan cepat aktif, top-up lancar, sedikit tiket | Pelanggan spam yang merusak reputasi, saldo minus menumpuk |
+
+### 6.2 Journey utama pemilik bisnis
+
+| Tahap | Yang dilakukan pengguna | Yang dilihat/dialami | Yang terjadi di sistem | Risiko & cara mengatasinya | Metrik |
+|---|---|---|---|---|---|
+| **1. Tahu** | Melihat konten atau iklan, atau direkomendasikan teman | Pesan "Tanpa paket, semua fitur terbuka" | — | Mengira gratis → copy selalu menyebut "deposit" | Kunjungan landing |
+| **2. Menilai** | Membaca landing, FAQ, section Harga | Satu kartu harga, dua meteran, contoh biaya per bulan, catatan biaya Meta | — | Bingung biaya Meta → kotak "Yang perlu kamu tahu" | Klik "Daftar" / "Minta akses" |
+| **3. Daftar** | Isi nama, email, password, nama bisnis | Akun dan workspace jadi dalam 1 menit | B1 membuat workspace, user jadi admin | Spam akun → wajib deposit sebelum nomor bisa disambungkan | Daftar → deposit (%) |
+| **4. Deposit pertama** | Pilih nominal (Rp100.000 / 250.000 / 500.000 / bebas), bayar QRIS/VA | "Saldo Rp100.000 · cukup untuk ±1 bulan pemakaian kecil" | B5 webhook lunas → ledger → saldo | Gagal bayar → tagihan bisa dibayar ulang, ada bantuan WhatsApp | Waktu daftar → deposit |
+| **5. Sambungkan nomor** | Settings → Add device → Connect with Facebook (Embedded Signup) | Pilih WABA dan nomor, nomor tersambung | `connectEmbeddedSignup`; meteran nomor mulai besok | Nomor masih dipakai di WhatsApp Business App → jelaskan opsi coexistence. Belum pasang metode bayar Meta → pengingat | Nomor tersambung dalam 24 jam (%) |
+| **6. Ajari AI** | Unggah katalog/PDF di Knowledge Importer, cek tabel, jawab pertanyaan kelengkapan, setujui | Tabel entri + "Perlu dijawab"; biaya impor ditampilkan sebelum proses | Importer → staging → knowledge; meteran impor | Takut AI salah → konsol uji sebelum aktif | Knowledge disetujui (%) |
+| **7. Uji dan nyalakan** | Coba chat di konsol uji, lalu aktifkan agent | Simulasi jawaban dengan chip sumber | Agent aktif untuk nomor itu | AI terlalu bebas → aturan handoff default aktif | Agent aktif (%) = **aktivasi** |
+| **8. Momen "aha"** | Pelanggan bertanya malam hari, AI menjawab benar, pesanan masuk | Dashboard: "Ditangani AI: 34 chat" | `agent_runs`, pipeline bergeser | — | Balasan AI pertama dalam 7 hari |
+| **9. Pakai harian** | Pantau "Needs a reply", ambil alih chat, broadcast promo | Inbox, dashboard, chip tindakan AI | Meteran AI dan nomor berjalan | Biaya terasa naik → grafik pemakaian per meteran di Billing | Chat aktif/minggu |
+| **10. Saldo menipis** | Mendapat notifikasi | "Saldo cukup ±5 hari" + tombol top-up | B8 | Mengabaikan → notifikasi kedua di < 2 hari | Top-up sebelum habis (%) |
+| **11. Top-up** | Bayar QRIS | Saldo bertambah langsung, invoice tersedia | B5 | — | Frekuensi top-up, nilai rata-rata |
+| **12. Berkembang** | Tambah nomor kedua, undang admin, sambungkan MCP | Tidak ada pertanyaan "upgrade paket"; cukup tambah | Meteran nomor bertambah | — | Nomor per workspace |
+| **13. Merekomendasikan** | Membagikan link referral *(opsional)* | Bonus saldo untuk dua pihak | Entri ledger bonus | Penyalahgunaan referral → bonus cair setelah deposit pertama si teman | Workspace dari referral |
+
+### 6.3 Journey admin CS (role agent)
+
+| Tahap | Pengalaman | Sistem |
+|---|---|---|
+| Diundang | Email undangan → set password → masuk ke Inbox | Settings → Users (sudah ada) |
+| Mulai kerja | Dashboard menampilkan "Needs a reply" yang terlama di atas | Sudah ada |
+| Membalas | Ambil chat (otomatis jadi miliknya), bot berhenti 12 jam | Sudah ada |
+| Dibantu AI | Draf balasan AI dan Tanya AI ("stok gamis navy berapa?") | Plan AI T1–T2 |
+| Handoff dari AI | Banner "AI menyerahkan chat ini: pelanggan minta admin" | Plan AI A4 |
+| Batasan | Tidak melihat Billing, tidak bisa top-up, dan tidak bisa mengubah koneksi | Role agent (sudah ada) + B7 khusus admin |
+
+### 6.4 Journey operator Zenhosta
+
+| Tahap | Pengalaman | Sistem |
+|---|---|---|
+| Lead masuk | Dari "Minta akses" WhatsApp atau pendaftaran baru | Notifikasi ke tim |
+| Onboarding | Panggilan 15 menit atau chat: bantu sambungkan nomor dan impor knowledge | Jasa setup (opsional berbayar) |
+| Top-up manual | Selama gateway belum ada: cek transfer → konfirmasi di panel | B9 |
+| Pemantauan | Workspace dengan saldo menipis, kualitas nomor turun, biaya AI tidak wajar | B9 + metrik |
+| Penindakan | Suspend workspace yang spam atau melanggar kebijakan Meta | B9 |
+| Refund | Proses refund sisa saldo saat penutupan | B9 + kebijakan refund |
+
+### 6.5 Journey kasus sulit
+
+| Situasi | Yang dialami pelanggan | Respons sistem |
+|---|---|---|
+| Saldo habis di tengah broadcast | Broadcast berhenti, sisa nomor ditandai "Dijeda: saldo habis" | Lanjutkan otomatis setelah top-up, tanpa mengirim dua kali (status per nomor sudah tersimpan di `broadcasts`) |
+| Saldo habis di malam hari | AI berhenti, chat masuk ke "Needs a reply" | Notifikasi sebelumnya sudah dua kali. Admin bisa top-up dari HP |
+| Kartu di Meta ditolak | Template gagal terkirim (error dari Meta) | Pesan error yang jelas: "Pembayaran di WhatsApp Manager bermasalah", dengan link panduan |
+| Kualitas nomor turun (Meta) | Batas kirim berkurang | Dashboard menampilkan kualitas (sudah ada di tabel nomor) + saran berhenti broadcast sementara |
+| AI menjawab salah | Pelanggan komplain | Log tindakan AI menunjukkan sumbernya, lalu perbaiki entri knowledge. Pertanyaan masuk "Perlu dijawab" |
+| Ingin berhenti | Tutup akun | Ekspor data → cabut nomor → refund sisa saldo sesuai kebijakan |
+| Tidak aktif lama | Tidak ada login dan top-up | Pengingat di bulan ke-3, 6, dan 11 sebelum proses penutupan di bulan ke-12 |
+
+---
+
+## 7. Go-to-market
+
+| Kanal | Kenapa cocok | Langkah awal |
+|---|---|---|
+| Konten edukasi (TikTok/Reels/Shorts) | Audiens UMKM ada di sana. Topik: "admin balas chat jam 2 pagi", "beda WhatsApp Web vs API resmi" | 3 konten per minggu, CTA ke landing |
+| WhatsApp-first sales | Calon pelanggan lebih nyaman bertanya di WhatsApp | Link "Minta akses" sudah ada; balas dengan demo singkat |
+| Mitra agensi / reseller | Agensi digital punya banyak klien UMKM | Bonus saldo per klien yang deposit, atau komisi dari top-up |
+| Referral | Pemilik toko saling merekomendasikan | Bonus saldo dua arah setelah deposit pertama |
+| Demo langsung | Melihat AI menjawab cek stok meyakinkan | Nomor demo publik yang dijawab AI dengan katalog contoh |
+
+---
+
+## 8. Metrik yang dipantau
+
+| Tahap | Metrik | Target awal *(usulan)* |
+|---|---|---|
+| Akuisisi | Pengunjung → daftar | 3–5% |
+| Aktivasi | Daftar → deposit pertama | ≥ 40% |
+| Aktivasi | Deposit → nomor tersambung dalam 24 jam | ≥ 70% |
+| Aktivasi | Nomor tersambung → AI aktif dalam 7 hari | ≥ 50% |
+| Retensi | Workspace yang top-up lagi dalam 45 hari | ≥ 60% |
+| Pendapatan | ARPA (rata-rata pendapatan per workspace per bulan) | Pantau; tujuan naik lewat nomor kedua dan AI |
+| Margin | Margin kotor (pendapatan − AI − server − gateway) | ≥ 65% |
+| Kualitas | Tingkat handoff AI, pertanyaan tak terjawab, komplain | Turun dari bulan ke bulan |
+| Risiko | Nomor dengan kualitas Meta turun, workspace di-suspend | Sedikit mungkin |
+
+---
+
+## 9. Urutan peluncuran
+
+| Fase | Isi | Siapa yang bisa memakai |
+|---|---|---|
+| **Sekarang (manual)** | Pendaftaran tertutup. Calon pelanggan "Minta akses", deposit via transfer, operator membuat akun dan mengisi saldo secara manual (dicatat di spreadsheet sampai B2 ada) | Pelanggan awal pilihan (10–20 bisnis) |
+| **Beta billing** | B0–B4, B6, B7 dengan top-up manual lewat panel (B9) | Pelanggan awal |
+| **Rilis publik** | Payment gateway (B5), notifikasi (B8), dokumen legal (B10), pendaftaran dibuka, section Harga berangka di landing | Umum |
+| **Pertumbuhan** | Referral, mitra agensi, bonus top-up, Knowledge Importer dan MCP dengan meteran masing-masing | Umum |
+
+Landing: section Harga berangka dan FAQ saldo/biaya Meta dipasang di fase **Rilis publik**, setelah keputusan di bagian 10 final.
+
+---
+
+## 10. Keputusan yang perlu diambil
+
+| # | Keputusan | Usulan default |
+|---|---|---|
+| M1 | Tenancy (sama dengan D1) | Multi-tenant, demi margin pelanggan kecil |
+| M2 | Harga meteran nomor | Rp3.000/nomor/hari, ditinjau setelah 2 bulan |
+| M3 | Harga balasan AI | Rp150/balasan, ditinjau setelah ada data token nyata |
+| M4 | Deposit minimal | Rp100.000 pertama, Rp50.000 berikutnya |
+| M5 | Saldo habis | Inbox tetap jalan, AI/broadcast dijeda, masa tenggang nomor 14 hari |
+| M6 | Refund | Sisa saldo dikembalikan saat tutup akun, dikurangi biaya transfer |
+| M7 | Biaya Meta | Dibayar langsung oleh pelanggan ke Meta (fase awal) |
+| M8 | Payment gateway | Pilih satu yang mendukung QRIS + VA + webhook, setelah membandingkan biaya |
+| M9 | Pajak | Konsultasi status PKP dan PPN sebelum rilis publik |
+| M10 | Jasa setup berbayar | Ya, sebagai layanan terpisah dan opsional |
+
+Setelah M1–M10 diputuskan, jawaban P1–P6 di `docs/landing-copy-tanpa-paket.md` otomatis terisi:
+- P1 dari M4;
+- P2 dari bagian 2.1;
+- P3 dari bagian 4;
+- P4 dari M7;
+- P5 (tidak ada batas jumlah nomor/admin, karena nomor dibayar per hari);
+- P6 dari M8 dan fase "Sekarang".
