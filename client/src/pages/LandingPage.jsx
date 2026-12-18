@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import {
   BsChatDotsFill, BsCheckAll, BsChevronLeft, BsCameraVideo, BsTelephone, BsPlusLg, BsCamera, BsMicFill,
   BsReception4, BsWifi, BsBatteryFull, BsStickies, BsCalendarCheck, BsPeople, BsShop, BsBriefcase,
-  BsShieldCheck, BsArrowRight, BsPatchCheck, BsPersonCheck, BsPhone, BsDatabaseCheck, BsChevronDown
+  BsArrowRight, BsDatabaseCheck, BsChevronDown
 } from 'react-icons/bs';
 import { ACCESS_LINK, CONTACT_EMAIL, CONTACT_PHONE, WAITLIST_LINK, isLoggedIn, useRegistrationOpen } from '../utils/publicAccess';
 import '../styles/marketing.css';
@@ -243,6 +243,7 @@ function FeatureArt({ type }) {
 }
 
 const FAQ = [
+  ['Beneran nggak ada paket?', 'Beneran. Semua akun dapat fitur yang sama: inbox untuk banyak nomor, AI Assistant, auto-responder, broadcast resmi, pipeline, dan integrasi MCP saat rilis. Nggak ada tombol upgrade dan nggak ada fitur "khusus Pro".'],
   ['Apa itu MCP?', 'MCP (Model Context Protocol) adalah standar terbuka yang membuat AI bisa memakai aplikasi lain dengan aman, seperti colokan universal antara AI dan sistemmu. Banyak sistem toko online, kasir, dan database sudah atau sedang menyediakannya.'],
   ['Kapan integrasi MCP bisa dipakai?', 'Sedang kami siapkan. Gabung daftar tunggu, kami kabari saat sudah bisa dicoba. Inbox, AI Assistant dengan knowledge base, pipeline, dan broadcast sudah bisa dipakai sekarang.'],
   ['Sistem saya tidak punya MCP, bisa?', 'Bisa mulai dengan knowledge base teks dulu. Untuk data yang sering berubah seperti stok, ceritakan sistem yang kamu pakai saat gabung daftar tunggu.'],
@@ -255,7 +256,7 @@ export default function LandingPage() {
 
   useEffect(() => {
     const previous = document.title;
-    document.title = 'Zenhosta CRM · AI WhatsApp yang terhubung ke stok dan pesananmu';
+    document.title = 'Zenhosta CRM · CRM WhatsApp tanpa paket, semua fitur terbuka';
     return () => { document.title = previous; };
   }, []);
 
@@ -267,14 +268,14 @@ export default function LandingPage() {
         <section className="mk-wrap">
           <div className="mk-hero">
             <div>
-              <a href="#integrasi" className="mk-hero__eyebrow">
-                <span className="mk-soon mk-soon--dark">Segera</span>Integrasi MCP ke sistem stok dan pesanan<BsArrowRight />
+              <a href="#fitur" className="mk-hero__eyebrow">
+                <BsCheckAll className="mk-hero__tick" aria-hidden="true" />Tanpa paket · semua fitur terbuka<BsArrowRight />
               </a>
-              <h1>Pelanggan tanya stok, AI menjawab dari sistemmu</h1>
-              <p>Zenhosta CRM menghubungkan WhatsApp Business-mu ke sistem stok, katalog, dan pesanan. AI membalas pelanggan dengan data yang benar, dan timmu mengambil alih saat perlu.</p>
+              <h1>Semua fitur terbuka. Cukup satu deposit</h1>
+              <p>Di tempat lain, AI dan broadcast dikunci di paket mahal. Di Zenhosta, cukup isi deposit, lalu inbox, AI Assistant, broadcast resmi, dan pipeline langsung bisa dipakai semua. Nggak perlu milih paket, nggak ada upgrade.</p>
               <div className="mk-hero__actions">
                 <ActionLink action={action} className="mk-btn mk-btn--green">{action.label} <BsArrowRight /></ActionLink>
-                <a href="#cara-kerja" className="mk-btn mk-btn--ghost">Lihat cara kerjanya</a>
+                <a href="#fitur" className="mk-btn mk-btn--ghost">Lihat semua fitur</a>
               </div>
             </div>
             <HeroPhone />
@@ -334,17 +335,17 @@ export default function LandingPage() {
 
         <section className="mk-section--tight">
           <div className="mk-wrap mk-strip">
-            <span><BsShieldCheck /> WhatsApp Cloud API resmi</span>
-            <span><BsPatchCheck /> Bisnis terverifikasi Meta</span>
-            <span><BsPersonCheck /> Tim bisa ambil alih chat kapan saja</span>
-            <span><BsPhone /> Banyak nomor dalam satu akun</span>
+            <span><Tick /> Tanpa paket Basic/Pro</span>
+            <span><Tick /> AI Assistant sudah termasuk</span>
+            <span><Tick /> Broadcast resmi sudah termasuk</span>
+            <span><Tick /> Semua fitur baru otomatis terbuka</span>
           </div>
         </section>
 
         <section className="mk-wrap">
           <div className="mk-statement">
-            <h2>Chatbot biasa hanya tahu isi FAQ. <b>Pelanggan butuh jawaban dari stok, harga, dan pesanan yang sebenarnya. Ke sanalah Zenhosta dibangun.</b></h2>
-            <a href="#integrasi" className="mk-link">Lihat integrasi <BsArrowRight /></a>
+            <h2>CRM lain menjual paket. <b>Di sini nggak ada yang dikunci. Satu deposit, semua fitur kebuka.</b></h2>
+            <a href="#fitur" className="mk-link">Lihat semua fitur <BsArrowRight /></a>
           </div>
         </section>
 
@@ -362,6 +363,7 @@ export default function LandingPage() {
                   <li><Tick />Kamu yang memilih aksinya: cek stok boleh, ubah harga tidak</li>
                   <li><Tick />Setiap pengecekan data tercatat dan bisa dilihat</li>
                   <li><Tick />Koneksi bisa dicabut kapan saja dari Settings</li>
+                  <li><Tick />Saat rilis langsung terbuka untuk semua akun, bukan fitur tambahan berbayar</li>
                 </ul>
                 <div className="mk-integrate__cta">
                   <a href={WAITLIST_LINK} target="_blank" rel="noopener noreferrer" className="mk-btn mk-btn--accent">Gabung daftar tunggu <BsArrowRight /></a>
@@ -378,6 +380,7 @@ export default function LandingPage() {
           <div className="mk-wrap">
             <div className="mk-head">
               <h2>Yang sudah bisa dipakai hari ini</h2>
+              <p>Semua di bawah ini termasuk, untuk semua akun</p>
             </div>
             {FEATURES.map((f) => (
               <div className={`mk-feature${f.flip ? ' mk-feature--flip' : ''}`} key={f.key}>
@@ -454,7 +457,7 @@ export default function LandingPage() {
               <div className="mk-logo">
                 <span className="mk-logo__mark"><BsChatDotsFill /></span> Zenhosta CRM
               </div>
-              <p>CRM WhatsApp yang paham produkmu, di atas WhatsApp Business Platform resmi dari Meta.</p>
+              <p>CRM WhatsApp tanpa paket. Semua fitur, satu deposit. Berjalan di atas WhatsApp Business Platform resmi dari Meta.</p>
             </div>
             <div>
               <h4>Produk</h4>

@@ -29,7 +29,7 @@ const AuthLayout = ({ children }) => (
 
       <ul className="mk-auth__points">
         <li><BsCheckAll aria-hidden="true" />WhatsApp Cloud API resmi</li>
-        <li><BsCheckAll aria-hidden="true" />Banyak nomor dalam satu inbox</li>
+        <li><BsCheckAll aria-hidden="true" />Semua fitur terbuka, tanpa paket</li>
         <li><BsCheckAll aria-hidden="true" />Integrasi MCP ke sistem stok, segera</li>
       </ul>
     </aside>

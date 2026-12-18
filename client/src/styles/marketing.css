@@ -79,6 +79,7 @@
 .mk-hero h1 { font-size: clamp(36px, min(5.2vw, 7.2vh), 64px); line-height: 1.04; font-weight: 500; letter-spacing: -0.03em; color: #fff; max-width: 12ch; }
 .mk-hero__eyebrow { display: inline-flex; align-items: center; gap: 8px; margin-bottom: 24px; font-size: 14px; line-height: 20px; color: rgba(255, 255, 255, .82); transition: color 150ms var(--mk-ease); }
 .mk-hero__eyebrow:hover { color: #fff; }
+.mk-hero__tick { font-size: 18px; color: #7fd3f2; }
 .mk-hero__eyebrow:focus-visible { outline: 2px solid var(--mk-green-bright); outline-offset: 4px; border-radius: 4px; }
 .mk-hero p { font-size: 18px; line-height: 28px; color: rgba(255, 255, 255, .78); margin: 24px 0 32px; max-width: 30rem; }
 .mk-hero__actions { display: flex; gap: 12px; flex-wrap: wrap; }
@@ -461,7 +462,7 @@
   .mk-hero { padding: 40px 20px; border-radius: 20px; }
   .mk-hero h1 { font-size: 38px; }
   .mk-hero__eyebrow { font-size: 13px; }
-  .mk-hero__eyebrow > svg { display: none; }
+  .mk-hero__eyebrow > svg:last-child { display: none; }
   .mk-hero p { font-size: 16px; line-height: 26px; }
   .mk-audience { grid-template-columns: 1fr; }
   .mk-device { --dev-w: 256px; transform: none; }
