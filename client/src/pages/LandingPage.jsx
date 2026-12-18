@@ -1,7 +1,7 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import {
-  BsWhatsapp, BsCheck, BsRobot, BsCalendarCheck, BsPeople, BsShop, BsBriefcase, BsBuilding,
+  BsWhatsapp, BsChatDotsFill, BsCheck, BsRobot, BsCalendarCheck, BsPeople, BsShop, BsBriefcase, BsBuilding,
   BsMegaphone, BsKanban, BsShieldCheck, BsLightningCharge, BsBook, BsArrowRight, BsInboxes, BsPatchCheck
 } from 'react-icons/bs';
 import '../styles/marketing.css';
@@ -15,7 +15,7 @@ function Nav() {
     <header className="mk-nav">
       <div className="mk-wrap mk-nav__inner">
         <Link to="/" className="mk-logo">
-          <span className="mk-logo__mark"><BsWhatsapp /></span> Zenhosta CRM
+          <span className="mk-logo__mark"><BsChatDotsFill /></span> Zenhosta CRM
         </Link>
         <nav className="mk-nav__links" aria-label="Utama">
           <a href="#fitur">Fitur</a>
@@ -98,8 +98,8 @@ const FEATURES = [
   },
   {
     num: '04',
-    title: 'Broadcast resmi tanpa risiko blokir',
-    body: 'Kirim promo dan notifikasi lewat template yang disetujui Meta. Bukan trik WhatsApp Web, jadi nomor bisnismu aman.',
+    title: 'Broadcast resmi, tanpa trik WhatsApp Web',
+    body: 'Kirim promo dan notifikasi lewat template yang disetujui Meta, dari API resmi. Jaga kualitas pesan supaya nomor bisnismu tetap sehat.',
     points: ['Template marketing & utility', 'Variabel personal per penerima', 'Progres pengiriman real-time'],
     art: 'broadcast',
     flip: true
@@ -340,7 +340,7 @@ export default function LandingPage() {
           <div className="mk-footer__grid">
             <div>
               <div className="mk-logo" style={{ color: '#fff', marginBottom: '.8rem' }}>
-                <span className="mk-logo__mark"><BsWhatsapp /></span> Zenhosta CRM
+                <span className="mk-logo__mark"><BsChatDotsFill /></span> Zenhosta CRM
               </div>
               <p>CRM WhatsApp di atas WhatsApp Business Platform resmi dari Meta.</p>
             </div>

@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { BsWhatsapp } from 'react-icons/bs';
+import { BsChatDotsFill } from 'react-icons/bs';
 import '../styles/marketing.css';
 
 // Shared split layout for /login and /register, matching the landing page style.
@@ -8,7 +8,7 @@ const AuthLayout = ({ topText, topLink, topLinkLabel, children }) => (
   <div className="mk mk-auth">
     <aside className="mk-auth__aside">
       <Link to="/" className="mk-logo">
-        <span className="mk-logo__mark"><BsWhatsapp /></span> Zenhosta CRM
+        <span className="mk-logo__mark"><BsChatDotsFill /></span> Zenhosta CRM
       </Link>
 
       <div>
