@@ -3,9 +3,9 @@ import { Link } from 'react-router-dom';
 import {
   BsChatDotsFill, BsCheckAll, BsChevronLeft, BsCameraVideo, BsTelephone, BsPlusLg, BsCamera, BsMicFill,
   BsReception4, BsWifi, BsBatteryFull, BsStickies, BsCalendarCheck, BsPeople, BsShop, BsBriefcase,
-  BsKanban, BsShieldCheck, BsLightningCharge, BsArrowRight, BsPatchCheck, BsQrCode, BsPhone
+  BsKanban, BsShieldCheck, BsLightningCharge, BsArrowRight, BsPatchCheck, BsQrCode, BsPhone, BsDatabaseCheck
 } from 'react-icons/bs';
-import { ACCESS_LINK, CONTACT_EMAIL, CONTACT_PHONE, isLoggedIn, useRegistrationOpen } from '../utils/publicAccess';
+import { ACCESS_LINK, CONTACT_EMAIL, CONTACT_PHONE, WAITLIST_LINK, isLoggedIn, useRegistrationOpen } from '../utils/publicAccess';
 import '../styles/marketing.css';
 
 // Signature: the double read-receipt tick, used as the bullet of every list.
@@ -34,7 +34,7 @@ function Nav({ action }) {
         </Link>
         <nav className="mk-nav__links" aria-label="Utama">
           <a href="#fitur">Fitur</a>
-          <a href="#untuk-siapa">Untuk siapa</a>
+          <a href="#integrasi">Integrasi</a>
           <a href="#cara-kerja">Cara kerja</a>
           <a href="/privacy">Privasi</a>
         </nav>
@@ -115,6 +115,41 @@ function HeroPhone() {
       <div className="mk-float" style={{ right: '-4%', top: '22%' }}>
         <span className="mk-float__icon"><BsKanban /></span>
         Lead masuk tahap “Tertarik”
+      </div>
+    </div>
+  );
+}
+
+// MCP integration: not released yet, shown as a preview with a waitlist.
+const CONNECTIONS = [
+  ['Stok gudang', 'Cek stok', 'Terhubung'],
+  ['Katalog toko', 'Cari produk, harga', 'Terhubung'],
+  ['Pesanan dan resi', 'Status pesanan', 'Hanya baca']
+];
+
+function IntegrationArt() {
+  return (
+    <div className="mk-feature__art mk-integrate__art" aria-hidden="true">
+      <span className="mk-integrate__caption">Pratinjau</span>
+      <div className="mk-ui">
+        <div className="mk-ui__row"><span className="mk-ui__title">Koneksi MCP</span><span className="mk-ui__time">3 sistem</span></div>
+        <ul className="mk-conn">
+          {CONNECTIONS.map(([name, tool, state]) => (
+            <li key={name}>
+              <span className="mk-kanban__dot mk-kanban__dot--on" />
+              <span className="mk-conn__name">{name}</span>
+              <span className="mk-ui__muted">{tool}</span>
+              <span className="mk-conn__state">{state}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+      <div className="mk-integrate__chat">
+        <div className="mk-bubble mk-bubble--out">Kak, gamis navy ukuran L masih ada?</div>
+        <span className="mk-toolchip"><BsDatabaseCheck />Cek stok · Gudang utama<BsCheckAll className="mk-toolchip__ok" /></span>
+        <div className="mk-bubble mk-bubble--in">
+          <span className="mk-bubble__tag">AI Assistant</span><br />Masih ada 3 kak, harganya Rp189.000. Mau saya buatkan pesanan?
+        </div>
       </div>
     </div>
   );
@@ -334,6 +369,31 @@ export default function LandingPage() {
           </div>
         </section>
 
+        <section className="mk-wrap mk-integrate" id="integrasi">
+          <div className="mk-panel">
+            <div className="mk-feature">
+              <div>
+                <span className="mk-soon">Segera</span>
+                <h2 className="mk-integrate__title">Hubungkan sistem bisnismu, AI menjawab dari datanya</h2>
+                <p>
+                  Kami sedang menyiapkan koneksi lewat MCP (Model Context Protocol), standar terbuka untuk menghubungkan AI ke aplikasi lain.
+                  Nantinya AI Assistant bisa mengecek stok, katalog, dan status pesanan langsung dari sistemmu sebelum membalas pelanggan.
+                </p>
+                <ul className="mk-list">
+                  <li><Tick />Kamu yang memilih aksinya: cek stok boleh, ubah harga tidak</li>
+                  <li><Tick />Setiap pengecekan data tercatat dan bisa dilihat</li>
+                  <li><Tick />Koneksi bisa dicabut kapan saja dari Settings</li>
+                </ul>
+                <div className="mk-integrate__cta">
+                  <a href={WAITLIST_LINK} target="_blank" rel="noopener noreferrer" className="mk-btn mk-btn--accent">Gabung daftar tunggu <BsArrowRight /></a>
+                  <span className="mk-ui__muted">Kami kabari saat koneksi MCP siap dicoba</span>
+                </div>
+              </div>
+              <IntegrationArt />
+            </div>
+          </div>
+        </section>
+
         <section className="mk-wrap" id="cara-kerja">
           <div className="mk-head">
             <h2>Cara kerjanya</h2>
@@ -384,6 +444,7 @@ export default function LandingPage() {
               <h4>Produk</h4>
               <a href="#fitur">Fitur</a>
               <a href="#untuk-siapa">Untuk siapa</a>
+              <a href="#integrasi">Integrasi</a>
               <a href="#cara-kerja">Cara kerja</a>
               <Link to="/login">Masuk</Link>
             </div>

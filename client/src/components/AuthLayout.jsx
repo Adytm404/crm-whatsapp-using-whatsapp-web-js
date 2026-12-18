@@ -18,12 +18,12 @@ const AuthLayout = ({ children }) => (
         <p>Balas lebih cepat, catat setiap lead, dan kirim broadcast resmi dari nomor WhatsApp Business-mu.</p>
 
         <div className="mk-auth__chat" aria-hidden="true">
-          <div className="mk-bubble mk-bubble--in">Kak, pesanan saya sudah dikirim?</div>
-          <div className="mk-bubble mk-bubble--out">
+          <div className="mk-bubble mk-bubble--out">Kak, pesanan saya sudah dikirim?</div>
+          <div className="mk-bubble mk-bubble--in">
             <span className="mk-bubble__tag">AI Assistant</span><br />
             Sudah kak, resi JNE 0812345 dikirim pagi ini 📦
           </div>
-          <div className="mk-bubble mk-bubble--in">Wah cepat, makasih ya</div>
+          <div className="mk-bubble mk-bubble--out">Wah cepat, makasih ya</div>
         </div>
       </div>
 

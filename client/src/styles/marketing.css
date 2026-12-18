@@ -355,6 +355,30 @@
 .mk .mk-form__legal { margin-top: 16px; text-align: center; }
 .mk-form__legal a { color: var(--mk-green); font-weight: 500; }
 
+/* Integrasi (MCP, coming soon) */
+.mk-integrate { margin-bottom: 96px; }
+.mk-integrate .mk-feature { padding: 0; }
+.mk-integrate__title { font-size: clamp(28px, 3.2vw, 40px); line-height: 1.12; font-weight: 500; letter-spacing: -0.02em; margin-top: 16px; }
+.mk .mk-integrate .mk-feature > div > p { margin-top: 16px; font-size: 16px; line-height: 26px; }
+.mk-soon { display: inline-block; font-size: 13px; font-weight: 500; line-height: 20px; padding: 2px 8px; border-radius: 6px; background: var(--mk-green-soft); color: var(--mk-green-deep); }
+.mk-integrate__cta { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; margin-top: 32px; }
+.mk-integrate__art { position: relative; background: var(--mk-card); gap: 16px; padding-top: 48px; }
+.mk-integrate__caption { position: absolute; top: 16px; left: 32px; font-size: 12px; color: var(--mk-muted); }
+.mk-conn { list-style: none; margin: 8px 0 0; padding: 0; display: grid; }
+.mk-conn li { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; column-gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--mk-hair); }
+.mk-conn li:first-child { border-top: 0; }
+.mk-conn .mk-ui__muted { grid-column: 2; font-size: 12px; line-height: 16px; }
+.mk-conn__name { font-size: 13px; font-weight: 500; }
+.mk-conn__state { grid-column: 3; grid-row: 1 / span 2; font-size: 12px; color: var(--mk-muted); }
+.mk-integrate__chat { display: flex; flex-direction: column; gap: 8px; padding: 16px; border-radius: 12px; background-color: #efeae2; }
+.mk-integrate__chat .mk-bubble { font-size: 13px; }
+.mk-toolchip {
+  align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 6px;
+  background: rgba(255, 255, 255, .72); border: 1px solid var(--mk-hair); font-size: 12px; color: var(--mk-body);
+}
+.mk-toolchip svg { font-size: 14px; color: var(--mk-green); }
+.mk-toolchip .mk-toolchip__ok { color: #3aa8de; font-size: 16px; }
+
 /* Desktop: navbar + hero always fit in one screen.
    Hero = viewport - nav (64) - top margin (16) - bottom breathing room (16).
    The phone width follows the height left inside the hero
@@ -382,6 +406,7 @@
   .mk-steps { grid-template-columns: 1fr; }
   .mk-steps::before { display: none; }
   .mk-section { padding: 64px 0; }
+  .mk-integrate { margin-bottom: 64px; }
   .mk-footer__grid { grid-template-columns: 1fr 1fr; }
   /* the form comes first: the side panel shrinks to the logo */
   .mk-auth { grid-template-columns: 1fr; grid-template-rows: auto 1fr; gap: 0; padding: 0; }
@@ -402,6 +427,8 @@
   .mk-float { display: none; }
   .mk-kanban { grid-template-columns: 1fr 1fr; }
   .mk-feature__art { padding: 20px; }
+  .mk-integrate__art { padding-top: 44px; }
+  .mk-integrate__caption { left: 20px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .mk-chat__typing span { animation: none; }

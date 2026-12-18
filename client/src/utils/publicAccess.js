@@ -7,6 +7,10 @@ export const CONTACT_PHONE = '0851-5531-3144';
 export const ACCESS_LINK = 'https://wa.me/6285155313144?text='
   + encodeURIComponent('Halo, saya ingin mencoba Zenhosta CRM untuk bisnis saya.');
 
+// Waitlist for the MCP integration (not released yet).
+export const WAITLIST_LINK = 'https://wa.me/6285155313144?text='
+  + encodeURIComponent('Halo, saya ingin ikut daftar tunggu integrasi MCP Zenhosta CRM. Sistem yang saya pakai: ');
+
 export const isLoggedIn = () => Boolean(localStorage.getItem('auth_token'));
 
 // Whether self-service sign-up is open on this deployment.
