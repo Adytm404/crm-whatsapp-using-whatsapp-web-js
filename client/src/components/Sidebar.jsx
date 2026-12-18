@@ -1,24 +1,52 @@
 import React from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
-import { BsChatDots, BsBroadcast, BsGear, BsPhone, BsGrid, BsEnvelope, BsCardText, BsPeople, BsKanban, BsRobot, BsReplyAll, BsCodeSlash, BsX, BsChevronLeft, BsChevronRight, BsBoxArrowRight, BsPersonCircle, BsFileEarmarkText } from 'react-icons/bs';
-import { MdVerified } from 'react-icons/md';
+import {
+  BsChatDotsFill, BsGrid, BsEnvelope, BsCardText, BsBroadcast, BsFileEarmarkText, BsPeople, BsKanban,
+  BsRobot, BsReplyAll, BsGear, BsX, BsLayoutSidebar, BsBoxArrowRight
+} from 'react-icons/bs';
 import socket from '../services/socket';
+import { getCurrentUser, initialsOf } from '../services/currentUser';
+import '../styles/app.css';
 
-function readAuthUser() {
-  try {
-    const raw = localStorage.getItem('auth_user');
-    if (!raw) return null;
-    return JSON.parse(raw);
-  } catch {
-    return null;
+const SECTIONS = [
+  {
+    label: null,
+    items: [
+      { to: '/dashboard', label: 'Dashboard', icon: <BsGrid aria-hidden="true" /> },
+      { to: '/inbox', label: 'Inbox', icon: <BsEnvelope aria-hidden="true" /> },
+      { to: '/chat-templates', label: 'Quick replies', icon: <BsCardText aria-hidden="true" /> },
+      { to: '/broadcast', label: 'Broadcast', icon: <BsBroadcast aria-hidden="true" /> },
+      { to: '/wa-templates', label: 'WA templates', icon: <BsFileEarmarkText aria-hidden="true" /> }
+    ]
+  },
+  {
+    label: 'CRM',
+    items: [
+      { to: '/customers', label: 'Customers', icon: <BsPeople aria-hidden="true" /> },
+      { to: '/pipelines', label: 'Pipeline', icon: <BsKanban aria-hidden="true" /> }
+    ]
+  },
+  {
+    label: 'Automation',
+    items: [
+      { to: '/ai-chatbot', label: 'AI chatbot', icon: <BsRobot aria-hidden="true" /> },
+      { to: '/auto-responder', label: 'Auto responder', icon: <BsReplyAll aria-hidden="true" /> },
+      { to: '/settings', label: 'Settings', icon: <BsGear aria-hidden="true" /> }
+    ]
   }
-}
+];
 
-const Sidebar = ({ devices, activeDeviceId, isMobile, isOpen, onClose, isCollapsed, onToggleCollapse }) => {
+const STATUS_LABEL = {
+  connected: 'Connected',
+  connecting: 'Connecting',
+  disconnected: 'Disconnected',
+  auth_failure: 'Sign-in failed'
+};
+
+const Sidebar = ({ devices = [], isMobile, isOpen, onClose, isCollapsed, onToggleCollapse }) => {
   const navigate = useNavigate();
-  const activeDevice = devices?.find(d => d.id === activeDeviceId);
-  const connectedCount = devices?.filter(d => d.status === 'connected').length || 0;
-  const authUser = readAuthUser();
+  const user = getCurrentUser();
+  const connected = devices.filter((d) => d.status === 'connected').length;
 
   const handleLogout = () => {
     localStorage.removeItem('auth_token');
@@ -26,438 +54,83 @@ const Sidebar = ({ devices, activeDeviceId, isMobile, isOpen, onClose, isCollaps
     socket.disconnect();
     navigate('/login', { replace: true });
   };
+
+  const className = [
+    'z-side',
+    isCollapsed ? 'z-side--collapsed' : '',
+    isMobile ? `sidebar-mobile${isOpen ? ' open' : ''}` : ''
+  ].filter(Boolean).join(' ');
+
   return (
-    <aside className={isMobile ? `sidebar-mobile ${isOpen ? 'open' : ''}` : ''} style={{...styles.sidebar, width: isCollapsed ? '80px' : '260px'}}>
-      <div style={styles.header}>
-        <div style={{...styles.logoRow, justifyContent: isCollapsed ? 'center' : 'flex-start'}}>
-          <div style={styles.logoIcon}>
-            <div style={{width: 24, height: 24, backgroundColor: 'var(--brand-primary)', borderRadius: 6, display: 'flex', alignItems: 'center', justifyContent: 'center'}}>
-               <BsChatDots color="white" size={14} />
-            </div>
-          </div>
-          {!isCollapsed && (
-            <div style={styles.logoTitles}>
-              <div style={styles.logoTitleRow}>
-                <h2 style={styles.logoText}>CRM WA</h2>
-                <MdVerified color="#0ea5e9" size={14} />
-              </div>
-              <span style={styles.logoDesc}>Official WhatsApp Business</span>
-            </div>
-          )}
-        </div>
-        {isMobile && (
-          <button onClick={onClose} style={styles.closeBtn}>
-            <BsX size={24} />
+    <aside className={className} aria-label="Main navigation">
+      <div className="z-side__brand">
+        {!isCollapsed && (
+          <NavLink to="/dashboard" className="z-side__logo">
+            <span className="z-side__mark"><BsChatDotsFill /></span>
+            Zenhosta CRM
+          </NavLink>
+        )}
+        {isMobile ? (
+          <button type="button" className="z-side__icon-btn" onClick={onClose} aria-label="Close menu"><BsX size={20} /></button>
+        ) : (
+          <button
+            type="button"
+            className="z-side__icon-btn"
+            onClick={onToggleCollapse}
+            aria-label={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            title={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          >
+            <BsLayoutSidebar size={16} />
           </button>
         )}
       </div>
 
-      <div style={styles.navSection}>
-        {!isCollapsed && <h3 style={styles.sectionTitle}>Global</h3>}
-        <nav style={styles.nav}>
-          <NavLink
-            to="/dashboard"
-            style={({ isActive }) => ({
-              ...styles.navLink,
-              ...(isActive ? styles.navLinkActive : {}),
-              justifyContent: isCollapsed ? 'center' : 'flex-start'
-            })}
-            title="Dashboard"
-          >
-            <BsGrid size={18} />
-            {!isCollapsed && "Dashboard"}
-          </NavLink>
-          <NavLink
-            to="/inbox"
-            style={({ isActive }) => ({
-              ...styles.navLink,
-              ...(isActive ? styles.navLinkActive : {}),
-              justifyContent: isCollapsed ? 'center' : 'flex-start'
-            })}
-            title="Inbox"
-          >
-            <BsEnvelope size={18} />
-            {!isCollapsed && "Inbox"}
-          </NavLink>
-          <NavLink
-            to="/chat-templates"
-            style={({ isActive }) => ({
-              ...styles.navLink,
-              ...(isActive ? styles.navLinkActive : {}),
-              justifyContent: isCollapsed ? 'center' : 'flex-start'
-            })}
-            title="Quick Replies"
-          >
-            <BsCardText size={18} />
-            {!isCollapsed && "Quick Replies"}
-          </NavLink>
-          <NavLink
-            to="/broadcast"
-            style={({ isActive }) => ({
-              ...styles.navLink,
-              ...(isActive ? styles.navLinkActive : {}),
-              justifyContent: isCollapsed ? 'center' : 'flex-start'
-            })}
-            title="Broadcast"
-          >
-            <BsBroadcast size={18} />
-            {!isCollapsed && "Broadcast"}
-          </NavLink>
-          <NavLink
-            to="/wa-templates"
-            style={({ isActive }) => ({
-              ...styles.navLink,
-              ...(isActive ? styles.navLinkActive : {}),
-              justifyContent: isCollapsed ? 'center' : 'flex-start'
-            })}
-            title="WA Templates"
-          >
-            <BsFileEarmarkText size={18} />
-            {!isCollapsed && "WA Templates"}
-          </NavLink>
-        </nav>
-      </div>
-
-      <div style={styles.navSection}>
-        {!isCollapsed && <h3 style={styles.sectionTitle}>CRM</h3>}
-        <nav style={styles.nav}>
-          <NavLink
-            to="/customers"
-            style={({ isActive }) => ({
-              ...styles.navLink,
-              ...(isActive ? styles.navLinkActive : {}),
-              justifyContent: isCollapsed ? 'center' : 'flex-start'
-            })}
-            title="Customers"
-          >
-            <BsPeople size={18} />
-            {!isCollapsed && "Customers"}
-          </NavLink>
-          <NavLink
-            to="/pipelines"
-            style={({ isActive }) => ({
-              ...styles.navLink,
-              ...(isActive ? styles.navLinkActive : {}),
-              justifyContent: isCollapsed ? 'center' : 'flex-start'
-            })}
-            title="Pipeline"
-          >
-            <BsKanban size={18} />
-            {!isCollapsed && "Pipeline"}
-          </NavLink>
-        </nav>
-      </div>
-
-      <div style={styles.navSection}>
-        {!isCollapsed && <h3 style={styles.sectionTitle}>Configuration</h3>}
-        <nav style={styles.nav}>
-          <NavLink
-            to="/ai-chatbot"
-            style={({ isActive }) => ({
-              ...styles.navLink,
-              ...(isActive ? styles.navLinkActive : {}),
-              justifyContent: isCollapsed ? 'center' : 'flex-start'
-            })}
-            title="AI Chatbot"
-          >
-            <BsRobot size={18} />
-            {!isCollapsed && "AI Chatbot"}
-          </NavLink>
-          <NavLink
-            to="/auto-responder"
-            style={({ isActive }) => ({
-              ...styles.navLink,
-              ...(isActive ? styles.navLinkActive : {}),
-              justifyContent: isCollapsed ? 'center' : 'flex-start'
-            })}
-            title="Auto Responder"
-          >
-            <BsReplyAll size={18} />
-            {!isCollapsed && "Auto Responder"}
-          </NavLink>
-          <NavLink
-            to="/settings"
-            style={({ isActive }) => ({
-              ...styles.navLink,
-              ...(isActive ? styles.navLinkActive : {}),
-              justifyContent: isCollapsed ? 'center' : 'flex-start'
-            })}
-            title="Settings"
-          >
-            <BsGear size={18} />
-            {!isCollapsed && "Settings"}
-          </NavLink>
-        </nav>
-      </div>
-
-      <div style={styles.navSection}>
-        {!isCollapsed && <h3 style={styles.sectionTitle}>Developers</h3>}
-        <nav style={styles.nav}>
-          <div style={{...styles.navLinkDisabled, justifyContent: isCollapsed ? 'center' : 'flex-start'}} title="API">
-            <BsCodeSlash size={18} />
-            {!isCollapsed && "API"}
+      {SECTIONS.map((section, index) => (
+        <nav className="z-nav" key={section.label || index} aria-label={section.label || 'Workspace'}>
+          {section.label && <div className="z-nav__label">{section.label}</div>}
+          <div className="z-nav__list">
+            {section.items.map(({ to, label, icon }) => (
+              <NavLink key={to} to={to} className="z-nav__link" title={isCollapsed ? label : undefined}>
+                {icon}
+                {!isCollapsed && label}
+              </NavLink>
+            ))}
           </div>
         </nav>
-      </div>
+      ))}
 
-      <div style={{ flex: 1, minHeight: '2rem' }}></div>
+      <div className="z-side__spacer" />
 
-      {!isMobile && (
-        <div style={{ display: 'flex', justifyContent: isCollapsed ? 'center' : 'flex-end', padding: '0 1rem 1rem 1rem' }}>
-          <button 
-            onClick={onToggleCollapse} 
-            style={{ 
-              background: 'none', border: 'none', cursor: 'pointer', 
-              color: 'var(--text-muted)', padding: '0.5rem', 
-              borderRadius: '8px', display: 'flex', 
-              backgroundColor: 'var(--bg-tertiary)' 
-            }}
-          >
-            {isCollapsed ? <BsChevronRight size={16} /> : <BsChevronLeft size={16} />}
-          </button>
+      {!isCollapsed && devices.length > 0 && (
+        <div className="z-side__numbers">
+          <div className="z-side__numbers-head">
+            {connected} of {devices.length} {devices.length === 1 ? 'number' : 'numbers'} connected
+          </div>
+          {devices.slice(0, 4).map((d) => (
+            <div className="z-side__number" key={d.id} title={STATUS_LABEL[d.status] || d.status}>
+              <span className={`z-dot z-dot--${d.status}`} aria-hidden="true" />
+              <span>{d.name}</span>
+            </div>
+          ))}
         </div>
       )}
 
-      {authUser ? (
-        <div style={{ ...styles.userFooter, padding: isCollapsed ? '0.75rem 0.5rem' : '0.875rem 1rem' }}>
-          {!isCollapsed ? (
-            <div style={styles.userRow}>
-              <div style={styles.userAvatar}>
-                <BsPersonCircle size={28} color="var(--text-secondary)" />
-              </div>
-              <div style={styles.userInfo}>
-                <div style={styles.userName} title={authUser.name || authUser.email}>
-                  {authUser.name || 'Admin'}
-                </div>
-                <div style={styles.userEmail} title={authUser.email}>{authUser.email}</div>
-              </div>
-              <button
-                type="button"
-                onClick={handleLogout}
-                style={styles.logoutBtn}
-                title="Logout"
-                aria-label="Logout"
-              >
-                <BsBoxArrowRight size={16} />
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={handleLogout}
-              style={{ ...styles.logoutBtn, margin: '0 auto' }}
-              title={`Logout (${authUser.email})`}
-              aria-label="Logout"
-            >
-              <BsBoxArrowRight size={16} />
-            </button>
-          )}
-        </div>
-      ) : null}
-
-      <div style={{...styles.statusFooter, display: 'flex', flexDirection: 'column', alignItems: isCollapsed ? 'center' : 'flex-start', padding: isCollapsed ? '1rem 0.5rem' : '1.5rem'}}>
-        <div style={{...styles.statusIndicator, justifyContent: isCollapsed ? 'center' : 'flex-start'}}>
-          <div style={{
-            ...styles.statusDot,
-            backgroundColor: activeDevice?.status === 'connected' ? '#10b981' : 
-                             activeDevice?.status === 'connecting' ? '#f59e0b' : '#ef4444'
-          }} title={activeDevice ? activeDevice.name : `${connectedCount} Device(s) Connected`} />
+      {user?.email && (
+        <div className="z-side__user">
+          <span className="z-avatar" aria-hidden="true">{initialsOf(user.name || user.email)}</span>
           {!isCollapsed && (
-            <span style={{...styles.statusText, color: 'var(--text-primary)'}}>
-              {activeDevice ? activeDevice.name : `${connectedCount} Device(s) Connected`}
-            </span>
+            <div className="z-side__who">
+              <div className="z-side__name" title={user.email}>{user.name || user.email}</div>
+              <div className="z-side__role">{user.role === 'agent' ? 'Agent' : 'Admin'}</div>
+            </div>
           )}
+          <button type="button" className="z-side__icon-btn" onClick={handleLogout} aria-label="Log out" title="Log out">
+            <BsBoxArrowRight size={16} />
+          </button>
         </div>
-        {activeDevice?.info && !isCollapsed && (
-          <div style={{...styles.deviceInfo, color: 'var(--text-secondary)'}}>
-            <BsPhone size={14} />
-            <span>+{activeDevice.info.phone}</span>
-          </div>
-        )}
-      </div>
+      )}
     </aside>
   );
-};
-
-const styles = {
-  sidebar: {
-    width: '260px',
-    backgroundColor: 'var(--sidebar-bg)',
-    color: 'var(--sidebar-text)',
-    display: 'flex',
-    flexDirection: 'column',
-    borderRight: '1px solid var(--border-color)',
-    height: '100%',
-    overflowY: 'auto',
-    transition: 'width 0.3s ease'
-  },
-  header: {
-    padding: '1.25rem 1.5rem',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  closeBtn: {
-    background: 'none',
-    border: 'none',
-    cursor: 'pointer',
-    color: 'var(--text-secondary)',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: '0.25rem'
-  },
-  logoRow: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: '0.75rem'
-  },
-  logoIcon: {
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center'
-  },
-  logoTitles: {
-    display: 'flex',
-    flexDirection: 'column'
-  },
-  logoTitleRow: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: '4px'
-  },
-  logoText: {
-    color: 'var(--text-primary)',
-    margin: 0,
-    fontSize: '0.9rem',
-    fontWeight: 700
-  },
-  logoDesc: {
-    fontSize: '0.65rem',
-    color: 'var(--text-secondary)'
-  },
-  navSection: {
-    padding: '1.25rem 1rem 0',
-  },
-  sectionTitle: {
-    fontSize: '0.65rem',
-    textTransform: 'uppercase',
-    letterSpacing: '0.05em',
-    color: 'var(--text-muted)',
-    marginBottom: '0.5rem',
-    paddingLeft: '0.75rem',
-    fontWeight: 600
-  },
-  nav: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '0.25rem'
-  },
-  navLink: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: '0.75rem',
-    padding: '0.75rem',
-    borderRadius: '8px',
-    color: 'var(--sidebar-text)',
-    textDecoration: 'none',
-    transition: 'all 0.2s',
-    fontSize: '0.875rem',
-    fontWeight: 500
-  },
-  navLinkDisabled: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: '0.75rem',
-    padding: '0.5rem 0.75rem',
-    borderRadius: '6px',
-    color: 'var(--text-muted)',
-    fontSize: '0.8125rem',
-    fontWeight: 500,
-    cursor: 'not-allowed',
-    opacity: 0.7
-  },
-  navLinkActive: {
-    backgroundColor: 'var(--sidebar-active-bg)',
-    color: 'var(--sidebar-active-text)'
-  },
-  userFooter: {
-    borderTop: '1px solid var(--border-color)',
-    backgroundColor: 'var(--bg-secondary)'
-  },
-  userRow: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: '0.625rem'
-  },
-  userAvatar: {
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0
-  },
-  userInfo: {
-    flex: 1,
-    minWidth: 0
-  },
-  userName: {
-    fontSize: '0.825rem',
-    fontWeight: 600,
-    color: 'var(--text-primary)',
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap'
-  },
-  userEmail: {
-    fontSize: '0.7rem',
-    color: 'var(--text-muted)',
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap'
-  },
-  logoutBtn: {
-    background: 'var(--bg-tertiary)',
-    border: 'none',
-    color: 'var(--text-secondary)',
-    width: 32,
-    height: 32,
-    borderRadius: 8,
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    cursor: 'pointer',
-    flexShrink: 0,
-    transition: 'all 0.2s'
-  },
-  statusFooter: {
-    padding: '1.5rem',
-    borderTop: '1px solid var(--border-color)',
-    backgroundColor: 'var(--bg-secondary)'
-  },
-  statusIndicator: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: '0.5rem',
-    marginBottom: '0.5rem'
-  },
-  statusDot: {
-    width: '8px',
-    height: '8px',
-    borderRadius: '50%'
-  },
-  statusText: {
-    fontSize: '0.875rem',
-    color: 'white',
-    fontWeight: 500,
-    textTransform: 'capitalize'
-  },
-  deviceInfo: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: '0.5rem',
-    color: 'rgba(255,255,255,0.5)',
-    fontSize: '0.75rem'
-  }
 };
 
 export default Sidebar;

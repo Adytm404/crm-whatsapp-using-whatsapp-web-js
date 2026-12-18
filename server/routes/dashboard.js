@@ -69,6 +69,34 @@ function resolveDateRange(query) {
   };
 }
 
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+const MAX_BUCKETS = 92;
+const QUEUE_LIMIT = 6;
+
+// Chart buckets: hourly for a single day, daily otherwise (wider for very long custom ranges).
+function buildBuckets(dateRange) {
+  const span = dateRange.endMs - dateRange.startMs + 1;
+  let size = span <= DAY_MS ? HOUR_MS : DAY_MS;
+  let count = Math.ceil(span / size);
+  if (count > MAX_BUCKETS) {
+    size = Math.ceil(count / MAX_BUCKETS) * DAY_MS;
+    count = Math.ceil(span / size);
+  }
+  return {
+    unit: size === HOUR_MS ? 'hour' : 'day',
+    size,
+    points: Array.from({ length: count }, (_, i) => ({ t: dateRange.startMs + i * size, in: 0, out: 0 }))
+  };
+}
+
+function chatPreview(lastMessage) {
+  if (!lastMessage) return '';
+  const body = String(lastMessage.body || '').replace(/\s+/g, ' ').trim();
+  if (body) return body.length > 90 ? `${body.slice(0, 89)}…` : body;
+  return lastMessage.hasMedia ? 'Attachment' : '';
+}
+
 router.get('/stats', (req, res) => {
   try {
     const requestedDeviceId = String(req.query.deviceId || '').trim();
@@ -82,6 +110,14 @@ router.get('/stats', (req, res) => {
     }
 
     const dateRange = resolveDateRange(req.query);
+    // The previous window of the same length, for "vs previous period" comparisons.
+    const spanMs = dateRange.endMs - dateRange.startMs + 1;
+    const previous = { startMs: dateRange.startMs - spanMs, endMs: dateRange.startMs - 1 };
+    const buckets = buildBuckets(dateRange);
+    let previousReceived = 0;
+    let previousSent = 0;
+    let previousNewChats = 0;
+    const waiting = [];
     
     let totalMessagesReceived = 0;
     let totalMessagesSent = 0;
@@ -98,6 +134,22 @@ router.get('/stats', (req, res) => {
       if (chats) {
         totalChats += chats.size;
         unreadChats += Array.from(chats.values()).filter((chat) => Number(chat.unreadCount) > 0).length;
+        // Needs a reply: the customer spoke last and nobody has opened the chat since.
+        for (const chat of chats.values()) {
+          const last = chat.lastMessage;
+          if (!last || last.fromMe || !(Number(chat.unreadCount) > 0) || chat.optedOut || chat.isGroup) continue;
+          const sinceSec = Number(chat.lastInboundAt) || Number(last.timestamp) || Number(chat.timestamp) || 0;
+          waiting.push({
+            id: chat.id,
+            deviceId: device.id,
+            deviceName: device.name,
+            name: chat.name || chat.formattedPhoneNumber || chat.id,
+            preview: chatPreview(last),
+            unreadCount: Number(chat.unreadCount) || 0,
+            assignedUserId: chat.assignedUserId || null,
+            waitingSince: sinceSec ? sinceSec * 1000 : null
+          });
+        }
       }
       if (device.status !== 'connected') inactiveDevices += 1;
       
@@ -116,6 +168,11 @@ router.get('/stats', (req, res) => {
               firstInboundAt = timestampMs;
             }
 
+            if (timestampMs >= previous.startMs && timestampMs <= previous.endMs) {
+              if (m.fromMe) previousSent += 1;
+              else previousReceived += 1;
+            }
+
             if (!timestampMs || timestampMs < dateRange.startMs || timestampMs > dateRange.endMs) {
               return;
             }
@@ -123,6 +180,8 @@ router.get('/stats', (req, res) => {
             chatHasMessageInRange = true;
             if (m.fromMe) periodMessagesSent += 1;
             else periodMessagesReceived += 1;
+            const bucket = buckets.points[Math.floor((timestampMs - dateRange.startMs) / buckets.size)];
+            if (bucket) bucket[m.fromMe ? 'out' : 'in'] += 1;
           });
 
           if (chatHasMessageInRange) {
@@ -131,6 +190,9 @@ router.get('/stats', (req, res) => {
 
           if (firstInboundAt !== null && firstInboundAt >= dateRange.startMs && firstInboundAt <= dateRange.endMs) {
             newChatsInRange += 1;
+          }
+          if (firstInboundAt !== null && firstInboundAt >= previous.startMs && firstInboundAt <= previous.endMs) {
+            previousNewChats += 1;
           }
         }
       }
@@ -159,6 +221,20 @@ router.get('/stats', (req, res) => {
       broadcastsRunning: broadcasts.filter(b => b.status === 'running').length,
       broadcastsCompleted: broadcasts.filter(b => b.status === 'completed').length,
       dateRange,
+      previous: {
+        messagesReceived: previousReceived,
+        messagesSent: previousSent,
+        messagesProcessed: previousReceived + previousSent,
+        newChats: previousNewChats
+      },
+      series: { unit: buckets.unit, points: buckets.points },
+      waiting: {
+        total: waiting.length,
+        oldestSince: waiting.reduce((min, c) => (c.waitingSince && (!min || c.waitingSince < min) ? c.waitingSince : min), null),
+        chats: waiting
+          .sort((a, b) => (a.waitingSince || Infinity) - (b.waitingSince || Infinity))
+          .slice(0, QUEUE_LIMIT)
+      },
       deviceLogs: devices.map(d => ({
         id: d.id,
         name: d.name,

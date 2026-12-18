@@ -45,6 +45,18 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
     }
   }, [devices, activeDeviceId, setActiveDeviceId]);
 
+  // Deep-link: /inbox?deviceId=<id> switches to that number first (used by the dashboard queue).
+  useEffect(() => {
+    const targetDeviceId = searchParams.get('deviceId');
+    if (!targetDeviceId || devices.length === 0) return;
+    if (devices.some((d) => d.id === targetDeviceId) && activeDeviceId !== targetDeviceId) {
+      setActiveDeviceId(targetDeviceId);
+    }
+    const next = new URLSearchParams(searchParams);
+    next.delete('deviceId');
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams, devices, activeDeviceId, setActiveDeviceId]);
+
   // Deep-link: /inbox?chatId=<id> selects that chat once it appears in the list.
   useEffect(() => {
     const targetChatId = searchParams.get('chatId');
