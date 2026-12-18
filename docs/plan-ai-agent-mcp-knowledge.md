@@ -86,7 +86,7 @@ Ukuran: S = beberapa hari, M = sekitar 1–2 minggu, L = lebih dari 2 minggu, un
 | H1 | Enkripsi rahasia di DB | Token Meta, API key AI, dan token MCP disimpan terenkripsi di DB live, bukan hanya di backup. Memakai ulang `secretBox` | Sistem | — | 0 | S |
 | H2 | Batas pemakaian | Batas token atau biaya per hari, peringatan di dashboard, dan AI otomatis jeda kalau batas terlewati | Admin | A6 | 3 | S |
 | H3 | OCR PDF hasil scan | PDF tanpa teks dibaca lewat model vision, kalau provider mendukung | Admin | K3 | 4 | M |
-| H4 | OAuth untuk MCP | Login OAuth 2.1 ke server MCP yang mewajibkannya, bukan token tempel | Admin | M1 | 4 | M |
+| H4 | OAuth untuk MCP | Login OAuth 2.1 ke server MCP yang mewajibkannya, bukan token tempel. **Dimajukan:** konektor resmi Scalev memakai OAuth | Admin | M1 | 2–3 | M |
 
 ---
 
@@ -198,6 +198,21 @@ Cek ulang kebijakan Meta sebelum rilis.
 - **Batas:** waktu per panggilan, jumlah panggilan per pesan, ukuran hasil, dan jumlah server per instalasi.
 - **Audit:** setiap panggilan tersimpan di `agent_steps`: server, tool, argumen (field sensitif disamarkan), ringkasan hasil, durasi, dan status.
 - **Kebijakan data:** halaman Privasi perlu menyebut bahwa data pesan bisa dikirim ke sistem pelanggan sendiri lewat MCP dan ke provider AI yang dipilih.
+
+### 6.2a Server MCP siap pakai di Indonesia
+
+Per 18 Desember 2026, dua platform lokal sudah punya MCP resmi. Keduanya jadi preset pertama di halaman Koneksi; rincian bisnisnya ada di `docs/plan-model-bisnis.md` bagian 7A.
+
+| | Endpoint | Auth | Catatan teknis |
+|---|---|---|---|
+| **Mayar** | `https://mcp.mayar.id/mcp` (Streamable HTTP) | Header `Authorization: <API key>` + header `Environment: sandbox\|production` (kosong = production) | 15 tools dengan argumen `action`. Tool tulis (invoice/payment create, set_status, coupon create) default "Perlu persetujuan"; tool `account` (saldo merchant) mati untuk agent pelanggan |
+| **Scalev** | `https://mcp.scalev.com/mcp` | **OAuth 2.1** dengan penemuan penerbit otomatis (api.scalev.com/v3/oauth) | 25 tools: pesanan, produk, bundle, pelanggan, toko, landing page. Butuh klien OAuth MCP, jadi **H4 dimajukan ke fase 2/3** |
+
+**Ongkir dan resi** belum punya MCP resmi:
+- **RajaOngkir:** hanya API resmi (cost domestik/internasional, track waybill), plus MCP komunitas yang berjalan lokal dan tidak kita pakai.
+- **Mengantar:** tidak ada API publik yang ditemukan.
+
+Rencananya: **konektor ongkir milik Zenhosta** (server MCP yang kita host, atau tool bawaan) yang membungkus API resmi RajaOngkir dengan key pelanggan. Tools: `hitung_ongkir`, `lacak_resi`. Biteship menyusul dengan pola yang sama. Rincian di `docs/plan-model-bisnis.md` bagian 7A.
 
 ### 6.3 Untuk pelanggan yang belum punya server MCP
 

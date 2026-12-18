@@ -344,6 +344,62 @@ Admin workspace → Billing → pilih nominal → "Bayar"
 
 ---
 
+## 7A. Integrasi siap pakai: Scalev dan Mayar
+
+Dua platform yang banyak dipakai penjual online Indonesia sudah punya **MCP server resmi**. Artinya AI Assistant Zenhosta (lewat fitur Koneksi MCP di `docs/plan-ai-agent-mcp-knowledge.md`) bisa langsung membaca data mereka **tanpa kita membuat integrasi khusus**. Dicek 18 Desember 2026. Detail teknis wajib dicek ulang saat implementasi.
+
+| | **Scalev** | **Mayar** |
+|---|---|---|
+| Apa itu | Platform commerce/order management (toko, landing page, pesanan, produk, pelanggan); API v3 "headless commerce" | Platform pembayaran dan penjualan (invoice, link bayar, produk digital, membership, QRIS) |
+| MCP server | `https://mcp.scalev.com/mcp` (remote, dikelola Scalev) | `https://mcp.mayar.id/mcp` (Streamable HTTP, remote, dikelola Mayar; ada juga `/sse` versi lama) |
+| Cara login | **OAuth 2.1**: konektor menemukan penerbit OAuth Scalev lalu membuka halaman persetujuan di app.scalev.com. Dokumen lama Scalev juga menyebut opsi API key; mana yang berlaku sekarang perlu dikonfirmasi | **API key** di header `Authorization` (diambil dari Mayar Dashboard → Integration → Api Keys) + header `Environment`: `sandbox` atau `production`. Tanpa header Environment, default-nya **production** |
+| Tools | 25 tools: pesanan, produk, bundle, pelanggan, toko, landing page | 15 tools ringkas (satu per domain dengan argumen `action`): invoice/link bayar, payment, transaksi, produk, pelanggan, kupon, QRIS dinamis, saldo akun, membership, webhook, dan lain-lain |
+| Stok / ongkir | Belum terkonfirmasi dari dokumentasi | Tidak ada (Mayar bukan sistem stok/pengiriman) |
+
+**Contoh nilai untuk pelanggan**
+- **Toko yang memakai Scalev:** pelanggan WhatsApp bertanya "pesanan saya sudah dikirim?", lalu AI mengecek status pesanan di Scalev dan menjawab. "Ada paket hemat?" → AI membaca daftar bundle dan harga.
+- **Penjual yang memakai Mayar:** pelanggan mau bayar, lalu AI membuat **invoice atau QRIS dengan nominal pas** (tindakan tulis → perlu persetujuan admin, sesuai aturan izin MCP), lalu mengecek apakah sudah dibayar. Ini sekaligus menjawab "sudah transfer ya kak" tanpa admin membuka dashboard. Kupon juga bisa divalidasi di chat.
+- **Pakai keduanya:** cek pesanan dari Scalev, tagih dari Mayar, lalu pipeline Zenhosta bergeser ke "Sudah bayar".
+
+**Dampak ke model bisnis**
+- **Tidak ada biaya tambahan per integrasi.** Sesuai janji "semua fitur terbuka", koneksi Scalev dan Mayar sama dengan koneksi MCP lain. Panggilan tool ikut di meteran balasan AI yang sudah ada.
+- **Kanal akuisisi baru:** pengguna Scalev dan Mayar adalah target pasar kita. Usulan:
+  - halaman landing khusus ("AI WhatsApp untuk penjual Scalev" / "... pengguna Mayar") dengan contoh percakapan nyata;
+  - konten edukasi bersama;
+  - mengajukan listing di direktori integrasi atau partner mereka bila ada.
+  - **Nama dan logo mereka hanya dipakai setelah integrasi diuji dan, bila perlu, setelah izin dari mereka.**
+- **Onboarding lebih cepat:** di halaman Koneksi MCP, sediakan **preset** "Sambungkan Scalev" (tombol OAuth) dan "Sambungkan Mayar" (tempel API key, pilih sandbox/production). Pelanggan tidak perlu tahu apa itu MCP.
+- **Trial:** koneksi boleh dicoba selama trial 7 hari, dan ikut terkunci tanpa saldo setelah trial (tabel di 4A).
+- **Keamanan:**
+  - Kunci API Mayar disimpan terenkripsi.
+  - Untuk Mayar, sarankan pelanggan memulai dengan **sandbox**.
+  - Tool tulis Mayar (buat invoice/payment, ubah status, buat kupon/produk) default-nya "Perlu persetujuan".
+  - Tool baca (cek transaksi, cek invoice, cek saldo) boleh otomatis.
+  - Saldo akun Mayar **tidak pernah** dibacakan ke pelanggan akhir: tool `account` dimatikan untuk agent yang menghadap pelanggan.
+
+### Ongkir dan pengiriman: RajaOngkir, Mengantar, Biteship
+
+Pertanyaan "ongkir ke Malang berapa?" dan "resi saya sudah jalan?" adalah salah satu yang paling sering di chat penjual online. Hasil pengecekan 18 Desember 2026:
+
+| | MCP resmi? | API resmi? | Catatan |
+|---|---|---|---|
+| **RajaOngkir (Komerce)** | **Tidak ada** | **Ada**: hitung ongkir domestik dan internasional, lacak resi (AWB). API key dari akun Komerce, dikirim di header | Ada dua MCP buatan komunitas (paket Python dan npm). Keduanya dijalankan lokal (stdio), dan Zenhosta **tidak** menjalankan proses pihak ketiga di server, jadi tidak dipakai |
+| **Mengantar** | **Tidak ditemukan** | **Tidak ditemukan dokumentasi publik** | Perlu menghubungi Mengantar langsung untuk menanyakan API atau kerja sama |
+| **Biteship** (pembanding) | Tidak resmi: MCP komunitas "Indonesia Logistics" (cek ongkir, buat order, lacak resi, dengan key Biteship sendiri), status terakhir *Unhealthy* | **Ada** (API key) | Alternatif kalau pelanggan memakai Biteship |
+
+**Usulan:** karena belum ada MCP resmi untuk ongkir, **Zenhosta menyediakan konektor ongkir sendiri**:
+- Bentuknya **server MCP kecil yang kita host** (atau tool bawaan agent) yang membungkus **API resmi RajaOngkir**, dengan tool `hitung_ongkir` (asal, tujuan, berat, kurir) dan `lacak_resi` (nomor resi, kurir).
+- Pelanggan cukup menempelkan **API key Komerce miliknya sendiri** di halaman Koneksi (preset "Sambungkan RajaOngkir"). Biaya API RajaOngkir ditanggung pelanggan langsung ke Komerce, sama seperti biaya Meta.
+- Tidak ada biaya tambahan dari Zenhosta (sesuai "semua fitur terbuka"). Panggilan ongkir ikut di meteran balasan AI.
+- Pola yang sama bisa dipakai untuk Biteship, dan untuk Mengantar kalau mereka membuka API.
+- **Nilai jual:** "AI langsung jawab ongkir dan status resi dari WhatsApp" adalah fitur yang mudah dipahami UMKM, dan menjadi contoh kuat di landing dan konten.
+
+**Yang perlu dibangun agar ini jalan**
+- Fitur Koneksi MCP (fase 2 di plan AI).
+- Konektor ongkir Zenhosta (RajaOngkir dulu): hitung ongkir dan lacak resi, memakai key pelanggan.
+- **OAuth 2.1 untuk MCP dimajukan** (di plan AI tercatat H4, fase 4), karena konektor resmi Scalev memakai OAuth. Mayar cukup dengan header API key di fase 2.
+- Preset koneksi dan ikon di halaman Koneksi, plus contoh instruksi agent ("Kalau pelanggan menanyakan status pesanan, cek di Scalev").
+
 ## 8. Metrik yang dipantau
 
 | Tahap | Metrik | Target awal *(usulan)* |
@@ -393,6 +449,9 @@ Landing: section Harga berangka dan FAQ saldo/biaya Meta dipasang di fase **Rili
 | M11 | Durasi dan awal trial | 7 hari, mulai saat nomor pertama tersambung (paling lambat 7 hari setelah daftar) |
 | M12 | Kuota trial | 1 nomor · 300 balasan AI · 30 halaman impor · 100 penerima broadcast |
 | M13 | Masa tenggang setelah trial tanpa deposit | 14 hari inbox jalan, lalu hanya-baca; data tidak dihapus |
+| M15 | Integrasi preset pertama | **Mayar dulu** (header API key, jalan di fase 2 MCP), lalu **Scalev** (butuh OAuth 2.1) |
+| M17 | Ongkir dan resi | Zenhosta membuat konektor sendiri di atas **API resmi RajaOngkir** (key milik pelanggan), lalu Biteship. Mengantar: hubungi mereka soal API/kerja sama |
+| M16 | Memakai nama/logo Scalev dan Mayar di landing | Hanya setelah integrasi diuji, dan setelah konfirmasi/izin bila diperlukan |
 | M14 | Fitur yang dikunci tanpa saldo | Sesuai tabel di bagian 4A: AI (semua bentuk), Knowledge Importer, klasifikasi pipeline AI, auto-responder, broadcast, MCP, nomor tambahan |
 
 Setelah M1–M10 diputuskan, jawaban P1–P6 di `docs/landing-copy-tanpa-paket.md` otomatis terisi:
