@@ -4,7 +4,7 @@ const { db, toInt, fromInt, DATA_DIR } = require('./db');
 const { getActiveTimezone, getTimePartsInTimezone } = require('./aiSettings');
 const { refreshDevicesFromDatabase } = require('./whatsapp');
 const { seal, open, PREFIX } = require('./secretBox');
-const { assignDefaultWorkspace } = require('./migrate');
+const { assignDefaultWorkspace, sealSecretsAtRest, migrateKnowledgeV2 } = require('./migrate');
 
 const BACKUP_DIR = path.join(DATA_DIR, 'backups');
 const BACKUP_MARKER = '-- CRM WA Backup v1';
@@ -29,7 +29,23 @@ const BACKUP_TABLES = [
   'chats',
   'messages',
   'broadcasts',
-  'backup_settings'
+  'backup_settings',
+  // AI agents, connections and Knowledge v2 (parents before children). The FTS
+  // index is rebuilt after a restore instead of being dumped. MCP / connection
+  // secrets stay encrypted inside the dump exactly as they are at rest.
+  'knowledge_collections',
+  'knowledge_entries',
+  'knowledge_entry_versions',
+  'knowledge_sources',
+  'import_jobs',
+  'import_items',
+  'knowledge_questions',
+  'mcp_servers',
+  'mcp_tool_policies',
+  'agent_runs',
+  'agent_steps',
+  'tool_approvals',
+  'ai_usage_daily'
 ];
 
 // Columns written encrypted (see secretBox.js) and decrypted again on restore.
@@ -254,6 +270,9 @@ async function restoreBackupSql(sqlText) {
   }
   // Backups from before workspaces carry no workspace_id: put those rows in the default workspace.
   assignDefaultWorkspace();
+  sealSecretsAtRest();
+  migrateKnowledgeV2();
+  require('./knowledge/store').rebuildFts();
   await refreshDevicesFromDatabase();
   return {
     restoredAt: Date.now()

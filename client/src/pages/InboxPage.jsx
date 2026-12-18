@@ -5,7 +5,7 @@ import ChatWindow from '../components/ChatWindow';
 import MessageInput from '../components/MessageInput';
 import TemplatePicker from '../components/TemplatePicker';
 import { BsChatSquareDots, BsBell, BsBellSlash, BsEnvelope, BsList, BsPhone, BsX } from 'react-icons/bs';
-import { getCurrentUser, initialsOf } from '../services/currentUser';
+import { getCurrentUser, initialsOf, isAdmin } from '../services/currentUser';
 import { notificationState, requestNotifications } from '../utils/desktopNotifications';
 import api from '../services/api';
 import socket from '../services/socket';
@@ -228,6 +228,11 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
   const handleUpdateChat = async (chatId, action, payload) => {
     const path = { assign: 'assign', bot: 'bot', optout: 'opt-out', profile: 'profile' }[action];
     try {
+      if (action === 'handoff') {
+        const res = await api.post(`/chats/${encodeURIComponent(chatId)}/handoff/resolve?deviceId=${activeDeviceId}`, payload);
+        setChats((prev) => prev.map((c) => (c.id === chatId ? { ...c, ...res.data } : c)));
+        return;
+      }
       const res = await api.patch(`/chats/${encodeURIComponent(chatId)}/${path}?deviceId=${activeDeviceId}`, payload);
       setChats((prev) => prev.map((c) => (c.id === chatId ? { ...c, ...res.data } : c)));
     } catch (error) {
@@ -515,6 +520,8 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
             <ChatWindow
               messages={messages}
               chat={activeChat}
+              deviceId={activeDeviceId}
+              canDecideApprovals={isAdmin()}
               onReply={setReplyTo}
               isMobile={isMobile}
               onBack={() => setActiveChatId(null)}
@@ -537,6 +544,16 @@ const InboxPage = ({ devices, activeDeviceId, setActiveDeviceId, isMobile, toggl
               channel={channelOf(activeDevice)}
               channelName={channelLabel(channelOf(activeDevice))}
               humanAgentUntil={humanAgentUntil}
+              onDraft={async () => {
+                try {
+                  setSendError('');
+                  const res = await api.post(`/chats/${encodeURIComponent(activeChatId)}/draft?deviceId=${activeDeviceId}`);
+                  return res.data?.text || '';
+                } catch (error) {
+                  setSendError(error.response?.data?.error || 'Could not draft a reply');
+                  return '';
+                }
+              }}
               onOpenTemplatePicker={() => {
                 setTemplateError('');
                 setIsTemplateOpen(true);

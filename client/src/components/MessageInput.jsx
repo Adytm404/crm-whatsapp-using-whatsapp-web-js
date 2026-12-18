@@ -1,5 +1,5 @@
 import React, { useRef, useState, useEffect } from 'react';
-import { BsPaperclip, BsSend, BsX, BsReply, BsCardText, BsFileEarmarkText, BsClock } from 'react-icons/bs';
+import { BsPaperclip, BsSend, BsX, BsReply, BsCardText, BsFileEarmarkText, BsClock, BsStars } from 'react-icons/bs';
 
 function extractTemplateQuery(value, cursorPosition) {
   const safeValue = String(value || '');
@@ -28,9 +28,30 @@ function extractTemplateQuery(value, cursorPosition) {
 // Human Agent tag, when enabled) and nothing after that.
 const MessageInput = ({
   onSendMessage, replyTo, onCancelReply, templates = [], windowOpen = true, windowClosesAt = null, windowClosingSoon = false,
-  onOpenTemplatePicker, sendError = '', channel = 'whatsapp', channelName = 'WhatsApp', humanAgentUntil = null
+  onOpenTemplatePicker, sendError = '', channel = 'whatsapp', channelName = 'WhatsApp', humanAgentUntil = null, onDraft = null
 }) => {
   const [message, setMessage] = useState('');
+  const [drafting, setDrafting] = useState(false);
+  // T2: fill the composer with an AI draft; the person edits and sends it.
+  const handleDraft = async () => {
+    if (!onDraft || drafting) return;
+    setDrafting(true);
+    try {
+      const text = await onDraft();
+      if (text) {
+        setMessage(text);
+        requestAnimationFrame(() => {
+          const el = textInputRef.current;
+          if (!el) return;
+          el.style.height = 'auto';
+          el.style.height = `${el.scrollHeight}px`;
+          el.focus();
+        });
+      }
+    } finally {
+      setDrafting(false);
+    }
+  };
   const [file, setFile] = useState(null);
   const [templateState, setTemplateState] = useState({ query: '', tokenStart: 0, tokenEnd: 0, selectedIndex: 0 });
   const [isTyping, setIsTyping] = useState(false);
@@ -330,6 +351,19 @@ const MessageInput = ({
           </button>
         )}
         
+        {onDraft && (
+          <button
+            type="button"
+            className="btn btn-ghost btn-icon"
+            onClick={handleDraft}
+            disabled={drafting}
+            title={drafting ? 'Drafting a reply…' : 'Draft a reply with AI'}
+            aria-label="Draft a reply with AI"
+          >
+            <BsStars size={18} style={drafting ? { color: 'var(--brand-primary)' } : undefined} />
+          </button>
+        )}
+
         <textarea
           ref={textInputRef}
           value={message}
@@ -360,7 +394,7 @@ const MessageInput = ({
             } : { query: '', tokenStart: 0, tokenEnd: 0, selectedIndex: 0 });
           }}
           onKeyDown={handleKeyDown}
-          placeholder="Type a message..."
+                    placeholder={drafting ? 'Drafting a reply with AI…' : 'Type a message...'}
           style={styles.textInput}
           rows="1"
         />

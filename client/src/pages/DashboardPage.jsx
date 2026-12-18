@@ -9,6 +9,7 @@ import { isAdmin } from '../services/currentUser';
 import ChannelIcon from '../components/ChannelIcon';
 import { channelOf } from '../utils/channels';
 import '../styles/app.css';
+import { handoffReasonLabel } from '../services/agentActivity';
 
 const RANGES = [
   { key: 'today', label: 'Today', title: 'Today', compare: 'yesterday' },
@@ -209,8 +210,16 @@ function WaitingQueue({ waiting, multipleNumbers, now }) {
                 <span className={`z-queue__wait${late ? ' z-queue__wait--late' : ''}`} title="Waiting for a reply">
                   {formatWait(chat.waitingSince, now)}
                 </span>
-                <span className="z-queue__preview">{chat.preview || 'New message'}</span>
-                <span className="z-queue__count" aria-label={`${chat.unreadCount} unread`}>{chat.unreadCount}</span>
+                {chat.needsHuman ? (
+                  <span className="z-queue__preview z-queue__handoff" title={chat.preview || ''}>
+                    AI hand-off: {handoffReasonLabel(chat.handoffReason)}
+                  </span>
+                ) : (
+                  <span className="z-queue__preview">{chat.preview || 'New message'}</span>
+                )}
+                {chat.unreadCount > 0
+                  ? <span className="z-queue__count" aria-label={`${chat.unreadCount} unread`}>{chat.unreadCount}</span>
+                  : <span aria-hidden="true" />}
               </Link>
             </li>
           );

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import Sidebar from './components/Sidebar';
 import ProtectedRoute from './components/ProtectedRoute';
@@ -12,6 +12,9 @@ import AutoResponderPage from './pages/AutoResponderPage';
 import ChatTemplatesPage from './pages/ChatTemplatesPage';
 import WaTemplatesPage from './pages/WaTemplatesPage';
 import AiChatbotPage from './pages/AiChatbotPage';
+import KnowledgePage from './pages/KnowledgePage';
+import ConnectionsPage from './pages/ConnectionsPage';
+import AssistantPanel from './components/AssistantPanel';
 import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
 import LandingPage from './pages/LandingPage';
@@ -26,6 +29,8 @@ function AuthenticatedShell() {
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const [isAssistantOpen, setIsAssistantOpen] = useState(false);
+  const closeAssistant = useCallback(() => setIsAssistantOpen(false), []);
   const location = useLocation();
 
   useEffect(() => {
@@ -115,7 +120,9 @@ function AuthenticatedShell() {
         onClose={() => setIsSidebarOpen(false)}
         isCollapsed={isSidebarCollapsed && !isMobile}
         onToggleCollapse={toggleSidebarCollapse}
+        onAskAi={() => setIsAssistantOpen(true)}
       />
+      <AssistantPanel open={isAssistantOpen} onClose={closeAssistant} />
       <main className="main-content">
         <Routes>
           <Route path="/" element={<Navigate to="/dashboard" replace />} />
@@ -128,6 +135,9 @@ function AuthenticatedShell() {
           <Route path="/chat-templates" element={<ChatTemplatesPage devices={devices} isMobile={isMobile} toggleSidebar={toggleSidebar} />} />
           <Route path="/auto-responder" element={<AutoResponderPage devices={devices} isMobile={isMobile} toggleSidebar={toggleSidebar} />} />
           <Route path="/ai-chatbot" element={<AiChatbotPage devices={devices} isMobile={isMobile} toggleSidebar={toggleSidebar} />} />
+          <Route path="/agents" element={<Navigate to="/ai-chatbot" replace />} />
+          <Route path="/knowledge" element={<KnowledgePage devices={devices} isMobile={isMobile} toggleSidebar={toggleSidebar} />} />
+          <Route path="/connections" element={<ConnectionsPage devices={devices} isMobile={isMobile} toggleSidebar={toggleSidebar} />} />
           <Route path="/settings" element={<SettingsPage devices={devices} isMobile={isMobile} toggleSidebar={toggleSidebar} />} />
           <Route path="*" element={<Navigate to="/dashboard" replace />} />
         </Routes>

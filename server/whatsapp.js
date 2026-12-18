@@ -12,13 +12,14 @@ const path = require('path');
 const fs = require('fs');
 const { db, jsonStringify, jsonParse, toInt, fromInt, DATA_DIR } = require('./db');
 const { findMatchingAutoResponder, recordAutoResponse } = require('./autoResponder');
-const { findMatchingAiChatbot, generateAiReply } = require('./aiChatbots');
+const { findMatchingAiChatbot } = require('./aiChatbots');
 const { extractDigits, formatPhoneNumber } = require('./phoneNumbers');
 const cloud = require('./whatsappCloud');
 const { emitToWorkspace, listWorkspaces } = require('./tenancy');
 const { getAdapter, normalizeChannel, adapterForWebhookObject, channelForChatId, PAGE_CHANNELS } = require('./channels');
 const pageMessaging = require('./channels/pageMessaging');
 const { getWaSettings } = require('./waSettings');
+const { sealOnce: sealSecret, openSafe: openSecret } = require('./secretBox');
 
 let io = null;
 
@@ -65,8 +66,9 @@ const upsertChatStmt = db.prepare(`
   INSERT INTO chats (
     device_id, chat_id, name, is_group, phone_number, formatted_phone_number,
     pipeline_json, unread_count, last_message_json, timestamp, profile_pic, user_id,
-    assigned_user_id, bot_paused_until, opted_out, opted_out_at, custom_name, tags_json, notes, channel
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    assigned_user_id, bot_paused_until, opted_out, opted_out_at, custom_name, tags_json, notes, channel,
+    needs_human, handoff_reason, handoff_at, ai_no_answer_streak
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   ON CONFLICT(device_id, chat_id) DO UPDATE SET
     name = excluded.name,
     is_group = excluded.is_group,
@@ -85,7 +87,11 @@ const upsertChatStmt = db.prepare(`
     custom_name = excluded.custom_name,
     tags_json = excluded.tags_json,
     notes = excluded.notes,
-    channel = excluded.channel
+    channel = excluded.channel,
+    needs_human = excluded.needs_human,
+    handoff_reason = excluded.handoff_reason,
+    handoff_at = excluded.handoff_at,
+    ai_no_answer_streak = excluded.ai_no_answer_streak
 `);
 const upsertMessageStmt = db.prepare(`
   INSERT INTO messages (
@@ -135,6 +141,10 @@ function rowToChat(row) {
     tags: jsonParse(row.tags_json, []) || [],
     notes: row.notes || '',
     channel: row.channel || channelForChatId(row.chat_id),
+    needsHuman: fromInt(row.needs_human),
+    handoffReason: row.handoff_reason || null,
+    handoffAt: Number(row.handoff_at) || null,
+    aiNoAnswerStreak: Number(row.ai_no_answer_streak) || 0,
     lastInboundAt: 0
   };
 }
@@ -172,7 +182,7 @@ function rowToCredentials(row) {
       channel,
       pageId: row.page_id,
       igUserId: row.ig_user_id || null,
-      accessToken: row.access_token,
+      accessToken: openSecret(row.access_token),
       connectionType: row.connection_type || 'manual',
       connectedAt: Number(row.connected_at) || null,
       tokenExpiresAt: Number(row.token_expires_at) || null
@@ -182,7 +192,7 @@ function rowToCredentials(row) {
   return {
     phoneNumberId: row.phone_number_id,
     wabaId: row.waba_id || null,
-    accessToken: row.access_token,
+    accessToken: openSecret(row.access_token),
     connectionType: row.connection_type || 'manual',
     connectedAt: Number(row.connected_at) || null
   };
@@ -231,7 +241,11 @@ function writeChat(deviceId, chat) {
     toInt(chat.customName),
     jsonStringify(Array.isArray(chat.tags) ? chat.tags : []),
     chat.notes || null,
-    chat.channel || channelForChatId(chat.id)
+    chat.channel || channelForChatId(chat.id),
+    toInt(chat.needsHuman),
+    chat.handoffReason || null,
+    chat.handoffAt || null,
+    Number(chat.aiNoAnswerStreak) || 0
   );
 }
 
@@ -563,7 +577,7 @@ async function saveCredentials(id, { phoneNumberId, wabaId, accessToken, connect
 
   const credentials = { phoneNumberId, wabaId: wabaId || null, accessToken, connectionType, connectedAt: Date.now() };
   updateCredentialsStmt.run(
-    credentials.phoneNumberId, credentials.wabaId, credentials.accessToken,
+    credentials.phoneNumberId, credentials.wabaId, sealSecret(credentials.accessToken),
     credentials.connectionType, jsonStringify(info), credentials.connectedAt, id
   );
   device.credentials = credentials;
@@ -783,7 +797,7 @@ async function connectMetaPage(id, { channel, code, pageId, pageAccessToken, igU
   }
 
   updatePageCredentialsStmt.run(
-    credentials.pageId, credentials.igUserId, credentials.accessToken, credentials.connectionType,
+    credentials.pageId, credentials.igUserId, sealSecret(credentials.accessToken), credentials.connectionType,
     jsonStringify(info), credentials.connectedAt, credentials.tokenExpiresAt, id
   );
   device.credentials = credentials;
@@ -924,6 +938,10 @@ function ensureChat(device, chatId, { name, waId, userId } = {}) {
       tags: [],
       notes: '',
       channel,
+      needsHuman: false,
+      handoffReason: null,
+      handoffAt: null,
+      aiNoAnswerStreak: 0,
       lastInboundAt: 0
     };
     device.chatsStore.set(chatId, chat);
@@ -1119,7 +1137,8 @@ async function markSeen(device, chatId, messageId, { typing = false } = {}) {
 }
 
 // `humanAgent`: a staff member typed this in the inbox (see sendPolicy).
-async function sendTextMessage(deviceId, chatId, text, { replyTo, enforceWindow = true, humanAgent = false } = {}) {
+// `meta`: extra context stored on the message (e.g. { agentRunId } for AI replies).
+async function sendTextMessage(deviceId, chatId, text, { replyTo, enforceWindow = true, humanAgent = false, meta = null } = {}) {
   const device = requireConnectedDevice(deviceId);
   const body = String(text || '').trim();
   if (!body) throw new WhatsAppError('Message is empty', 'VALIDATION');
@@ -1135,7 +1154,7 @@ async function sendTextMessage(deviceId, chatId, text, { replyTo, enforceWindow 
       body,
       type: 'chat',
       quotedMessage: findQuoted(device, chatId, replyTo),
-      meta: policy.tag ? { tag: policy.tag } : null
+      meta: policy.tag || meta ? { ...(meta || {}), ...(policy.tag ? { tag: policy.tag } : {}) } : null
     });
   } catch (error) {
     throw wrapGraphError(error, device);
@@ -1181,7 +1200,7 @@ function assertTemplatesSupported(deviceId) {
   }
 }
 
-async function sendTemplateMessage(deviceId, chatId, { name, language, components, previewText }) {
+async function sendTemplateMessage(deviceId, chatId, { name, language, components, previewText, meta = null }) {
   assertTemplatesSupported(deviceId);
   const device = requireConnectedDevice(deviceId);
   if (!name || !language) throw new WhatsAppError('Template name and language are required', 'VALIDATION');
@@ -1189,7 +1208,7 @@ async function sendTemplateMessage(deviceId, chatId, { name, language, component
   const to = recipientForChat(chatId, chat, device);
   try {
     const { id } = await getAdapter('whatsapp').sendTemplate(device.credentials, to, { name, language, components });
-    return recordOutgoing(device, chat, { id, body: previewText || `[Template: ${name}]`, type: 'template' });
+    return recordOutgoing(device, chat, { id, body: previewText || `[Template: ${name}]`, type: 'template', meta });
   } catch (error) {
     throw wrapGraphError(error, device);
   }
@@ -1780,13 +1799,17 @@ function noteHumanReply(deviceId, chatId, userId) {
   if (!chat) return null;
   if (!chat.assignedUserId && userId) chat.assignedUserId = userId;
   chat.botPausedUntil = Date.now() + BOT_PAUSE_AFTER_HUMAN_MS;
+  // A person answered: the AI hand-off is done.
+  clearHandoffFields(chat);
   return saveChatChange(device, chat);
 }
 
 function setBotPaused(deviceId, chatId, paused, hours) {
   const { device, chat } = getChatForUpdate(deviceId, chatId);
-  if (!paused) chat.botPausedUntil = 0;
-  else if (hours === 0 || hours === 'forever') chat.botPausedUntil = 8640000000000; // until resumed by hand
+  if (!paused) {
+    chat.botPausedUntil = 0;
+    clearHandoffFields(chat); // resuming the AI also closes its hand-off
+  } else if (hours === 0 || hours === 'forever') chat.botPausedUntil = 8640000000000; // until resumed by hand
   else chat.botPausedUntil = Date.now() + (Number(hours) > 0 ? Number(hours) : 12) * 60 * 60 * 1000;
   return saveChatChange(device, chat);
 }
@@ -1821,6 +1844,74 @@ function releaseAssignments(userId) {
       if (chat.assignedUserId === userId) saveChatChange(device, Object.assign(chat, { assignedUserId: null }));
     }
   }
+}
+
+// ---------- AI agent hooks (agent/runtime.js) ----------
+
+function clearHandoffFields(chat) {
+  chat.needsHuman = false;
+  chat.handoffReason = null;
+  chat.handoffAt = null;
+  chat.aiNoAnswerStreak = 0;
+}
+
+// The agent hands the chat to a person: pause the bot (same mechanism as a
+// staff reply), flag it for the "Needs a reply" queue with the reason.
+function markHandoff(deviceId, chatId, reason, { pauseHours = 12 } = {}) {
+  const { device, chat } = getChatForUpdate(deviceId, chatId);
+  chat.needsHuman = true;
+  chat.handoffReason = String(reason || 'handoff').slice(0, 200);
+  chat.handoffAt = Date.now();
+  chat.botPausedUntil = pauseHours === 0 ? 8640000000000 : Date.now() + (Number(pauseHours) > 0 ? Number(pauseHours) : 12) * 60 * 60 * 1000;
+  saveChatChange(device, chat);
+  emitForDevice(device, 'agent_handoff', { deviceId, chatId, reason: chat.handoffReason, at: chat.handoffAt });
+  return chat;
+}
+
+function clearHandoff(deviceId, chatId, { resumeBot = false } = {}) {
+  const { device, chat } = getChatForUpdate(deviceId, chatId);
+  clearHandoffFields(chat);
+  if (resumeBot) chat.botPausedUntil = 0;
+  return saveChatChange(device, chat);
+}
+
+function setNoAnswerStreak(deviceId, chatId, value) {
+  const device = devices.get(deviceId);
+  const chat = device?.chatsStore.get(chatId);
+  if (!chat) return 0;
+  chat.aiNoAnswerStreak = Math.max(0, Number(value) || 0);
+  markDirty(device, { chatId });
+  return chat.aiNoAnswerStreak;
+}
+
+function getChat(deviceId, chatId) {
+  return devices.get(deviceId)?.chatsStore.get(chatId) || null;
+}
+
+function getChatMessages(deviceId, chatId) {
+  return devices.get(deviceId)?.messagesStore.get(chatId) || [];
+}
+
+function getDeviceSummary(deviceId) {
+  const device = devices.get(deviceId);
+  if (!device) return null;
+  return { id: device.id, name: device.name, workspaceId: device.workspaceId, channel: device.channel, status: device.status };
+}
+
+// Moves a chat to a pipeline stage (same shape as routes/pipelines.js).
+function setChatPipelineStage(deviceId, chatId, pipeline, stage) {
+  const { device, chat } = getChatForUpdate(deviceId, chatId);
+  chat.pipeline = {
+    pipelineId: pipeline.id,
+    pipelineName: pipeline.name,
+    stageId: stage.id,
+    stageName: stage.name,
+    stageColor: stage.color,
+    assignedAt: Date.now()
+  };
+  saveChatChange(device, chat);
+  emitForDevice(device, 'pipeline_updated', { deviceId, chat, pipelineId: pipeline.id });
+  return chat;
 }
 
 function isOptedOut(deviceId, chatId) {
@@ -1888,9 +1979,8 @@ async function runAutomations(device, chat, message) {
     return;
   }
 
-  const history = (device.messagesStore.get(chat.id) || []).filter((m) => m.id !== message.id);
-  const reply = await generateAiReply(aiChatbot, message.body, history);
-  if (reply) await sendTextMessage(device.id, chat.id, reply, { replyTo: message.id });
+  // The agent runtime replies, calls tools or hands the chat to a person.
+  await require('./agent/runtime').runInboundAgent({ device, chat, message, agent: aiChatbot });
 }
 
 // Flush pending writes on shutdown.
@@ -1934,6 +2024,17 @@ module.exports = {
   releaseAssignments,
   updateChatProfile,
   isOptedOut,
+  markHandoff,
+  clearHandoff,
+  setNoAnswerStreak,
+  getChat,
+  getChatMessages,
+  getDeviceSummary,
+  setChatPipelineStage,
+  markSeenForAgent: (deviceId, chatId, messageId) => {
+    const device = devices.get(deviceId);
+    return device ? markSeen(device, chatId, messageId, { typing: true }) : Promise.resolve();
+  },
   onMessageStatus,
   serviceWindowOpen,
   sendTextMessage,

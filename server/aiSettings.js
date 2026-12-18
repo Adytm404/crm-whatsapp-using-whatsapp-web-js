@@ -1,4 +1,5 @@
 const { db } = require('./db');
+const { sealOnce, openSafe } = require('./secretBox');
 
 const DEFAULT_TIMEZONE = 'Asia/Jakarta';
 
@@ -69,7 +70,7 @@ function getAiSettings() {
   const row = selectStmt.get();
   return {
     baseURL: String(row?.base_url || '').trim(),
-    apiKey: String(row?.api_key || '').trim(),
+    apiKey: String(openSafe(row?.api_key) || '').trim(),
     model: String(row?.model || '').trim(),
     timezone: normalizeTimezone(row?.timezone)
   };
@@ -87,7 +88,8 @@ function updateAiSettings(input) {
     timezone: normalizeTimezone(input?.timezone)
   };
 
-  upsertStmt.run(nextSettings.baseURL, nextSettings.apiKey, nextSettings.model, nextSettings.timezone);
+  // The API key is stored encrypted (secretBox); getAiSettings decrypts it.
+  upsertStmt.run(nextSettings.baseURL, nextSettings.apiKey ? sealOnce(nextSettings.apiKey) : '', nextSettings.model, nextSettings.timezone);
   return nextSettings;
 }
 

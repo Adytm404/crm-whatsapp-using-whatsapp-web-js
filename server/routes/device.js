@@ -58,6 +58,8 @@ router.delete('/:id', requireAdmin, async (req, res) => {
     deleteAutoRespondersByDevice(id);
     removeDeviceFromChatTemplates(id);
     deleteAiChatbotsByDevice(id);
+    // Connections keep device ids in a JSON column (no FK): clean them by hand.
+    require('../mcp/connections').removeDeviceFromServers(id);
     await deleteDevice(id);
     res.json({ success: true, message: 'Device deleted' });
   } catch (error) {

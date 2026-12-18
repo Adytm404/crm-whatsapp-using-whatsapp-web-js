@@ -1,6 +1,7 @@
 // Encrypts secrets (access tokens, app secret, API keys) inside backup files so
-// a leaked backup does not leak live credentials. Key: BACKUP_SECRET, falling
-// back to JWT_SECRET — restoring on another server needs the same value.
+// a leaked backup does not leak live credentials, and at rest in the live DB
+// (Meta tokens, the AI API key, MCP / connection secrets). Key: BACKUP_SECRET,
+// falling back to JWT_SECRET — restoring on another server needs the same value.
 const crypto = require('crypto');
 
 const PREFIX = 'enc:v1:';
@@ -26,4 +27,24 @@ function open(value) {
   return Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]).toString('utf8');
 }
 
-module.exports = { seal, open, PREFIX };
+function isSealed(value) {
+  return typeof value === 'string' && value.startsWith(PREFIX);
+}
+
+// For values at rest: never double-seal.
+function sealOnce(value) {
+  return isSealed(value) ? value : seal(value);
+}
+
+// Reading a live secret must not crash the server when the key changed: the
+// value is treated as missing (the user reconnects).
+function openSafe(value) {
+  try {
+    return open(value);
+  } catch {
+    console.warn('[secretBox] a stored secret could not be decrypted (BACKUP_SECRET/JWT_SECRET changed?)');
+    return null;
+  }
+}
+
+module.exports = { seal, open, sealOnce, openSafe, isSealed, PREFIX };

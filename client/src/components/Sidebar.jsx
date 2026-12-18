@@ -2,11 +2,12 @@ import React from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import {
   BsChatDotsFill, BsGrid, BsEnvelope, BsCardText, BsBroadcast, BsFileEarmarkText, BsPeople, BsKanban,
-  BsRobot, BsReplyAll, BsGear, BsX, BsLayoutSidebar, BsBoxArrowRight
+  BsRobot, BsReplyAll, BsGear, BsX, BsLayoutSidebar, BsBoxArrowRight, BsBook, BsPlug, BsStars
 } from 'react-icons/bs';
 import socket from '../services/socket';
-import { getCurrentUser, initialsOf } from '../services/currentUser';
+import { getCurrentUser, initialsOf, isAdmin } from '../services/currentUser';
 import '../styles/app.css';
+import '../styles/ai.css';
 import ChannelIcon from './ChannelIcon';
 import { channelOf } from '../utils/channels';
 
@@ -31,7 +32,9 @@ const SECTIONS = [
   {
     label: 'Automation',
     items: [
-      { to: '/ai-chatbot', label: 'AI chatbot', icon: <BsRobot aria-hidden="true" /> },
+      { to: '/ai-chatbot', label: 'AI agents', icon: <BsRobot aria-hidden="true" /> },
+      { to: '/knowledge', label: 'Knowledge', icon: <BsBook aria-hidden="true" /> },
+      { to: '/connections', label: 'Connections', icon: <BsPlug aria-hidden="true" />, adminOnly: true },
       { to: '/auto-responder', label: 'Auto responder', icon: <BsReplyAll aria-hidden="true" /> },
       { to: '/settings', label: 'Settings', icon: <BsGear aria-hidden="true" /> }
     ]
@@ -45,7 +48,7 @@ const STATUS_LABEL = {
   auth_failure: 'Sign-in failed'
 };
 
-const Sidebar = ({ devices = [], isMobile, isOpen, onClose, isCollapsed, onToggleCollapse }) => {
+const Sidebar = ({ devices = [], isMobile, isOpen, onClose, isCollapsed, onToggleCollapse, onAskAi }) => {
   const navigate = useNavigate();
   const user = getCurrentUser();
   const workspaceName = user?.workspace?.name || '';
@@ -91,11 +94,20 @@ const Sidebar = ({ devices = [], isMobile, isOpen, onClose, isCollapsed, onToggl
         )}
       </div>
 
+      {onAskAi && (
+        <div className="z-side__ask">
+          <button type="button" className="btn btn-secondary" onClick={onAskAi} title="Tanya AI" aria-label="Open Tanya AI">
+            <BsStars aria-hidden="true" style={{ color: 'var(--z-accent)' }} />
+            {!isCollapsed && 'Tanya AI'}
+          </button>
+        </div>
+      )}
+
       {SECTIONS.map((section, index) => (
         <nav className="z-nav" key={section.label || index} aria-label={section.label || 'Workspace'}>
           {section.label && <div className="z-nav__label">{section.label}</div>}
           <div className="z-nav__list">
-            {section.items.map(({ to, label, icon }) => (
+            {section.items.filter((item) => !item.adminOnly || isAdmin()).map(({ to, label, icon }) => (
               <NavLink key={to} to={to} className="z-nav__link" title={isCollapsed ? label : undefined}>
                 {icon}
                 {!isCollapsed && label}

@@ -1,5 +1,13 @@
+// AI agents (formerly "AI chatbots"). Rows of ai_chatbots: the classic fields
+// (trigger, schedule, system prompt = instructions, knowledge base) plus the
+// agent fields (tools, hand-off rules, knowledge collections, mode). Replies are
+// produced by agent/runtime.js; generateAiReply is kept for callers outside the
+// inbound flow that still want a single plain completion.
 const OpenAI = require('openai');
 const { db, jsonStringify, jsonParse, toInt, fromInt } = require('./db');
+const {
+  normalizeAgentTools, normalizeHandoffRules, normalizeMaxReplyChars
+} = require('./agent/config');
 const { DAY_ORDER, isRuleActiveForNow } = require('./autoResponder');
 const { getAiSettings } = require('./aiSettings');
 const { getAiKnowledgeBaseById, normalizeKnowledgeItems } = require('./aiKnowledgeBases');
@@ -11,14 +19,16 @@ const insertStmt = db.prepare(`
   INSERT INTO ai_chatbots (
     id, device_id, name, enabled, enable_typing, trigger_type, keywords_json,
     history_count, system_prompt, fallback_message, knowledge_base_id, knowledge_items_json,
-    schedule_type, days_json, start_time, end_time, created_at, updated_at
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    schedule_type, days_json, start_time, end_time, created_at, updated_at,
+    tools_json, handoff_rules_json, collection_ids_json, mode, max_reply_chars
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `);
 const updateStmt = db.prepare(`
   UPDATE ai_chatbots
   SET device_id = ?, name = ?, enabled = ?, enable_typing = ?, trigger_type = ?, keywords_json = ?,
       history_count = ?, system_prompt = ?, fallback_message = ?, knowledge_base_id = ?, knowledge_items_json = ?,
-      schedule_type = ?, days_json = ?, start_time = ?, end_time = ?, updated_at = ?
+      schedule_type = ?, days_json = ?, start_time = ?, end_time = ?, updated_at = ?,
+      tools_json = ?, handoff_rules_json = ?, collection_ids_json = ?, mode = ?, max_reply_chars = ?
   WHERE id = ?
 `);
 const deleteStmt = db.prepare('DELETE FROM ai_chatbots WHERE id = ?');
@@ -26,6 +36,8 @@ const deleteByDeviceStmt = db.prepare('DELETE FROM ai_chatbots WHERE device_id =
 
 function rowToChatbot(row) {
   if (!row) return null;
+  // NULL agent columns = a chatbot saved before agents existed.
+  const legacy = row.tools_json === null || row.tools_json === undefined;
   return {
     id: row.id,
     name: row.name || '',
@@ -43,6 +55,12 @@ function rowToChatbot(row) {
     days: jsonParse(row.days_json, []),
     startTime: row.start_time || null,
     endTime: row.end_time || null,
+    tools: normalizeAgentTools(jsonParse(row.tools_json, null), { legacy }),
+    handoffRules: normalizeHandoffRules(jsonParse(row.handoff_rules_json, null)),
+    collectionIds: jsonParse(row.collection_ids_json, []) || [],
+    mode: row.mode === 'staff' ? 'staff' : 'customer',
+    maxReplyChars: normalizeMaxReplyChars(row.max_reply_chars),
+    legacy,
     createdAt: row.created_at,
     updatedAt: row.updated_at
   };
@@ -105,7 +123,14 @@ function validateChatbotInput(input, deviceIds, existingChatbot = null, workspac
 
   const knowledgeBaseId = String(input?.knowledgeBaseId || '').trim();
   const knowledgeItems = normalizeKnowledgeItems(input?.knowledgeItems);
-  if (!knowledgeBaseId && knowledgeItems.length === 0) {
+  const requestedCollections = Array.isArray(input?.collectionIds) ? input.collectionIds.map(String) : [];
+  const collectionIds = workspaceId
+    ? require('./knowledge/store').filterCollectionIds(workspaceId, requestedCollections)
+    : requestedCollections;
+  if (requestedCollections.length !== collectionIds.length) {
+    throw new Error('Selected knowledge collection was not found');
+  }
+  if (!knowledgeBaseId && knowledgeItems.length === 0 && collectionIds.length === 0) {
     throw new Error('Select a knowledge base');
   }
 
@@ -156,6 +181,12 @@ function validateChatbotInput(input, deviceIds, existingChatbot = null, workspac
     days,
     startTime,
     endTime,
+    // A chatbot saved through the editor becomes a full agent (legacy defaults no longer apply).
+    tools: normalizeAgentTools(input?.tools, { legacy: Boolean(existingChatbot?.legacy) && !input?.tools }),
+    handoffRules: normalizeHandoffRules(input?.handoffRules),
+    collectionIds,
+    mode: input?.mode === 'staff' ? 'staff' : 'customer',
+    maxReplyChars: normalizeMaxReplyChars(input?.maxReplyChars),
     updatedAt: Date.now(),
     createdAt: existingChatbot?.createdAt || Date.now()
   };
@@ -194,9 +225,11 @@ function createAiChatbot(input, deviceIds, { workspaceId = null } = {}) {
     chatbot.knowledgeBaseId, jsonStringify(chatbot.knowledgeItems),
     chatbot.scheduleType, jsonStringify(chatbot.days),
     chatbot.startTime, chatbot.endTime,
-    chatbot.createdAt, chatbot.updatedAt
+    chatbot.createdAt, chatbot.updatedAt,
+    jsonStringify(chatbot.tools), jsonStringify(chatbot.handoffRules), jsonStringify(chatbot.collectionIds),
+    chatbot.mode, chatbot.maxReplyChars
   );
-  return chatbot;
+  return { ...chatbot, legacy: false };
 }
 
 function updateAiChatbot(id, input, deviceIds, { workspaceId = null } = {}) {
@@ -218,9 +251,12 @@ function updateAiChatbot(id, input, deviceIds, { workspaceId = null } = {}) {
     updatedChatbot.knowledgeBaseId, jsonStringify(updatedChatbot.knowledgeItems),
     updatedChatbot.scheduleType, jsonStringify(updatedChatbot.days),
     updatedChatbot.startTime, updatedChatbot.endTime,
-    updatedChatbot.updatedAt, id
+    updatedChatbot.updatedAt,
+    jsonStringify(updatedChatbot.tools), jsonStringify(updatedChatbot.handoffRules), jsonStringify(updatedChatbot.collectionIds),
+    updatedChatbot.mode, updatedChatbot.maxReplyChars,
+    id
   );
-  return updatedChatbot;
+  return { ...updatedChatbot, legacy: false };
 }
 
 function deleteAiChatbot(id, deviceIds = null) {
@@ -236,6 +272,17 @@ function deleteAiChatbot(id, deviceIds = null) {
 
 function deleteAiChatbotsByDevice(deviceId) {
   deleteByDeviceStmt.run(deviceId);
+}
+
+function getAiChatbotById(id, deviceIds = null) {
+  const chatbot = rowToChatbot(selectByIdStmt.get(id));
+  if (!chatbot || (Array.isArray(deviceIds) && !deviceIds.includes(chatbot.deviceId))) return null;
+  return chatbot;
+}
+
+// First enabled agent of a number, ignoring trigger and schedule (drafts, approvals).
+function getPrimaryAgent(deviceId) {
+  return selectByDeviceStmt.all(deviceId).map(rowToChatbot).find((chatbot) => chatbot.enabled) || null;
 }
 
 function findMatchingAiChatbot(deviceId, msg, now = new Date()) {
@@ -315,5 +362,7 @@ module.exports = {
   deleteAiChatbot,
   deleteAiChatbotsByDevice,
   findMatchingAiChatbot,
+  getAiChatbotById,
+  getPrimaryAgent,
   generateAiReply
 };

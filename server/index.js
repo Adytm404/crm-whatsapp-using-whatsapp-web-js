@@ -35,6 +35,10 @@ const { getPublicWaSettings } = require('./waSettings');
 const { getAiSettings } = require('./aiSettings');
 const { workspaceRoom, PLATFORM_ROOM } = require('./tenancy');
 const usersRouter = require('./routes/users');
+const { runsRouter: agentRunsRouter, approvalsRouter, chatAiRouter, assistantRouter } = require('./routes/agent');
+const { router: mcpRouter, callbackRouter: mcpCallbackRouter } = require('./routes/mcp');
+const knowledgeRouter = require('./routes/knowledge');
+const { setIo } = require('./realtime');
 const { startScheduler } = require('./pipelineScheduler');
 const { startBackupScheduler } = require('./backupManager');
 
@@ -63,6 +67,9 @@ const io = new Server(server, {
   }
 });
 
+// Modules that emit outside a request (agent runtime, importer) use this handle.
+setIo(io);
+
 // Behind a reverse proxy (Nginx, Cloudflare Tunnel) so req.protocol / req.ip are right.
 app.set('trust proxy', true);
 
@@ -80,6 +87,8 @@ const uploadsDir = path.join(__dirname, 'uploads');
 if (!fs.existsSync(uploadsDir)) {
   fs.mkdirSync(uploadsDir, { recursive: true });
 }
+// Knowledge source files are private (served to nobody; the importer reads them).
+app.use('/uploads/knowledge', (_req, res) => res.status(404).end());
 app.use('/uploads', express.static(uploadsDir));
 
 // Static files for received media
@@ -98,7 +107,11 @@ app.use('/api/auth', authRouter);
 // Meta calls this directly — authenticated by the verify token / app-secret signature, not JWT
 app.use('/api/whatsapp/webhook', whatsappWebhookRouter);
 
+// OAuth redirect from an MCP provider (browser navigation, no JWT; bound by state).
+app.use('/api/mcp/oauth', mcpCallbackRouter);
+
 // All other /api routes require a valid token
+app.use('/api/chats', requireAuth, chatAiRouter);
 app.use('/api/chats', requireAuth, messagesRouter);
 app.use('/api/broadcast', requireAuth, broadcastRouter);
 app.use('/api/device', requireAuth, deviceRouter);
@@ -128,6 +141,12 @@ app.get('/api/wa-settings/public', requireAuth, (req, res) => {
 app.use('/api/whatsapp-settings', requireAuth, requirePlatformRole('owner'), waSettingsRouter);
 app.use('/api/users', requireAuth, usersRouter);
 app.use('/api/wa-templates', requireAuth, waTemplatesRouter);
+// AI agents, connections, knowledge, Tanya AI
+app.use('/api/agent-runs', requireAuth, agentRunsRouter);
+app.use('/api/tool-approvals', requireAuth, approvalsRouter);
+app.use('/api/assistant', requireAuth, assistantRouter);
+app.use('/api/mcp', requireAuth, mcpRouter);
+app.use('/api/knowledge', requireAuth, knowledgeRouter);
 
 // Public Privacy Policy / Data Deletion pages (Meta App Review requires their URLs)
 mountLegalPages(app);

@@ -1,4 +1,7 @@
 const { db, jsonStringify, jsonParse } = require('./db');
+// Knowledge v2 mirrors every knowledge base into a collection (kc_<id>) so the
+// agent runtime can search it; see knowledge/store.js.
+const { syncLegacyKnowledgeBase, removeLegacyKnowledgeBase } = require('./knowledge/store');
 
 // Knowledge bases belong to a workspace (workspace_id).
 const selectByWorkspaceStmt = db.prepare('SELECT * FROM ai_knowledge_bases WHERE workspace_id = ? ORDER BY updated_at DESC');
@@ -81,6 +84,7 @@ function createAiKnowledgeBase(input, workspaceId) {
     knowledgeBase.updatedAt,
     workspaceId
   );
+  syncLegacyKnowledgeBase({ ...knowledgeBase, workspaceId });
   return { ...knowledgeBase, workspaceId };
 }
 
@@ -98,6 +102,7 @@ function updateAiKnowledgeBase(id, input, workspaceId) {
     updatedKnowledgeBase.updatedAt,
     id
   );
+  syncLegacyKnowledgeBase({ ...updatedKnowledgeBase, workspaceId });
   return { ...updatedKnowledgeBase, workspaceId };
 }
 
@@ -110,6 +115,7 @@ function deleteAiKnowledgeBase(id, workspaceId) {
   if (info.changes === 0) {
     throw new Error('AI knowledge base not found');
   }
+  removeLegacyKnowledgeBase(id, workspaceId);
 }
 
 module.exports = {

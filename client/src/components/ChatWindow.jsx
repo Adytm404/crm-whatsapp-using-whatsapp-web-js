@@ -5,8 +5,17 @@ const formatClock = (ms) => new Date(ms).toLocaleString([], { hour: '2-digit', m
 
 import ChannelIcon from './ChannelIcon';
 import { channelOf, channelLabel } from '../utils/channels';
+import { AgentChips, ApprovalCards, HandoffBanner, RunDetails } from './AgentActivity';
+import { useAgentActivity } from '../services/agentActivity';
 
-const ChatWindow = ({ messages, chat, onReply, isMobile, onBack, pipelines = [], onAssignPipeline, isAssigningPipeline = false, users = [], onUpdateChat }) => {
+const ChatWindow = ({ messages, chat, deviceId, canDecideApprovals = false, onReply, isMobile, onBack, pipelines = [], onAssignPipeline, isAssigningPipeline = false, users = [], onUpdateChat }) => {
+  const { runs, approvals, decide } = useAgentActivity(deviceId, chat.id);
+  const [openRun, setOpenRun] = useState(null);
+  const runsByMessage = useMemo(() => {
+    const map = new Map();
+    for (const run of runs) if (run.messageId) map.set(run.messageId, run);
+    return map;
+  }, [runs]);
   const [profileDraft, setProfileDraft] = useState({ name: chat.name || '', tags: (chat.tags || []).join(', '), notes: chat.notes || '' });
   const [savingProfile, setSavingProfile] = useState(false);
   useEffect(() => {
@@ -193,15 +202,19 @@ const ChatWindow = ({ messages, chat, onReply, isMobile, onBack, pipelines = [],
         </div>
       </div>
 
+      <HandoffBanner chat={chat} onResolve={(resumeBot) => update('handoff', { resumeBot })} />
+
       <div className="wa-chat-bg" style={styles.messageArea} ref={scrollRef}>
         {messages.map((msg, idx) => {
           const isMe = msg.fromMe;
           const showSenderName = chat.isGroup && !isMe &&
             (idx === 0 || messages[idx - 1].from !== msg.from);
+          const agentRun = isMe && msg.meta?.agentRunId ? (runsByMessage.get(msg.id) || runs.find((r) => r.id === msg.meta.agentRunId)) : null;
 
           return (
+            <React.Fragment key={msg.id}>
+            {agentRun && <AgentChips run={agentRun} approvals={approvals} onOpen={setOpenRun} />}
             <div
-              key={msg.id}
               style={{
                 ...styles.messageRow,
                 justifyContent: isMe ? 'flex-end' : 'flex-start'
@@ -248,6 +261,7 @@ const ChatWindow = ({ messages, chat, onReply, isMobile, onBack, pipelines = [],
                     {msg.meta.storyReply.url ? <> · <a href={msg.meta.storyReply.url} target="_blank" rel="noreferrer">view</a></> : null}
                   </div>
                 )}
+                {msg.meta?.agentRunId && <div className="ai-msg-by"><BsRobot aria-hidden="true" /> {msg.meta.handoff ? 'AI agent · hand-off' : 'AI agent'}</div>}
                 {msg.meta?.storyMention && <div style={styles.metaNote}>Mentioned you in their story</div>}
                 {msg.meta?.tag === 'HUMAN_AGENT' && <div style={styles.metaNote}>Sent with the Human Agent tag</div>}
                 {msg.meta?.deleted && <div style={{ ...styles.metaNote, fontStyle: 'italic' }}>The customer deleted this message</div>}
@@ -311,9 +325,12 @@ const ChatWindow = ({ messages, chat, onReply, isMobile, onBack, pipelines = [],
                 </button>
               )}
             </div>
+            </React.Fragment>
           );
         })}
+        <ApprovalCards approvals={approvals} canDecide={canDecideApprovals} onDecide={decide} />
       </div>
+      {openRun && <RunDetails run={openRun} onClose={() => setOpenRun(null)} />}
 
       {/* Contact Info Sliding Panel */}
       <div style={{

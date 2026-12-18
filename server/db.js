@@ -282,7 +282,256 @@ function initSchema() {
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_devices_ig_user ON devices(ig_user_id) WHERE ig_user_id IS NOT NULL AND channel = 'instagram'");
   addColumnIfMissing('ALTER TABLE wa_platform_settings ADD COLUMN pages_login_config_id TEXT');
   addColumnIfMissing('ALTER TABLE wa_platform_settings ADD COLUMN human_agent_enabled INTEGER');
+
+  // AI agents: the ai_chatbots table doubles as the agents table. NULL columns
+  // mean "a chatbot from before agents" and get the legacy defaults (agent/config.js).
+  addColumnIfMissing('ALTER TABLE ai_chatbots ADD COLUMN tools_json TEXT');
+  addColumnIfMissing('ALTER TABLE ai_chatbots ADD COLUMN handoff_rules_json TEXT');
+  addColumnIfMissing('ALTER TABLE ai_chatbots ADD COLUMN collection_ids_json TEXT');
+  addColumnIfMissing('ALTER TABLE ai_chatbots ADD COLUMN mode TEXT');
+  addColumnIfMissing('ALTER TABLE ai_chatbots ADD COLUMN max_reply_chars INTEGER');
+  // Hand-off to a person: set by the agent runtime, cleared by a staff reply or by hand.
+  addColumnIfMissing('ALTER TABLE chats ADD COLUMN needs_human INTEGER');
+  addColumnIfMissing('ALTER TABLE chats ADD COLUMN handoff_reason TEXT');
+  addColumnIfMissing('ALTER TABLE chats ADD COLUMN handoff_at INTEGER');
+  addColumnIfMissing('ALTER TABLE chats ADD COLUMN ai_no_answer_streak INTEGER');
+  db.exec(AI_SCHEMA);
+  // The knowledge search index (SQLite FTS5) is created by knowledge/search.js.
+  require('./knowledge/search').initSearchIndex();
 }
+
+// Agent runs, MCP connections, approvals and Knowledge v2. Every table carries
+// workspace_id; per-number rows also reference the device (ON DELETE CASCADE).
+const AI_SCHEMA = `
+CREATE TABLE IF NOT EXISTS agent_runs (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,
+  agent_id TEXT,
+  device_id TEXT REFERENCES devices(id) ON DELETE CASCADE,
+  chat_id TEXT,
+  user_id TEXT,
+  trigger TEXT NOT NULL,
+  status TEXT NOT NULL,
+  handoff_reason TEXT,
+  message_id TEXT,
+  reply_text TEXT,
+  input_text TEXT,
+  model TEXT,
+  tools_mode TEXT,
+  error TEXT,
+  tokens_in INTEGER,
+  tokens_out INTEGER,
+  started_at INTEGER NOT NULL,
+  finished_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_agent_runs_chat ON agent_runs(device_id, chat_id, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_agent_runs_ws ON agent_runs(workspace_id, started_at DESC);
+
+CREATE TABLE IF NOT EXISTS agent_steps (
+  id INTEGER PRIMARY KEY,
+  run_id TEXT NOT NULL REFERENCES agent_runs(id) ON DELETE CASCADE,
+  seq INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  name TEXT,
+  label TEXT,
+  server_id TEXT,
+  args_json TEXT,
+  result_summary TEXT,
+  status TEXT,
+  duration_ms INTEGER,
+  created_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_agent_steps_run ON agent_steps(run_id, seq);
+
+CREATE TABLE IF NOT EXISTS mcp_servers (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'mcp',
+  preset TEXT,
+  url TEXT,
+  transport TEXT,
+  auth_type TEXT NOT NULL DEFAULT 'none',
+  secret TEXT,
+  oauth_json TEXT,
+  oauth_state TEXT,
+  options_json TEXT,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  device_ids_json TEXT,
+  status TEXT,
+  last_ok_at INTEGER,
+  last_error TEXT,
+  tools_cache_json TEXT,
+  tools_cached_at INTEGER,
+  created_at INTEGER,
+  updated_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_mcp_servers_ws ON mcp_servers(workspace_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_mcp_servers_oauth_state ON mcp_servers(oauth_state) WHERE oauth_state IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS mcp_tool_policies (
+  server_id TEXT NOT NULL REFERENCES mcp_servers(id) ON DELETE CASCADE,
+  tool TEXT NOT NULL,
+  mode TEXT NOT NULL DEFAULT 'off',
+  agent_ids_json TEXT,
+  updated_at INTEGER,
+  PRIMARY KEY (server_id, tool)
+);
+
+CREATE TABLE IF NOT EXISTS tool_approvals (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,
+  run_id TEXT,
+  agent_id TEXT,
+  device_id TEXT REFERENCES devices(id) ON DELETE CASCADE,
+  chat_id TEXT,
+  server_id TEXT,
+  tool TEXT NOT NULL,
+  tool_label TEXT,
+  args_json TEXT,
+  summary TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',
+  result_summary TEXT,
+  requested_at INTEGER NOT NULL,
+  decided_by TEXT,
+  decided_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_tool_approvals_chat ON tool_approvals(device_id, chat_id, requested_at DESC);
+CREATE INDEX IF NOT EXISTS idx_tool_approvals_ws ON tool_approvals(workspace_id, status);
+
+CREATE TABLE IF NOT EXISTS knowledge_collections (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  description TEXT,
+  legacy_kb_id TEXT,
+  created_at INTEGER,
+  updated_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_kc_ws ON knowledge_collections(workspace_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_kc_legacy ON knowledge_collections(legacy_kb_id) WHERE legacy_kb_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS knowledge_entries (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,
+  collection_id TEXT NOT NULL REFERENCES knowledge_collections(id) ON DELETE CASCADE,
+  type TEXT NOT NULL DEFAULT 'note',
+  title TEXT,
+  fields_json TEXT,
+  body TEXT,
+  source TEXT,
+  source_id TEXT,
+  source_ref TEXT,
+  status TEXT NOT NULL DEFAULT 'active',
+  valid_from INTEGER,
+  valid_to INTEGER,
+  version INTEGER NOT NULL DEFAULT 1,
+  approved_by TEXT,
+  approved_at INTEGER,
+  created_at INTEGER,
+  updated_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_ke_collection ON knowledge_entries(collection_id, status);
+CREATE INDEX IF NOT EXISTS idx_ke_ws ON knowledge_entries(workspace_id);
+
+CREATE TABLE IF NOT EXISTS knowledge_entry_versions (
+  entry_id TEXT NOT NULL REFERENCES knowledge_entries(id) ON DELETE CASCADE,
+  version INTEGER NOT NULL,
+  snapshot_json TEXT,
+  changed_by TEXT,
+  created_at INTEGER,
+  PRIMARY KEY (entry_id, version)
+);
+
+CREATE TABLE IF NOT EXISTS knowledge_sources (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,
+  collection_id TEXT REFERENCES knowledge_collections(id) ON DELETE SET NULL,
+  filename TEXT,
+  mime TEXT,
+  size INTEGER,
+  path TEXT,
+  uploaded_by TEXT,
+  uploaded_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_ks_ws ON knowledge_sources(workspace_id);
+
+CREATE TABLE IF NOT EXISTS import_jobs (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,
+  source_id TEXT REFERENCES knowledge_sources(id) ON DELETE CASCADE,
+  collection_id TEXT,
+  kind TEXT,
+  status TEXT NOT NULL,
+  progress INTEGER,
+  stage TEXT,
+  error TEXT,
+  stats_json TEXT,
+  mapping_json TEXT,
+  created_by TEXT,
+  created_at INTEGER,
+  updated_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_import_jobs_ws ON import_jobs(workspace_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS import_items (
+  id TEXT PRIMARY KEY,
+  job_id TEXT NOT NULL REFERENCES import_jobs(id) ON DELETE CASCADE,
+  workspace_id TEXT NOT NULL,
+  type TEXT NOT NULL,
+  title TEXT,
+  fields_json TEXT,
+  body TEXT,
+  source_ref TEXT,
+  source_excerpt TEXT,
+  confidence REAL,
+  status TEXT NOT NULL,
+  ambiguities_json TEXT,
+  match_entry_id TEXT,
+  diff_json TEXT,
+  accept_as_is INTEGER,
+  decision TEXT NOT NULL DEFAULT 'pending',
+  published_entry_id TEXT,
+  seq INTEGER,
+  updated_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_import_items_job ON import_items(job_id, seq);
+
+CREATE TABLE IF NOT EXISTS knowledge_questions (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,
+  collection_id TEXT,
+  origin TEXT NOT NULL,
+  job_id TEXT,
+  import_item_id TEXT,
+  entry_id TEXT,
+  field TEXT,
+  question TEXT NOT NULL,
+  question_key TEXT,
+  answer_type TEXT,
+  options_json TEXT,
+  answer TEXT,
+  occurrences INTEGER NOT NULL DEFAULT 1,
+  status TEXT NOT NULL DEFAULT 'open',
+  device_id TEXT,
+  chat_id TEXT,
+  created_at INTEGER,
+  updated_at INTEGER,
+  answered_by TEXT,
+  answered_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_kq_ws ON knowledge_questions(workspace_id, status);
+CREATE INDEX IF NOT EXISTS idx_kq_item ON knowledge_questions(import_item_id);
+
+CREATE TABLE IF NOT EXISTS ai_usage_daily (
+  workspace_id TEXT NOT NULL,
+  day TEXT NOT NULL,
+  runs INTEGER NOT NULL DEFAULT 0,
+  tokens_in INTEGER NOT NULL DEFAULT 0,
+  tokens_out INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (workspace_id, day)
+);
+`;
 
 function jsonStringify(value) {
   if (value === null || value === undefined) return null;

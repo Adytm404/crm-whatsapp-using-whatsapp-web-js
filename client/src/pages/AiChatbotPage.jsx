@@ -1,741 +1,519 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { BsBook, BsClockHistory, BsList, BsPlusLg, BsTrash, BsPencilSquare, BsRobot } from 'react-icons/bs';
+import { Link } from 'react-router-dom';
+import { BsList, BsPlusLg, BsRobot, BsTrash, BsBook, BsTools, BsPersonRaisedHand, BsClock, BsChatLeftText } from 'react-icons/bs';
 import api from '../services/api';
 import Modal from '../components/Modal';
+import { isAdmin } from '../services/currentUser';
+import '../styles/ai.css';
+
+// AI agents (route /ai-chatbot kept). Each agent is an ai_chatbots row: the
+// classic trigger/schedule/prompt fields plus knowledge collections, tools and
+// hand-off rules. The agent runtime on the server does the rest.
 
 const DAY_OPTIONS = [
-  { value: 'mon', label: 'Mon' },
-  { value: 'tue', label: 'Tue' },
-  { value: 'wed', label: 'Wed' },
-  { value: 'thu', label: 'Thu' },
-  { value: 'fri', label: 'Fri' },
-  { value: 'sat', label: 'Sat' },
-  { value: 'sun', label: 'Sun' }
+  { value: 'mon', label: 'Mon' }, { value: 'tue', label: 'Tue' }, { value: 'wed', label: 'Wed' }, { value: 'thu', label: 'Thu' },
+  { value: 'fri', label: 'Fri' }, { value: 'sat', label: 'Sat' }, { value: 'sun', label: 'Sun' }
 ];
-
-const EMPTY_CHATBOT_FORM = {
-  name: '',
-  deviceId: '',
-  knowledgeBaseId: '',
-  enabled: true,
-  enableTyping: true,
-  triggerType: 'all',
-  keywordsText: '',
-  historyCount: 0,
-  scheduleType: 'always',
-  days: [],
-  startTime: '09:00',
-  endTime: '17:00',
-  systemPrompt: '',
-  fallbackMessage: ''
-};
-
-const EMPTY_KNOWLEDGE_FORM = {
-  name: '',
-  items: [{ id: 'item_initial', title: '', content: '' }]
-};
-
 const DEFAULT_TIMEZONE = 'Asia/Jakarta';
+const TABS = [
+  { id: 'instructions', label: 'Instructions', icon: <BsChatLeftText /> },
+  { id: 'knowledge', label: 'Knowledge', icon: <BsBook /> },
+  { id: 'tools', label: 'Tools', icon: <BsTools /> },
+  { id: 'handoff', label: 'Handoff', icon: <BsPersonRaisedHand /> },
+  { id: 'schedule', label: 'Schedule', icon: <BsClock /> }
+];
+const TOOL_HELP = {
+  get_customer: 'Name, tags, notes, pipeline stage and 24-hour window of the customer.',
+  search_knowledge: 'Searches the selected knowledge for more entries.',
+  search_quick_replies: "Reads the team's quick replies.",
+  set_pipeline_stage: 'Moves the customer to a pipeline stage during the chat.',
+  add_tag: 'Adds a tag to the customer.',
+  add_note: 'Writes an internal note for the team.',
+  handoff_to_human: 'Hands the chat to a person and pauses the AI.',
+  send_template: 'WhatsApp only. Always needs an admin\'s approval.'
+};
+const DEFAULT_TOOLS = ['get_customer', 'search_knowledge', 'search_quick_replies', 'set_pipeline_stage', 'add_tag', 'add_note', 'handoff_to_human'];
+const DEFAULT_RULES = { human_request: true, angry: true, payment_issue: true, no_answer_twice: true, tool_failure: true, step_limit: true, window_closed: true };
+
+function emptyForm(deviceId = '') {
+  return {
+    id: null,
+    name: '',
+    deviceId,
+    enabled: true,
+    enableTyping: true,
+    systemPrompt: '',
+    fallbackMessage: '',
+    historyCount: 10,
+    maxReplyChars: 1000,
+    collectionIds: [],
+    knowledgeBaseId: '',
+    knowledgeItems: [],
+    builtinTools: [...DEFAULT_TOOLS],
+    connectionsMode: 'all',
+    connectionIds: [],
+    handoffEnabled: true,
+    handoffRules: { ...DEFAULT_RULES },
+    handoffKeywords: '',
+    handoffMessage: '',
+    pauseHours: 12,
+    triggerType: 'all',
+    keywordsText: '',
+    scheduleType: 'always',
+    days: [],
+    startTime: '09:00',
+    endTime: '17:00',
+    legacy: false
+  };
+}
+
+function formFromAgent(agent) {
+  const legacyCollection = agent.knowledgeBaseId ? `kc_${agent.knowledgeBaseId}` : null;
+  const collectionIds = Array.from(new Set([...(agent.collectionIds || []), ...(legacyCollection ? [legacyCollection] : [])]));
+  return {
+    ...emptyForm(agent.deviceId),
+    id: agent.id,
+    name: agent.name || '',
+    enabled: agent.enabled !== false,
+    enableTyping: agent.enableTyping !== false,
+    systemPrompt: agent.systemPrompt || '',
+    fallbackMessage: agent.fallbackMessage || '',
+    historyCount: Number(agent.historyCount) || 0,
+    maxReplyChars: agent.maxReplyChars || 1000,
+    collectionIds,
+    knowledgeBaseId: agent.knowledgeBaseId || '',
+    knowledgeItems: agent.knowledgeItems || [],
+    builtinTools: agent.tools?.builtin || [...DEFAULT_TOOLS],
+    connectionsMode: agent.tools?.connections === 'all' ? 'all' : 'selected',
+    connectionIds: Array.isArray(agent.tools?.connections) ? agent.tools.connections : [],
+    handoffEnabled: agent.handoffRules?.enabled !== false,
+    handoffRules: { ...DEFAULT_RULES, ...(agent.handoffRules?.rules || {}) },
+    handoffKeywords: (agent.handoffRules?.keywords || []).join(', '),
+    handoffMessage: agent.handoffRules?.message || '',
+    pauseHours: agent.handoffRules?.pauseHours ?? 12,
+    triggerType: agent.triggerType || 'all',
+    keywordsText: (agent.keywords || []).join(', '),
+    scheduleType: agent.scheduleType || 'always',
+    days: agent.days || [],
+    startTime: agent.startTime || '09:00',
+    endTime: agent.endTime || '17:00',
+    legacy: Boolean(agent.legacy)
+  };
+}
 
 const AiChatbotPage = ({ devices, isMobile, toggleSidebar }) => {
-  const [activeTab, setActiveTab] = useState('chatbots');
-  const [chatbots, setChatbots] = useState([]);
-  const [knowledgeBases, setKnowledgeBases] = useState([]);
-  const [loadingChatbots, setLoadingChatbots] = useState(false);
-  const [loadingKnowledge, setLoadingKnowledge] = useState(false);
-  const [savingChatbot, setSavingChatbot] = useState(false);
-  const [savingKnowledge, setSavingKnowledge] = useState(false);
-  const [showChatbotForm, setShowChatbotForm] = useState(false);
-  const [showKnowledgeForm, setShowKnowledgeForm] = useState(false);
-  const [editingChatbotId, setEditingChatbotId] = useState(null);
-  const [editingKnowledgeId, setEditingKnowledgeId] = useState(null);
-  const [chatbotForm, setChatbotForm] = useState(EMPTY_CHATBOT_FORM);
-  const [knowledgeForm, setKnowledgeForm] = useState(EMPTY_KNOWLEDGE_FORM);
+  const admin = isAdmin();
+  const [agents, setAgents] = useState([]);
+  const [collections, setCollections] = useState([]);
+  const [connections, setConnections] = useState([]);
+  const [meta, setMeta] = useState({ builtinTools: [], handoffRules: [], defaultHandoffMessage: '' });
   const [timezone, setTimezone] = useState(DEFAULT_TIMEZONE);
-  const [modal, setModal] = useState({ isOpen: false, type: 'alert', title: '', message: '', onConfirm: null });
-
-  const connectedDevices = useMemo(() => devices.filter((device) => device.status === 'connected'), [devices]);
-  const hasConfiguredDevices = devices.length > 0;
-
-  const closeModal = () => setModal((prev) => ({ ...prev, isOpen: false }));
-
-  const fetchChatbots = async () => {
-    try {
-      setLoadingChatbots(true);
-      const res = await api.get('/ai-chatbots');
-      setChatbots(Array.isArray(res.data) ? res.data : []);
-    } catch (error) {
-      console.error('Error loading AI chatbots:', error);
-      setModal({ isOpen: true, type: 'danger', title: 'Load failed', message: 'Failed to load AI chatbot rules.', onConfirm: closeModal });
-    } finally {
-      setLoadingChatbots(false);
-    }
-  };
-
-  const fetchKnowledgeBases = async () => {
-    try {
-      setLoadingKnowledge(true);
-      const res = await api.get('/ai-knowledge-bases');
-      setKnowledgeBases(Array.isArray(res.data) ? res.data : []);
-    } catch (error) {
-      console.error('Error loading AI knowledge bases:', error);
-      setModal({ isOpen: true, type: 'danger', title: 'Load failed', message: 'Failed to load AI knowledge bases.', onConfirm: closeModal });
-    } finally {
-      setLoadingKnowledge(false);
-    }
-  };
+  const [aiConfigured, setAiConfigured] = useState(true);
+  const [loading, setLoading] = useState(true);
+  const [form, setForm] = useState(null);
+  const [tab, setTab] = useState('instructions');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [modal, setModal] = useState({ isOpen: false });
 
   useEffect(() => {
-    fetchChatbots();
-    fetchKnowledgeBases();
-
-    api.get('/ai-settings/public')
-      .then((res) => setTimezone(res.data?.timezone || DEFAULT_TIMEZONE))
-      .catch((error) => console.error('Error fetching timezone setting:', error));
-  }, []);
-
-  useEffect(() => {
-    if (!chatbotForm.deviceId && devices.length === 1) {
-      setChatbotForm((prev) => ({ ...prev, deviceId: devices[0].id }));
-    }
-  }, [devices, chatbotForm.deviceId]);
-
-  const resetChatbotForm = () => {
-    setEditingChatbotId(null);
-    setShowChatbotForm(false);
-    setChatbotForm({
-      ...EMPTY_CHATBOT_FORM,
-      deviceId: devices.length === 1 ? devices[0].id : ''
+    let cancelled = false;
+    Promise.all([
+      api.get('/ai-chatbots'),
+      api.get('/knowledge/collections'),
+      api.get('/agent-runs/meta'),
+      api.get('/ai-settings/public'),
+      admin ? api.get('/mcp/servers').catch(() => ({ data: [] })) : Promise.resolve({ data: [] })
+    ]).then(([agentsRes, collectionsRes, metaRes, settingsRes, connectionsRes]) => {
+      if (cancelled) return;
+      const list = Array.isArray(agentsRes.data) ? agentsRes.data : [];
+      setAgents(list);
+      setCollections(Array.isArray(collectionsRes.data) ? collectionsRes.data : []);
+      setMeta(metaRes.data || {});
+      setTimezone(settingsRes.data?.timezone || DEFAULT_TIMEZONE);
+      setAiConfigured(settingsRes.data?.configured !== false);
+      setConnections(Array.isArray(connectionsRes.data) ? connectionsRes.data : []);
+      if (list[0]) setForm(formFromAgent(list[0]));
+    }).catch(() => {
+      if (!cancelled) setError('Could not load AI agents.');
+    }).finally(() => {
+      if (!cancelled) setLoading(false);
     });
+    return () => { cancelled = true; };
+  }, [admin]);
+
+  const deviceName = (id) => devices.find((d) => d.id === id)?.name || 'Unknown number';
+  const set = (patch) => setForm((prev) => ({ ...prev, ...patch }));
+  const toggleIn = (key, value) => setForm((prev) => ({
+    ...prev,
+    [key]: prev[key].includes(value) ? prev[key].filter((v) => v !== value) : [...prev[key], value]
+  }));
+  const selectedDevice = useMemo(() => devices.find((d) => d.id === form?.deviceId) || null, [devices, form?.deviceId]);
+  const isWhatsApp = !selectedDevice || (selectedDevice.channel || 'whatsapp') === 'whatsapp';
+
+  const startNew = () => {
+    setError('');
+    setTab('instructions');
+    setForm(emptyForm(devices.length === 1 ? devices[0].id : ''));
   };
 
-  const resetKnowledgeForm = () => {
-    setEditingKnowledgeId(null);
-    setShowKnowledgeForm(false);
-    setKnowledgeForm({
-      ...EMPTY_KNOWLEDGE_FORM,
-      items: [{ id: `item_${Date.now()}`, title: '', content: '' }]
-    });
-  };
-
-  const openCreateChatbotForm = () => {
-    setEditingChatbotId(null);
-    setShowChatbotForm(true);
-    setChatbotForm({
-      ...EMPTY_CHATBOT_FORM,
-      deviceId: devices.length === 1 ? devices[0].id : '',
-      knowledgeBaseId: knowledgeBases[0]?.id || ''
-    });
-  };
-
-  const openEditChatbotForm = (chatbot) => {
-    setEditingChatbotId(chatbot.id);
-    setShowChatbotForm(true);
-    setChatbotForm({
-      name: chatbot.name || '',
-      deviceId: chatbot.deviceId || '',
-      knowledgeBaseId: chatbot.knowledgeBaseId || '',
-      enabled: chatbot.enabled !== false,
-      enableTyping: chatbot.enableTyping !== false,
-      triggerType: chatbot.triggerType || 'all',
-      keywordsText: Array.isArray(chatbot.keywords) ? chatbot.keywords.join(', ') : '',
-      historyCount: Number(chatbot.historyCount) || 0,
-      scheduleType: chatbot.scheduleType || 'always',
-      days: Array.isArray(chatbot.days) ? chatbot.days : [],
-      startTime: chatbot.startTime || '09:00',
-      endTime: chatbot.endTime || '17:00',
-      systemPrompt: chatbot.systemPrompt || '',
-      fallbackMessage: chatbot.fallbackMessage || ''
-    });
-  };
-
-  const openCreateKnowledgeForm = () => {
-    setEditingKnowledgeId(null);
-    setShowKnowledgeForm(true);
-    setKnowledgeForm({
-      ...EMPTY_KNOWLEDGE_FORM,
-      items: [{ id: `item_${Date.now()}`, title: '', content: '' }]
-    });
-  };
-
-  const openEditKnowledgeForm = (knowledgeBase) => {
-    setEditingKnowledgeId(knowledgeBase.id);
-    setShowKnowledgeForm(true);
-    setKnowledgeForm({
-      name: knowledgeBase.name || '',
-      items: Array.isArray(knowledgeBase.items) && knowledgeBase.items.length > 0
-        ? knowledgeBase.items.map((item, index) => ({
-            id: item.id || `item_${index}`,
-            title: item.title || '',
-            content: item.content || ''
-          }))
-        : [{ id: `item_${Date.now()}`, title: '', content: '' }]
-    });
-  };
-
-  const submitChatbotForm = async (event) => {
+  const save = async (event) => {
     event.preventDefault();
-
+    if (!form) return;
+    setError('');
+    const legacyCollection = form.knowledgeBaseId ? `kc_${form.knowledgeBaseId}` : null;
+    const legacyMirrored = legacyCollection && collections.some((c) => c.id === legacyCollection);
+    const collectionIds = form.collectionIds.filter((id) => collections.some((c) => c.id === id));
     const payload = {
-      name: chatbotForm.name,
-      deviceId: chatbotForm.deviceId,
-      knowledgeBaseId: chatbotForm.knowledgeBaseId,
-      enabled: chatbotForm.enabled,
-      enableTyping: chatbotForm.enableTyping,
-      triggerType: chatbotForm.triggerType,
-      keywords: chatbotForm.keywordsText.split(',').map((keyword) => keyword.trim()).filter(Boolean),
-      historyCount: chatbotForm.historyCount,
-      scheduleType: chatbotForm.scheduleType,
-      days: chatbotForm.days,
-      startTime: chatbotForm.startTime,
-      endTime: chatbotForm.endTime,
-      systemPrompt: chatbotForm.systemPrompt,
-      fallbackMessage: chatbotForm.fallbackMessage
+      name: form.name,
+      deviceId: form.deviceId,
+      enabled: form.enabled,
+      enableTyping: form.enableTyping,
+      systemPrompt: form.systemPrompt,
+      fallbackMessage: form.fallbackMessage,
+      historyCount: form.historyCount,
+      maxReplyChars: Number(form.maxReplyChars) || 1000,
+      // The old knowledge base lives on as collection kc_<id>; keep the link only if it is not mirrored.
+      knowledgeBaseId: legacyMirrored ? '' : form.knowledgeBaseId,
+      knowledgeItems: form.knowledgeItems,
+      collectionIds,
+      tools: { builtin: form.builtinTools, connections: form.connectionsMode === 'all' ? 'all' : form.connectionIds },
+      handoffRules: {
+        enabled: form.handoffEnabled,
+        rules: form.handoffRules,
+        keywords: form.handoffKeywords.split(',').map((k) => k.trim()).filter(Boolean),
+        message: form.handoffMessage || meta.defaultHandoffMessage || '',
+        pauseHours: Number(form.pauseHours)
+      },
+      triggerType: form.triggerType,
+      keywords: form.keywordsText.split(',').map((k) => k.trim()).filter(Boolean),
+      scheduleType: form.scheduleType,
+      days: form.days,
+      startTime: form.startTime,
+      endTime: form.endTime
     };
-
+    if (!payload.deviceId) { setError('Choose the number this agent answers on.'); setTab('instructions'); return; }
+    if (!collectionIds.length && !payload.knowledgeBaseId && !(payload.knowledgeItems || []).length) {
+      setError('Choose at least one knowledge collection.');
+      setTab('knowledge');
+      return;
+    }
+    setSaving(true);
     try {
-      setSavingChatbot(true);
-      let res;
-      if (editingChatbotId) {
-        res = await api.put(`/ai-chatbots/${editingChatbotId}`, payload);
-        setChatbots((prev) => [res.data, ...prev.filter((item) => item.id !== editingChatbotId)]);
-      } else {
-        res = await api.post('/ai-chatbots', payload);
-        setChatbots((prev) => [res.data, ...prev.filter((item) => item.id !== res.data.id)]);
-      }
-      resetChatbotForm();
-    } catch (error) {
-      setModal({ isOpen: true, type: 'danger', title: 'Save failed', message: error.response?.data?.error || 'Failed to save AI chatbot.', onConfirm: closeModal });
+      const res = form.id ? await api.put(`/ai-chatbots/${form.id}`, payload) : await api.post('/ai-chatbots', payload);
+      setAgents((prev) => [res.data, ...prev.filter((a) => a.id !== res.data.id)]);
+      setForm(formFromAgent(res.data));
+    } catch (err) {
+      setError(err.response?.data?.error || 'Could not save the agent.');
     } finally {
-      setSavingChatbot(false);
+      setSaving(false);
     }
   };
 
-  const submitKnowledgeForm = async (event) => {
-    event.preventDefault();
-
-    const payload = {
-      name: knowledgeForm.name,
-      items: knowledgeForm.items.map((item) => ({ id: item.id, title: item.title, content: item.content }))
-    };
-
-    try {
-      setSavingKnowledge(true);
-      let res;
-      if (editingKnowledgeId) {
-        res = await api.put(`/ai-knowledge-bases/${editingKnowledgeId}`, payload);
-        setKnowledgeBases((prev) => [res.data, ...prev.filter((item) => item.id !== editingKnowledgeId)]);
-      } else {
-        res = await api.post('/ai-knowledge-bases', payload);
-        setKnowledgeBases((prev) => [res.data, ...prev.filter((item) => item.id !== res.data.id)]);
-      }
-      resetKnowledgeForm();
-    } catch (error) {
-      setModal({ isOpen: true, type: 'danger', title: 'Save failed', message: error.response?.data?.error || 'Failed to save knowledge base.', onConfirm: closeModal });
-    } finally {
-      setSavingKnowledge(false);
-    }
-  };
-
-  const handleDeleteChatbot = (chatbot) => {
+  const remove = () => {
+    if (!form?.id) return;
     setModal({
       isOpen: true,
       type: 'danger',
-      title: 'Delete AI chatbot',
-      message: `Delete chatbot "${chatbot.name}"?`,
+      title: 'Delete agent',
+      message: `Delete "${form.name || 'this agent'}"? Its run history stays in the inbox.`,
       onConfirm: async () => {
-        closeModal();
+        setModal({ isOpen: false });
         try {
-          await api.delete(`/ai-chatbots/${chatbot.id}`);
-          setChatbots((prev) => prev.filter((item) => item.id !== chatbot.id));
-        } catch (error) {
-          setModal({ isOpen: true, type: 'danger', title: 'Delete failed', message: error.response?.data?.error || 'Failed to delete AI chatbot.', onConfirm: closeModal });
+          await api.delete(`/ai-chatbots/${form.id}`);
+          const rest = agents.filter((a) => a.id !== form.id);
+          setAgents(rest);
+          setForm(rest[0] ? formFromAgent(rest[0]) : null);
+        } catch (err) {
+          setError(err.response?.data?.error || 'Could not delete the agent.');
         }
-      }
+      },
+      onCancel: () => setModal({ isOpen: false })
     });
   };
 
-  const handleDeleteKnowledge = (knowledgeBase) => {
-    setModal({
-      isOpen: true,
-      type: 'danger',
-      title: 'Delete knowledge base',
-      message: `Delete knowledge base "${knowledgeBase.name}"?`,
-      onConfirm: async () => {
-        closeModal();
-        try {
-          await api.delete(`/ai-knowledge-bases/${knowledgeBase.id}`);
-          setKnowledgeBases((prev) => prev.filter((item) => item.id !== knowledgeBase.id));
-        } catch (error) {
-          setModal({ isOpen: true, type: 'danger', title: 'Delete failed', message: error.response?.data?.error || 'Failed to delete knowledge base.', onConfirm: closeModal });
-        }
-      }
-    });
-  };
-
-  const handleToggleChatbot = async (chatbot) => {
-    try {
-      const res = await api.put(`/ai-chatbots/${chatbot.id}`, {
-        ...chatbot,
-        enabled: !chatbot.enabled,
-        knowledgeBaseId: chatbot.knowledgeBaseId || ''
-      });
-      setChatbots((prev) => [res.data, ...prev.filter((item) => item.id !== chatbot.id)]);
-    } catch (error) {
-      setModal({ isOpen: true, type: 'danger', title: 'Update failed', message: error.response?.data?.error || 'Failed to update chatbot status.', onConfirm: closeModal });
-    }
-  };
-
-  const toggleDay = (dayValue) => {
-    setChatbotForm((prev) => ({
-      ...prev,
-      days: prev.days.includes(dayValue)
-        ? prev.days.filter((day) => day !== dayValue)
-        : [...prev.days, dayValue]
-    }));
-  };
-
-  const addKnowledgeItem = () => {
-    setKnowledgeForm((prev) => ({
-      ...prev,
-      items: [...prev.items, { id: `item_${Date.now()}_${prev.items.length}`, title: '', content: '' }]
-    }));
-  };
-
-  const updateKnowledgeItem = (itemId, field, value) => {
-    setKnowledgeForm((prev) => ({
-      ...prev,
-      items: prev.items.map((item) => item.id === itemId ? { ...item, [field]: value } : item)
-    }));
-  };
-
-  const removeKnowledgeItem = (itemId) => {
-    setKnowledgeForm((prev) => ({
-      ...prev,
-      items: prev.items.length === 1 ? prev.items : prev.items.filter((item) => item.id !== itemId)
-    }));
-  };
-
-  const getDeviceName = (deviceId) => devices.find((device) => device.id === deviceId)?.name || deviceId;
-  const getKnowledgeBaseName = (knowledgeBaseId) => knowledgeBases.find((item) => item.id === knowledgeBaseId)?.name || 'Legacy knowledge';
-
-  const formatSchedule = (chatbot) => {
-    if (chatbot.scheduleType === 'always') return 'Always active';
-    if (chatbot.scheduleType === 'time') return `${chatbot.startTime} - ${chatbot.endTime} (${timezone})`;
-    if (chatbot.scheduleType === 'days') return `Days: ${(chatbot.days || []).join(', ')}`;
-    return `${(chatbot.days || []).join(', ')} • ${chatbot.startTime} - ${chatbot.endTime} (${timezone})`;
-  };
-
-  const formatHistory = (chatbot) => {
-    const count = Number(chatbot.historyCount) || 0;
-    if (count === 5) return 'Context: 5 last chats';
-    if (count === 10) return 'Context: 10 last chats';
-    return 'Context: none';
-  };
-
-  return (
-    <div style={styles.container}>
-      <div className="page-header">
-        <div style={{ display: 'flex', alignItems: 'center' }}>
-          {isMobile && (
-            <button className="mobile-header-btn" onClick={toggleSidebar} style={{ marginRight: '1rem' }}>
-              <BsList size={28} />
-            </button>
-          )}
-          <div>
-            <h1 className="page-title">AI chatbot</h1>
-            <p className="page-subtitle">Manage AI chatbots and knowledge bases separately, then connect each chatbot to the selected knowledge base</p>
-            <p className="text-muted" style={{ margin: '0.35rem 0 0', fontSize: '0.8125rem' }}>Schedule timezone: {timezone}</p>
-          </div>
+  const renderInstructions = () => (
+    <>
+      <div className="ag-grid">
+        <div className="input-group">
+          <label className="input-label" htmlFor="ag-name">Agent name</label>
+          <input id="ag-name" className="input-field" value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder="CS Toko" />
+        </div>
+        <div className="input-group">
+          <label className="input-label" htmlFor="ag-device">Number or channel</label>
+          <select id="ag-device" className="input-field" value={form.deviceId} onChange={(e) => set({ deviceId: e.target.value })}>
+            <option value="">Choose a channel</option>
+            {devices.map((d) => <option key={d.id} value={d.id}>{d.name}{d.status === 'connected' ? '' : ' (offline)'}</option>)}
+          </select>
         </div>
       </div>
-
-      <div style={styles.content}>
-        <div className="tabs" role="tablist" aria-label="AI chatbot sections">
-          <button type="button" role="tab" className="tab" aria-selected={activeTab === 'chatbots'} onClick={() => setActiveTab('chatbots')}>
-            <BsRobot /> Chatbots
-          </button>
-          <button type="button" role="tab" className="tab" aria-selected={activeTab === 'knowledge'} onClick={() => setActiveTab('knowledge')}>
-            <BsBook /> Knowledge base
-          </button>
+      <div className="input-group">
+        <label className="input-label" htmlFor="ag-prompt">Instructions</label>
+        <textarea id="ag-prompt" className="input-field" rows={7} value={form.systemPrompt} onChange={(e) => set({ systemPrompt: e.target.value })}
+          placeholder="Kamu CS toko kami. Jawab singkat dan ramah, panggil pelanggan 'kak'. Kalau pelanggan menanyakan status pesanan, cek di Scalev." />
+        <small className="ag-help">Persona, tone and business rules. The agent always answers from knowledge and tools only, never invents prices or stock, and stays on your business.</small>
+      </div>
+      <div className="ag-grid">
+        <div className="input-group">
+          <label className="input-label" htmlFor="ag-history">Conversation memory</label>
+          <select id="ag-history" className="input-field" value={form.historyCount} onChange={(e) => set({ historyCount: Number(e.target.value) })}>
+            <option value={0}>Last 6 messages (default)</option>
+            <option value={5}>Last 5 messages</option>
+            <option value={10}>Last 10 messages</option>
+          </select>
         </div>
+        <div className="input-group">
+          <label className="input-label" htmlFor="ag-max">Longest reply (characters)</label>
+          <input id="ag-max" type="number" min={200} max={4000} step={50} className="input-field" value={form.maxReplyChars} onChange={(e) => set({ maxReplyChars: e.target.value })} />
+        </div>
+      </div>
+      <div className="input-group">
+        <label className="input-label" htmlFor="ag-fallback">Fallback message</label>
+        <input id="ag-fallback" className="input-field" value={form.fallbackMessage} onChange={(e) => set({ fallbackMessage: e.target.value })} placeholder="Maaf kak, sebentar ya, tim kami akan membalas." />
+        <small className="ag-help">Sent when the AI fails or returns nothing. Leave empty to stay silent.</small>
+      </div>
+      <label className="ag-check">
+        <input type="checkbox" checked={form.enabled} onChange={(e) => set({ enabled: e.target.checked })} />
+        <span className="ag-check__text">Agent is active<small>Paused agents never reply.</small></span>
+      </label>
+      <label className="ag-check">
+        <input type="checkbox" checked={form.enableTyping} onChange={(e) => set({ enableTyping: e.target.checked })} />
+        <span className="ag-check__text">Show "typing…" and mark messages read while the AI works</span>
+      </label>
+    </>
+  );
 
-        {activeTab === 'chatbots' ? (
-          <div style={{ ...styles.layout, gridTemplateColumns: isMobile ? '1fr' : '1.3fr 1fr' }}>
-            <div className="card">
-              <div style={styles.cardHeader}>
-                <div style={styles.cardHeaderText}>
-                  <h3 style={styles.cardTitle}><BsRobot color="var(--brand-primary)" /> Chatbots</h3>
-                  <p className="text-muted" style={{ margin: '0.5rem 0 0 0', fontSize: '0.875rem' }}>
-                    Each chatbot selects one knowledge base, device, trigger, schedule, and typing behavior.
-                  </p>
-                </div>
-                <button type="button" className="btn btn-primary btn-sm" onClick={openCreateChatbotForm} disabled={!hasConfiguredDevices || knowledgeBases.length === 0}>
-                  <BsPlusLg /> Add chatbot
-                </button>
-              </div>
+  const renderKnowledge = () => (
+    <>
+      <p className="ag-help" style={{ marginBottom: 12 }}>
+        For every message the agent searches these collections and gets only the most relevant entries. Manage entries and import files in <Link to="/knowledge">Knowledge</Link>.
+      </p>
+      {collections.length === 0 && <div className="ai-note ai-note--info">No knowledge yet. Create a collection or import a catalog in Knowledge first.</div>}
+      {collections.map((c) => (
+        <label key={c.id} className="ag-check">
+          <input type="checkbox" checked={form.collectionIds.includes(c.id)} onChange={() => toggleIn('collectionIds', c.id)} />
+          <span className="ag-check__text">{c.name}<small>{c.entryCount} active {c.entryCount === 1 ? 'entry' : 'entries'}{c.legacyKbId ? ' · from the old knowledge base' : ''}</small></span>
+        </label>
+      ))}
+      {!form.knowledgeBaseId && form.knowledgeItems?.length > 0 && (
+        <div className="ai-note ai-note--warm">This agent still has {form.knowledgeItems.length} inline knowledge item(s) from the old chatbot. They keep working; move them into a collection when you can.</div>
+      )}
+    </>
+  );
 
-              {!hasConfiguredDevices && (
-                <div style={styles.emptyState}>
-                  <BsClockHistory size={40} color="var(--text-muted)" />
-                  <h3 style={{ marginBottom: '0.5rem' }}>No device configured</h3>
-                  <p className="text-muted" style={{ textAlign: 'center' }}>Add a channel in Settings before creating AI chatbots.</p>
-                </div>
-              )}
+  const renderTools = () => (
+    <>
+      <div className="ag-section-title">Built-in CRM tools</div>
+      <div className="ag-tools">
+        {(meta.builtinTools || []).map((tool) => {
+          const unavailable = tool.whatsappOnly && !isWhatsApp;
+          return (
+            <label key={tool.name} className="ag-tool" style={unavailable ? { opacity: 0.6 } : undefined}>
+              <input type="checkbox" checked={form.builtinTools.includes(tool.name)} disabled={unavailable} onChange={() => toggleIn('builtinTools', tool.name)} />
+              <span className="ag-tool__name">{tool.label}<small>{TOOL_HELP[tool.name] || ''}</small></span>
+              {tool.approval && <span className="ag-badge ag-badge--warm">Needs approval</span>}
+              {tool.write && !tool.approval && <span className="ag-badge">Changes CRM data</span>}
+            </label>
+          );
+        })}
+      </div>
+      <div className="ag-section-title">Connections</div>
+      <p className="ag-help" style={{ marginBottom: 8 }}>
+        Tools from connected systems (MCP, RajaOngkir). Each tool's own setting (off, automatic, needs approval) is managed in {admin ? <Link to="/connections">Connections</Link> : 'Connections'}.
+      </p>
+      <div className="seg" role="group" aria-label="Which connections">
+        <button type="button" className="seg-btn" aria-pressed={form.connectionsMode === 'all'} onClick={() => set({ connectionsMode: 'all' })}>All connections</button>
+        <button type="button" className="seg-btn" aria-pressed={form.connectionsMode === 'selected'} onClick={() => set({ connectionsMode: 'selected' })}>Only selected</button>
+      </div>
+      {form.connectionsMode === 'selected' && (
+        <div className="ag-tools" style={{ marginTop: 8 }}>
+          {connections.length === 0 && <div className="ag-help">No connections yet.</div>}
+          {connections.map((c) => (
+            <label key={c.id} className="ag-tool">
+              <input type="checkbox" checked={form.connectionIds.includes(c.id)} onChange={() => toggleIn('connectionIds', c.id)} />
+              <span className="ag-tool__name">{c.name}<small>{(c.tools || []).filter((t) => t.policy !== 'off').length} of {(c.tools || []).length} tools on</small></span>
+              <span className={`ag-badge${c.status === 'ok' ? ' ag-badge--on' : c.status === 'needs_auth' || c.status === 'error' ? ' ag-badge--warm' : ''}`}>{c.status === 'ok' ? 'Connected' : c.status === 'needs_auth' ? 'Sign in needed' : c.status === 'error' ? 'Error' : 'Not tested'}</span>
+            </label>
+          ))}
+        </div>
+      )}
+    </>
+  );
 
-              {hasConfiguredDevices && knowledgeBases.length === 0 && !loadingKnowledge && (
-                <div style={styles.infoBanner}>
-                  Create a knowledge base first in the `Knowledge base` tab so chatbots can select which knowledge to use.
-                </div>
-              )}
+  const renderHandoff = () => (
+    <>
+      <label className="ag-check">
+        <input type="checkbox" checked={form.handoffEnabled} onChange={(e) => set({ handoffEnabled: e.target.checked })} />
+        <span className="ag-check__text">Hand chats to the team automatically<small>The AI pauses, the chat shows the reason in the inbox and in "Needs a reply".</small></span>
+      </label>
+      <div className="ag-section-title">Hand off when</div>
+      {(meta.handoffRules || []).map((rule) => (
+        <label key={rule.key} className="ag-check">
+          <input type="checkbox" disabled={!form.handoffEnabled} checked={Boolean(form.handoffRules[rule.key])} onChange={(e) => set({ handoffRules: { ...form.handoffRules, [rule.key]: e.target.checked } })} />
+          <span className="ag-check__text">{rule.label}</span>
+        </label>
+      ))}
+      <div className="input-group" style={{ marginTop: 12 }}>
+        <label className="input-label" htmlFor="ag-hk">Extra hand-off words</label>
+        <input id="ag-hk" className="input-field" disabled={!form.handoffEnabled} value={form.handoffKeywords} onChange={(e) => set({ handoffKeywords: e.target.value })} placeholder="grosir, kerja sama, reseller" />
+        <small className="ag-help">Separate with commas. A message containing one goes straight to the team.</small>
+      </div>
+      <div className="input-group">
+        <label className="input-label" htmlFor="ag-hm">Message to the customer</label>
+        <textarea id="ag-hm" className="input-field" rows={2} disabled={!form.handoffEnabled} value={form.handoffMessage} onChange={(e) => set({ handoffMessage: e.target.value })} placeholder={meta.defaultHandoffMessage} />
+      </div>
+      <div className="input-group">
+        <label className="input-label" htmlFor="ag-ph">Keep the AI paused for</label>
+        <select id="ag-ph" className="input-field" value={form.pauseHours} onChange={(e) => set({ pauseHours: Number(e.target.value) })}>
+          <option value={4}>4 hours</option>
+          <option value={12}>12 hours</option>
+          <option value={24}>24 hours</option>
+          <option value={0}>Until someone resumes it</option>
+        </select>
+      </div>
+    </>
+  );
 
-              {hasConfiguredDevices && connectedDevices.length === 0 && (
-                <div style={styles.infoBanner}>
-                  AI chatbots can be configured now, but they only run while the selected device is connected.
-                </div>
-              )}
-
-              {loadingChatbots && (
-                <div style={styles.emptyState}>
-                  <div className="spinner" style={styles.spinner}></div>
-                  <p className="text-muted">Loading AI chatbot rules...</p>
-                </div>
-              )}
-
-              {!loadingChatbots && hasConfiguredDevices && chatbots.length === 0 && (
-                <div style={styles.emptyState}>
-                  <BsRobot size={40} color="var(--brand-primary)" />
-                  <h3 style={{ marginBottom: '0.5rem' }}>No chatbot yet</h3>
-                  <p className="text-muted" style={{ textAlign: 'center' }}>Create your first AI chatbot after preparing the knowledge base.</p>
-                </div>
-              )}
-
-              <div style={styles.ruleList}>
-                {chatbots.map((chatbot) => (
-                  <div key={chatbot.id} style={{ ...styles.ruleCard, opacity: chatbot.enabled ? 1 : 0.7 }}>
-                    <div style={styles.ruleHeader}>
-                      <div>
-                        <h4 style={{ margin: 0 }}>{chatbot.name}</h4>
-                        <div style={styles.ruleMeta}>Device: {getDeviceName(chatbot.deviceId)}</div>
-                      </div>
-                      <label style={styles.toggleRow}>
-                        <input type="checkbox" checked={chatbot.enabled !== false} onChange={() => handleToggleChatbot(chatbot)} />
-                        <span>{chatbot.enabled !== false ? 'Active' : 'Paused'}</span>
-                      </label>
-                    </div>
-
-                    <div style={styles.badgeRow}>
-                      <span style={styles.badge}>{chatbot.triggerType === 'keyword' ? 'Keyword trigger' : 'Every message'}</span>
-                      <span style={styles.badge}>{formatSchedule(chatbot)}</span>
-                      <span style={styles.badge}>{chatbot.enableTyping !== false ? 'Typing on' : 'Typing off'}</span>
-                      <span style={styles.badge}>{formatHistory(chatbot)}</span>
-                      <span style={styles.badge}>Knowledge: {getKnowledgeBaseName(chatbot.knowledgeBaseId)}</span>
-                    </div>
-
-                    {chatbot.triggerType === 'keyword' && chatbot.keywords?.length > 0 && (
-                      <div style={styles.keywordRow}>
-                        {chatbot.keywords.map((keyword) => (
-                          <span key={keyword} style={styles.keywordChip}>{keyword}</span>
-                        ))}
-                      </div>
-                    )}
-
-                    {chatbot.systemPrompt ? <div style={styles.replyPreview}>{chatbot.systemPrompt}</div> : null}
-
-                    <div style={styles.ruleActions}>
-                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => openEditChatbotForm(chatbot)}>
-                        <BsPencilSquare /> Edit
-                      </button>
-                      <button type="button" className="btn btn-danger-ghost btn-sm" onClick={() => handleDeleteChatbot(chatbot)}>
-                        <BsTrash /> Delete
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="card">
-              <h3 style={styles.cardTitle}>{editingChatbotId ? 'Edit AI chatbot' : 'Chatbot builder'}</h3>
-              {!showChatbotForm ? (
-                <div style={styles.builderEmpty}>
-                  <p className="text-muted" style={{ textAlign: 'center' }}>
-                    Create a chatbot, then choose a knowledge base that has already been created in the `Knowledge base` tab.
-                  </p>
-                </div>
-              ) : (
-                <form onSubmit={submitChatbotForm}>
-                  <div className="input-group">
-                    <label className="input-label">Chatbot name</label>
-                    <input className="input-field" value={chatbotForm.name} onChange={(e) => setChatbotForm((prev) => ({ ...prev, name: e.target.value }))} />
-                  </div>
-
-                  <div className="input-group">
-                    <label className="input-label">Device session</label>
-                    <select className="input-field" value={chatbotForm.deviceId} onChange={(e) => setChatbotForm((prev) => ({ ...prev, deviceId: e.target.value }))}>
-                      <option value="">Select a device</option>
-                      {devices.map((device) => (
-                        <option key={device.id} value={device.id}>{device.name} {device.status === 'connected' ? '' : '(offline)'}</option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="input-group">
-                    <label className="input-label">Knowledge base</label>
-                    <select className="input-field" value={chatbotForm.knowledgeBaseId} onChange={(e) => setChatbotForm((prev) => ({ ...prev, knowledgeBaseId: e.target.value }))}>
-                      <option value="">Select a knowledge base</option>
-                      {knowledgeBases.map((knowledgeBase) => (
-                        <option key={knowledgeBase.id} value={knowledgeBase.id}>{knowledgeBase.name}</option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="input-group">
-                    <label className="input-label">Chat context memory</label>
-                    <select className="input-field" value={chatbotForm.historyCount} onChange={(e) => setChatbotForm((prev) => ({ ...prev, historyCount: Number(e.target.value) }))}>
-                      <option value={0}>Do not remember context</option>
-                      <option value={5}>Remember 5 last chats</option>
-                      <option value={10}>Remember 10 last chats</option>
-                    </select>
-                    <small style={styles.helpText}>Controls how many previous messages from the same chat are sent as AI context before generating the reply.</small>
-                  </div>
-
-                  <div className="input-group">
-                    <label className="input-label">Trigger</label>
-                    <select className="input-field" value={chatbotForm.triggerType} onChange={(e) => setChatbotForm((prev) => ({ ...prev, triggerType: e.target.value }))}>
-                      <option value="all">Reply to every incoming message</option>
-                      <option value="keyword">Reply when keyword appears</option>
-                    </select>
-                  </div>
-
-                  {chatbotForm.triggerType === 'keyword' && (
-                    <div className="input-group">
-                      <label className="input-label">Keywords</label>
-                       <input className="input-field" placeholder="pricing, catalog, membership" value={chatbotForm.keywordsText} onChange={(e) => setChatbotForm((prev) => ({ ...prev, keywordsText: e.target.value }))} />
-                      <small style={styles.helpText}>Separate multiple keywords with commas.</small>
-                    </div>
-                  )}
-
-                  <div className="input-group">
-                    <label className="input-label">Schedule type</label>
-                    <select className="input-field" value={chatbotForm.scheduleType} onChange={(e) => setChatbotForm((prev) => ({ ...prev, scheduleType: e.target.value }))}>
-                      <option value="always">Always active</option>
-                      <option value="time">Time range only</option>
-                      <option value="days">Specific days only</option>
-                      <option value="days_time">Specific days and time</option>
-                    </select>
-                  </div>
-
-                  {(chatbotForm.scheduleType === 'days' || chatbotForm.scheduleType === 'days_time') && (
-                    <div className="input-group">
-                      <label className="input-label">Active days</label>
-                      <div style={styles.daysGrid}>
-                        {DAY_OPTIONS.map((day) => (
-                          <label key={day.value} style={styles.dayOption}>
-                            <input type="checkbox" checked={chatbotForm.days.includes(day.value)} onChange={() => toggleDay(day.value)} />
-                            <span>{day.label}</span>
-                          </label>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {(chatbotForm.scheduleType === 'time' || chatbotForm.scheduleType === 'days_time') && (
-                    <div style={styles.timeGrid}>
-                      <div className="input-group">
-                        <label className="input-label">Start time</label>
-                        <input type="time" className="input-field" value={chatbotForm.startTime} onChange={(e) => setChatbotForm((prev) => ({ ...prev, startTime: e.target.value }))} />
-                      </div>
-                      <div className="input-group">
-                        <label className="input-label">End time</label>
-                        <input type="time" className="input-field" value={chatbotForm.endTime} onChange={(e) => setChatbotForm((prev) => ({ ...prev, endTime: e.target.value }))} />
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="input-group">
-                    <label className="input-label">System prompt</label>
-                    <textarea className="input-field" rows={4} value={chatbotForm.systemPrompt} onChange={(e) => setChatbotForm((prev) => ({ ...prev, systemPrompt: e.target.value }))} placeholder="You are a friendly sales assistant for our WhatsApp customers." style={{ resize: 'vertical' }} />
-                  </div>
-
-                  <div className="input-group">
-                    <label className="input-label">Fallback message</label>
-                    <textarea className="input-field" rows={3} value={chatbotForm.fallbackMessage} onChange={(e) => setChatbotForm((prev) => ({ ...prev, fallbackMessage: e.target.value }))} placeholder="Sorry, I don't have enough information yet. Our admin will follow up shortly." style={{ resize: 'vertical' }} />
-                  </div>
-
-                  <label style={styles.toggleRowForm}>
-                    <input type="checkbox" checked={chatbotForm.enabled} onChange={(e) => setChatbotForm((prev) => ({ ...prev, enabled: e.target.checked }))} />
-                    <span>Enable this chatbot after saving</span>
-                  </label>
-
-                  <label style={styles.toggleRowForm}>
-                    <input type="checkbox" checked={chatbotForm.enableTyping} onChange={(e) => setChatbotForm((prev) => ({ ...prev, enableTyping: e.target.checked }))} />
-                    <span>Show typing indicator before AI reply</span>
-                  </label>
-
-                  <div style={styles.formActions}>
-                    <button type="submit" className="btn btn-primary" disabled={savingChatbot || !hasConfiguredDevices || knowledgeBases.length === 0}>
-                      {savingChatbot ? 'Saving...' : editingChatbotId ? 'Update chatbot' : 'Save chatbot'}
-                    </button>
-                    <button type="button" className="btn btn-secondary" onClick={resetChatbotForm}>Cancel</button>
-                  </div>
-                </form>
-              )}
-            </div>
+  const renderSchedule = () => (
+    <>
+      <div className="ag-grid">
+        <div className="input-group">
+          <label className="input-label" htmlFor="ag-trigger">Reply to</label>
+          <select id="ag-trigger" className="input-field" value={form.triggerType} onChange={(e) => set({ triggerType: e.target.value })}>
+            <option value="all">Every incoming message</option>
+            <option value="keyword">Messages with a keyword</option>
+          </select>
+        </div>
+        <div className="input-group">
+          <label className="input-label" htmlFor="ag-sched">Active</label>
+          <select id="ag-sched" className="input-field" value={form.scheduleType} onChange={(e) => set({ scheduleType: e.target.value })}>
+            <option value="always">Always</option>
+            <option value="time">Between two times</option>
+            <option value="days">On selected days</option>
+            <option value="days_time">On selected days, between two times</option>
+          </select>
+        </div>
+      </div>
+      {form.triggerType === 'keyword' && (
+        <div className="input-group">
+          <label className="input-label" htmlFor="ag-kw">Keywords</label>
+          <input id="ag-kw" className="input-field" value={form.keywordsText} onChange={(e) => set({ keywordsText: e.target.value })} placeholder="harga, katalog, ongkir" />
+        </div>
+      )}
+      {(form.scheduleType === 'days' || form.scheduleType === 'days_time') && (
+        <div className="input-group">
+          <span className="input-label">Days</span>
+          <div className="ag-days seg" role="group" aria-label="Active days">
+            {DAY_OPTIONS.map((d) => (
+              <button key={d.value} type="button" className="seg-btn" aria-pressed={form.days.includes(d.value)} onClick={() => toggleIn('days', d.value)}>{d.label}</button>
+            ))}
           </div>
-        ) : (
-          <div style={{ ...styles.layout, gridTemplateColumns: isMobile ? '1fr' : '1.2fr 1fr' }}>
-            <div className="card">
-              <div style={styles.cardHeader}>
-                <div style={styles.cardHeaderText}>
-                  <h3 style={styles.cardTitle}><BsBook color="var(--brand-primary)" /> Knowledge base</h3>
-                  <p className="text-muted" style={{ margin: '0.5rem 0 0 0', fontSize: '0.875rem' }}>
-                    Set a knowledge base title, then fill it with several knowledge items. Add new items with the plus button.
-                  </p>
-                </div>
-                <button type="button" className="btn btn-primary btn-sm" onClick={openCreateKnowledgeForm}>
-                  <BsPlusLg /> Add knowledge base
-                </button>
-              </div>
-
-              {loadingKnowledge && (
-                <div style={styles.emptyState}>
-                  <div className="spinner" style={styles.spinner}></div>
-                  <p className="text-muted">Loading knowledge bases...</p>
-                </div>
-              )}
-
-              {!loadingKnowledge && knowledgeBases.length === 0 && (
-                <div style={styles.emptyState}>
-                  <BsBook size={40} color="var(--brand-primary)" />
-                  <h3 style={{ marginBottom: '0.5rem' }}>No knowledge base yet</h3>
-                   <p className="text-muted" style={{ textAlign: 'center' }}>Create a knowledge base, give it a title, then add knowledge items with the plus button.</p>
-                </div>
-              )}
-
-              <div style={styles.ruleList}>
-                {knowledgeBases.map((knowledgeBase) => (
-                  <div key={knowledgeBase.id} style={styles.ruleCard}>
-                    <div style={styles.ruleHeader}>
-                      <div>
-                        <h4 style={{ margin: 0 }}>{knowledgeBase.name}</h4>
-                        <div style={styles.ruleMeta}>{(knowledgeBase.items || []).length} knowledge item(s)</div>
-                      </div>
-                    </div>
-
-                    <div style={styles.knowledgePreview}>
-                      {(knowledgeBase.items || []).slice(0, 3).map((item) => (
-                        <div key={item.id || item.title} style={styles.knowledgeCardMini}>
-                          <strong>{item.title || 'Untitled knowledge'}</strong>
-                          <span>{item.content}</span>
-                        </div>
-                      ))}
-                    </div>
-
-                    <div style={styles.ruleActions}>
-                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => openEditKnowledgeForm(knowledgeBase)}>
-                        <BsPencilSquare /> Edit
-                      </button>
-                      <button type="button" className="btn btn-danger-ghost btn-sm" onClick={() => handleDeleteKnowledge(knowledgeBase)}>
-                        <BsTrash /> Delete
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="card">
-              <h3 style={styles.cardTitle}>{editingKnowledgeId ? 'Edit knowledge base' : 'Knowledge builder'}</h3>
-              {!showKnowledgeForm ? (
-                <div style={styles.builderEmpty}>
-                  <p className="text-muted" style={{ textAlign: 'center' }}>
-                    Create a new knowledge base, fill in the title, then add knowledge items one by one with the plus button.
-                  </p>
-                </div>
-              ) : (
-                <form onSubmit={submitKnowledgeForm}>
-                  <div className="input-group">
-                    <label className="input-label">Knowledge base title</label>
-                     <input className="input-field" placeholder="e.g. Product A, Membership FAQ, Shipping policy" value={knowledgeForm.name} onChange={(e) => setKnowledgeForm((prev) => ({ ...prev, name: e.target.value }))} />
-                  </div>
-
-                  <div className="input-group">
-                    <div style={styles.knowledgeHeader}>
-                      <label className="input-label" style={{ marginBottom: 0 }}>Knowledge items</label>
-                      <button type="button" className="btn btn-secondary btn-sm" onClick={addKnowledgeItem}>
-                        <BsPlusLg /> Add item
-                      </button>
-                    </div>
-
-                    <div style={styles.knowledgeList}>
-                      {knowledgeForm.items.map((item, index) => (
-                        <div key={item.id} style={styles.knowledgeCard}>
-                          <div style={styles.knowledgeCardHeader}>
-                            <strong>Item #{index + 1}</strong>
-                            <button type="button" className="btn btn-danger-ghost btn-sm btn-icon" onClick={() => removeKnowledgeItem(item.id)} disabled={knowledgeForm.items.length === 1} aria-label={`Remove item ${index + 1}`} title="Remove item">
-                              <BsTrash />
-                            </button>
-                          </div>
-                           <input className="input-field" placeholder="Knowledge title" value={item.title} onChange={(e) => updateKnowledgeItem(item.id, 'title', e.target.value)} />
-                           <textarea className="input-field" rows={4} placeholder="Knowledge content the AI can read" value={item.content} onChange={(e) => updateKnowledgeItem(item.id, 'content', e.target.value)} style={{ resize: 'vertical', marginTop: '0.75rem' }} />
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div style={styles.formActions}>
-                    <button type="submit" className="btn btn-primary" disabled={savingKnowledge}>
-                      {savingKnowledge ? 'Saving...' : editingKnowledgeId ? 'Update knowledge base' : 'Save knowledge base'}
-                    </button>
-                    <button type="button" className="btn btn-secondary" onClick={resetKnowledgeForm}>Cancel</button>
-                  </div>
-                </form>
-              )}
-            </div>
+        </div>
+      )}
+      {(form.scheduleType === 'time' || form.scheduleType === 'days_time') && (
+        <div className="ag-grid">
+          <div className="input-group">
+            <label className="input-label" htmlFor="ag-start">From</label>
+            <input id="ag-start" type="time" className="input-field" value={form.startTime} onChange={(e) => set({ startTime: e.target.value })} />
           </div>
+          <div className="input-group">
+            <label className="input-label" htmlFor="ag-end">Until</label>
+            <input id="ag-end" type="time" className="input-field" value={form.endTime} onChange={(e) => set({ endTime: e.target.value })} />
+          </div>
+        </div>
+      )}
+      <small className="ag-help">Times use the workspace timezone ({timezone}). Auto responder keyword rules always run before the agent.</small>
+    </>
+  );
+
+  return (
+    <div className="ag-page">
+      <div className="page-header">
+        <div style={{ display: 'flex', alignItems: 'center', minWidth: 0 }}>
+          {isMobile && (
+            <button className="mobile-header-btn" onClick={toggleSidebar} aria-label="Open menu"><BsList size={28} /></button>
+          )}
+          <div style={{ minWidth: 0 }}>
+            <h1 className="page-title">AI agents</h1>
+            <p className="page-subtitle">Agents answer customers from your knowledge, use tools, and hand chats to the team when needed.</p>
+          </div>
+        </div>
+        {admin && (
+          <button type="button" className="btn btn-primary" onClick={startNew} disabled={devices.length === 0}>
+            <BsPlusLg /> <span className="hide-on-mobile">New agent</span>
+          </button>
         )}
       </div>
 
-      <Modal isOpen={modal.isOpen} title={modal.title} message={modal.message} type={modal.type} onConfirm={modal.onConfirm || closeModal} onCancel={closeModal} />
+      <div className="page-content">
+        {!aiConfigured && <div className="ai-note ai-note--warm">The AI provider is not configured yet. The platform owner sets it in Settings → AI.</div>}
+        {devices.length === 0 && !loading && <div className="ai-note ai-note--info">Connect a WhatsApp number, Instagram or Facebook Page in Settings first.</div>}
+        <div className="ag-layout">
+          <div className="ag-list" aria-label="Agents">
+            {loading && <div className="ag-empty">Loading agents…</div>}
+            {!loading && agents.length === 0 && (
+              <div className="ag-empty z-card">
+                <BsRobot aria-hidden="true" />
+                <b>No agents yet</b>
+                <span>{admin ? 'Create one, pick its knowledge and tools.' : 'An admin can create one.'}</span>
+              </div>
+            )}
+            {agents.map((agent) => (
+              <button key={agent.id} type="button" className="ag-item" aria-current={form?.id === agent.id} onClick={() => { setError(''); setForm(formFromAgent(agent)); }}>
+                <span className="ag-item__top">
+                  <span className="ag-item__name">{agent.name}</span>
+                  <span className={`ag-badge${agent.enabled ? ' ag-badge--on' : ''}`}>{agent.enabled ? 'Active' : 'Paused'}</span>
+                </span>
+                <span className="ag-item__meta">{deviceName(agent.deviceId)} · {agent.triggerType === 'keyword' ? 'Keyword messages' : 'Every message'}</span>
+                <span className="ag-item__meta">
+                  {(agent.collectionIds?.length || (agent.knowledgeBaseId ? 1 : 0))} collection(s) · {(agent.tools?.builtin || []).length} built-in tools{agent.legacy ? ' · old chatbot settings' : ''}
+                </span>
+              </button>
+            ))}
+          </div>
+
+          <div className="z-card ag-editor">
+            {!form ? (
+              <div className="ag-empty">
+                <BsRobot aria-hidden="true" />
+                <b>Select an agent</b>
+                <span>{admin ? 'Or create a new one.' : 'Pick one to see how it is set up.'}</span>
+              </div>
+            ) : (
+              <form onSubmit={save}>
+                <div className="ag-editor__head">
+                  <div className="ag-editor__title">{form.id ? form.name || 'Agent' : 'New agent'}</div>
+                  {form.legacy && <span className="ag-badge ag-badge--warm">Saved before agents: legacy defaults apply until you save</span>}
+                </div>
+                <div className="tabs" role="tablist" aria-label="Agent settings">
+                  {TABS.map((t) => (
+                    <button key={t.id} type="button" role="tab" className="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}>
+                      {t.icon} {t.label}
+                    </button>
+                  ))}
+                </div>
+                <fieldset disabled={!admin} style={{ border: 0, minWidth: 0 }}>
+                  {tab === 'instructions' && renderInstructions()}
+                  {tab === 'knowledge' && renderKnowledge()}
+                  {tab === 'tools' && renderTools()}
+                  {tab === 'handoff' && renderHandoff()}
+                  {tab === 'schedule' && renderSchedule()}
+                </fieldset>
+                {error && <div className="ai-note ai-note--danger">{error}</div>}
+                {admin && (
+                  <div className="ag-footer">
+                    {form.id && <button type="button" className="btn btn-danger-ghost" onClick={remove} style={{ marginRight: 'auto' }}><BsTrash /> Delete</button>}
+                    <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving…' : form.id ? 'Save agent' : 'Create agent'}</button>
+                  </div>
+                )}
+              </form>
+            )}
+          </div>
+        </div>
+      </div>
+      <Modal {...modal} />
     </div>
   );
-};
-
-const styles = {
-  container: { display: 'flex', flexDirection: 'column', height: '100%', overflowY: 'auto' },
-  content: { padding: '24px var(--page-x) 32px' },
-  layout: { display: 'grid', gridTemplateColumns: '1.3fr 1fr', gap: '1.5rem' },
-  cardHeader: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '1rem', marginBottom: '1.5rem' },
-  cardHeaderText: { flex: 1, minWidth: 0 },
-  cardTitle: { display: 'flex', alignItems: 'center', gap: '0.5rem', margin: 0 },
-  emptyState: { minHeight: '220px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '0.75rem' },
-  infoBanner: { marginBottom: '1rem', padding: '0.875rem 1rem', borderRadius: '10px', backgroundColor: '#eff6ff', color: '#1d4ed8', border: '1px solid #93c5fd', fontSize: '0.875rem' },
-  spinner: { width: '32px', height: '32px', border: '3px solid var(--border-color)', borderTopColor: 'var(--brand-primary)', borderRadius: '50%', animation: 'spin 1s linear infinite' },
-  ruleList: { display: 'flex', flexDirection: 'column', gap: '1rem' },
-  ruleCard: { border: '1px solid var(--border-color)', borderRadius: '12px', padding: '1rem', backgroundColor: '#fff' },
-  ruleHeader: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '1rem' },
-  ruleMeta: { marginTop: '0.35rem', fontSize: '0.8125rem', color: 'var(--text-secondary)' },
-  toggleRow: { display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.875rem' },
-  badgeRow: { display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' },
-  badge: { padding: '0.3rem 0.6rem', borderRadius: '999px', backgroundColor: 'var(--bg-secondary)', fontSize: '0.75rem', color: 'var(--text-secondary)' },
-  keywordRow: { display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' },
-  keywordChip: { padding: '0.25rem 0.55rem', borderRadius: '999px', backgroundColor: '#dcfce7', color: '#166534', fontSize: '0.75rem', fontWeight: 600 },
-  replyPreview: { marginTop: '0.9rem', padding: '0.875rem', borderRadius: '10px', backgroundColor: 'var(--bg-secondary)', color: 'var(--text-primary)', whiteSpace: 'pre-wrap', lineHeight: 1.5, fontSize: '0.9rem' },
-  knowledgePreview: { display: 'flex', flexDirection: 'column', gap: '0.75rem', marginTop: '0.9rem' },
-  knowledgeCardMini: { display: 'flex', flexDirection: 'column', gap: '0.35rem', padding: '0.75rem', borderRadius: '10px', backgroundColor: '#f8fafc', border: '1px solid var(--border-color)', fontSize: '0.85rem' },
-  ruleActions: { display: 'flex', gap: '0.75rem', marginTop: '1rem' },
-  builderEmpty: { minHeight: '280px', display: 'flex', alignItems: 'center', justifyContent: 'center' },
-  helpText: { display: 'block', marginTop: '0.35rem', color: 'var(--text-muted)' },
-  daysGrid: { display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '0.75rem' },
-  dayOption: { display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.875rem' },
-  timeGrid: { display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '1rem' },
-  toggleRowForm: { display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '1rem', fontSize: '0.9rem' },
-  formActions: { display: 'flex', gap: '0.75rem' },
-  knowledgeHeader: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '1rem', marginBottom: '0.75rem' },
-  knowledgeList: { display: 'flex', flexDirection: 'column', gap: '0.75rem' },
-  knowledgeCard: { padding: '0.9rem', border: '1px solid var(--border-color)', borderRadius: '10px', backgroundColor: '#fbfdff' },
-  knowledgeCardHeader: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.75rem' }
 };
 
 export default AiChatbotPage;

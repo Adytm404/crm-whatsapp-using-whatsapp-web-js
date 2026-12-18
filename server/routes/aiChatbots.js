@@ -6,6 +6,7 @@ const {
   deleteAiChatbot
 } = require('../aiChatbots');
 const { listWorkspaceDeviceIds } = require('../tenancy');
+const { requireAdmin } = require('../middleware/auth');
 
 const router = express.Router();
 
@@ -47,27 +48,49 @@ function buildPayload(body = {}) {
   return {
     name: body.name,
     deviceId: body.deviceId,
-    enabled: parseBoolean(body.enabled, true),
-    enableTyping: parseBoolean(body.enableTyping, true),
+    enabled: body.enabled === undefined ? undefined : parseBoolean(body.enabled, true),
+    enableTyping: body.enableTyping === undefined ? undefined : parseBoolean(body.enableTyping, true),
     triggerType: body.triggerType,
-    keywords: parseJsonArray(body.keywords),
+    keywords: body.keywords === undefined ? undefined : parseJsonArray(body.keywords),
     historyCount: body.historyCount,
     systemPrompt: body.systemPrompt,
     fallbackMessage: body.fallbackMessage,
     knowledgeBaseId: body.knowledgeBaseId,
-    knowledgeItems: parseJsonArray(body.knowledgeItems),
+    knowledgeItems: body.knowledgeItems === undefined ? undefined : parseJsonArray(body.knowledgeItems),
     scheduleType: body.scheduleType,
-    days: parseJsonArray(body.days),
+    days: body.days === undefined ? undefined : parseJsonArray(body.days),
     startTime: body.startTime,
-    endTime: body.endTime
+    endTime: body.endTime,
+    // Agent fields (absent from the old editor: undefined keeps the defaults).
+    tools: parseJsonObject(body.tools),
+    handoffRules: parseJsonObject(body.handoffRules),
+    collectionIds: body.collectionIds === undefined ? undefined : parseJsonArray(body.collectionIds),
+    mode: body.mode,
+    maxReplyChars: body.maxReplyChars
   };
+}
+
+function parseJsonObject(value) {
+  if (value && typeof value === 'object') return value;
+  if (!value) return undefined;
+  try {
+    const parsed = JSON.parse(value);
+    return parsed && typeof parsed === 'object' ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// Only keys the caller sent, so a partial update keeps the stored values.
+function definedOnly(payload) {
+  return Object.fromEntries(Object.entries(payload).filter(([, value]) => value !== undefined));
 }
 
 router.get('/', (req, res) => {
   res.json(getAiChatbots(getDeviceIds(req)));
 });
 
-router.post('/', (req, res) => {
+router.post('/', requireAdmin, (req, res) => {
   try {
     const chatbot = createAiChatbot(buildPayload(req.body), getDeviceIds(req), { workspaceId: req.user.workspaceId });
     res.json(chatbot);
@@ -76,9 +99,9 @@ router.post('/', (req, res) => {
   }
 });
 
-router.put('/:id', (req, res) => {
+router.put('/:id', requireAdmin, (req, res) => {
   try {
-    const chatbot = updateAiChatbot(req.params.id, buildPayload(req.body), getDeviceIds(req), { workspaceId: req.user.workspaceId });
+    const chatbot = updateAiChatbot(req.params.id, definedOnly(buildPayload(req.body)), getDeviceIds(req), { workspaceId: req.user.workspaceId });
     res.json(chatbot);
   } catch (error) {
     const status = error.message === 'AI chatbot not found' ? 404 : 400;
@@ -86,7 +109,7 @@ router.put('/:id', (req, res) => {
   }
 });
 
-router.delete('/:id', (req, res) => {
+router.delete('/:id', requireAdmin, (req, res) => {
   try {
     deleteAiChatbot(req.params.id, getDeviceIds(req));
     res.json({ success: true });

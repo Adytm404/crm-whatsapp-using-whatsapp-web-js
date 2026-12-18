@@ -1,0 +1,154 @@
+/* AI agent surfaces: inbox chips, approval cards, hand-off banner, run
+   details, agent editor and the Tanya AI panel. Tokens from styles/app.css.
+   The double tick (BsCheckAll) in a chip is the signature of an AI action. */
+
+/* ---------- Inbox chips ---------- */
+.ai-chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 2px; max-width: 75%; }
+.ai-chips--end { justify-content: flex-end; margin-left: auto; }
+.ai-chips--start { justify-content: flex-start; }
+.ai-chip {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 100%; height: 22px; padding: 0 8px;
+  border: 1px solid var(--z-hair-strong); border-radius: 11px; background: rgba(255, 255, 255, 0.92);
+  color: var(--z-body); font: inherit; font-size: 12px; line-height: 20px; cursor: pointer;
+  transition: background-color 150ms var(--z-ease), border-color 150ms var(--z-ease);
+}
+.ai-chip:hover { background: #fff; border-color: var(--z-accent); color: var(--z-ink); }
+.ai-chip:focus-visible { outline: 2px solid var(--z-accent); outline-offset: 1px; }
+.ai-chip__label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-chip svg { flex: 0 0 14px; width: 14px; height: 14px; }
+.ai-chip--ok svg { color: var(--z-tick); }
+.ai-chip--pending svg { color: var(--z-warm); }
+.ai-chip--error { border-color: rgba(180, 35, 24, 0.35); }
+.ai-chip--error svg { color: var(--z-danger); }
+.ai-chip--warning svg { color: var(--z-warm); }
+.ai-msg-by { font-size: 11px; color: var(--z-muted); margin-bottom: 2px; padding: 0 4px; display: flex; align-items: center; gap: 4px; }
+
+/* ---------- Approval cards ---------- */
+.ai-approvals { display: grid; gap: 8px; margin: 8px 0 4px; }
+.ai-approval {
+  justify-self: center; width: min(460px, 100%); padding: 12px 14px; border-radius: 12px;
+  background: var(--z-surface); border: 1px solid rgba(194, 98, 15, 0.35); box-shadow: 0 1px 2px rgba(28, 31, 27, 0.06);
+}
+.ai-approval__head { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; color: var(--z-warm); }
+.ai-approval__time { margin-left: auto; color: var(--z-muted); font-weight: 400; font-family: var(--z-mono); }
+.ai-approval__title { margin-top: 4px; font-size: 14px; color: var(--z-ink); }
+.ai-approval__title b { font-weight: 600; }
+.ai-approval__actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.ai-approval__wait { margin-top: 8px; font-size: 13px; color: var(--z-muted); }
+
+.ai-kv { display: grid; grid-template-columns: minmax(64px, max-content) minmax(0, 1fr); gap: 2px 12px; margin-top: 8px; font-size: 13px; }
+.ai-kv dt { color: var(--z-muted); }
+.ai-kv dd { color: var(--z-ink); overflow-wrap: anywhere; font-family: var(--z-mono); font-size: 12px; }
+
+/* ---------- Hand-off banner ---------- */
+.ai-handoff {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 16px;
+  background: var(--z-warm-soft); border-bottom: 1px solid rgba(194, 98, 15, 0.25); color: var(--z-ink);
+}
+.ai-handoff__icon { flex: 0 0 20px; width: 20px; height: 20px; color: var(--z-warm); }
+.ai-handoff__text { flex: 1 1 220px; min-width: 0; display: grid; font-size: 13px; line-height: 18px; }
+.ai-handoff__text b { font-weight: 600; }
+.ai-handoff__text span { color: var(--z-body); }
+.ai-handoff__actions { display: flex; gap: 6px; flex-wrap: wrap; }
+
+/* ---------- Notes ---------- */
+.ai-note { padding: 8px 12px; border-radius: 8px; font-size: 13px; line-height: 18px; margin: 8px 0; }
+.ai-note--warm { background: var(--z-warm-soft); color: #7a3d08; }
+.ai-note--danger { background: rgba(180, 35, 24, 0.08); color: var(--z-danger); }
+.ai-note--info { background: var(--z-cool-soft); color: #1d4a91; }
+.ai-note--accent { background: var(--z-accent-soft); color: var(--z-accent-hover); }
+
+/* ---------- Run details sheet (also the Tanya AI shell) ---------- */
+.ai-sheet { position: fixed; inset: 0; z-index: 200; display: flex; justify-content: flex-end; background: rgba(28, 31, 27, 0.32); }
+.ai-sheet__panel {
+  width: min(460px, 100%); height: 100%; overflow-y: auto; background: var(--z-surface); padding: 16px 20px 24px;
+  box-shadow: -8px 0 24px rgba(28, 31, 27, 0.12); animation: ai-slide-in 220ms var(--z-ease);
+}
+.ai-sheet__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.ai-sheet__title { font-size: 16px; font-weight: 600; color: var(--z-ink); }
+.ai-sheet__meta { font-size: 13px; color: var(--z-muted); }
+@keyframes ai-slide-in { from { transform: translateX(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+
+.ai-steps { list-style: none; display: grid; gap: 8px; margin-top: 8px; }
+.ai-step { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--z-hair); background: var(--z-bg); }
+.ai-step--error, .ai-step--denied { border-color: rgba(180, 35, 24, 0.3); }
+.ai-step--pending, .ai-step--warning, .ai-step--blocked { border-color: rgba(194, 98, 15, 0.3); }
+.ai-step__head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.ai-step__kind { flex: 0 0 auto; font-size: 11px; color: var(--z-muted); font-family: var(--z-mono); }
+.ai-step__label { flex: 1; min-width: 0; font-size: 13px; font-weight: 500; color: var(--z-ink); overflow-wrap: anywhere; }
+.ai-step__ms { font-size: 11px; color: var(--z-muted); font-family: var(--z-mono); }
+.ai-step__result { margin-top: 6px; max-height: 160px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--z-mono); font-size: 12px; color: var(--z-body); }
+
+/* ---------- Agent editor ---------- */
+.ag-page { height: 100%; overflow-y: auto; background: var(--z-bg); }
+.ag-layout { display: grid; grid-template-columns: minmax(260px, 340px) minmax(0, 1fr); gap: 16px; align-items: start; }
+.ag-list { display: grid; gap: 8px; }
+.ag-item {
+  display: grid; gap: 4px; width: 100%; text-align: left; padding: 12px 14px; border-radius: 12px; cursor: pointer;
+  background: var(--z-surface); border: 1px solid var(--z-hair); font: inherit; color: inherit;
+  transition: border-color 150ms var(--z-ease), box-shadow 150ms var(--z-ease);
+}
+.ag-item:hover { border-color: var(--z-hair-strong); }
+.ag-item[aria-current='true'] { border-color: var(--z-accent); box-shadow: 0 0 0 1px var(--z-accent); }
+.ag-item:focus-visible { outline: 2px solid var(--z-accent); outline-offset: 2px; }
+.ag-item__top { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ag-item__name { flex: 1; min-width: 0; font-size: 14px; font-weight: 500; color: var(--z-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ag-item__meta { font-size: 12px; color: var(--z-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ag-badge { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 10px; font-size: 11px; font-weight: 500; background: var(--z-raised); color: var(--z-body); white-space: nowrap; }
+.ag-badge--on { background: var(--z-accent-tint); color: var(--z-accent); }
+.ag-badge--warm { background: var(--z-warm-soft); color: var(--z-warm); }
+
+.ag-editor { padding: 20px; min-width: 0; }
+.ag-editor__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.ag-editor__title { font-size: 17px; font-weight: 600; color: var(--z-ink); }
+.ag-editor .tabs { margin-bottom: 16px; }
+.ag-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; }
+.ag-help { display: block; margin-top: 2px; font-size: 12px; line-height: 16px; color: var(--text-muted); }
+.ag-check { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--z-hair); background: var(--z-surface); cursor: pointer; }
+.ag-check + .ag-check { margin-top: 8px; }
+.ag-check input { margin-top: 3px; accent-color: var(--z-accent); }
+.ag-check__text { display: grid; min-width: 0; font-size: 14px; color: var(--z-ink); }
+.ag-check__text small { font-size: 12px; color: var(--z-muted); }
+.ag-section-title { margin: 16px 0 8px; font-size: 13px; font-weight: 600; color: var(--z-ink); }
+.ag-section-title:first-child { margin-top: 0; }
+.ag-tools { display: grid; gap: 8px; }
+.ag-tool { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border: 1px solid var(--z-hair); border-radius: 10px; background: var(--z-surface); }
+.ag-tool__name { flex: 1 1 180px; min-width: 0; font-size: 14px; color: var(--z-ink); }
+.ag-tool__name small { display: block; font-size: 12px; color: var(--z-muted); }
+.ag-days { display: flex; flex-wrap: wrap; gap: 6px; }
+.ag-footer { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--z-hair); }
+.ag-empty { display: grid; justify-items: center; gap: 6px; padding: 40px 16px; text-align: center; color: var(--z-muted); font-size: 14px; }
+.ag-empty svg { width: 28px; height: 28px; color: var(--z-accent); }
+.ag-empty b { color: var(--z-ink); font-weight: 500; }
+
+/* ---------- Tanya AI panel ---------- */
+.tanya__panel { display: flex; flex-direction: column; padding: 0; }
+.tanya__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--z-hair); }
+.tanya__title { display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 600; color: var(--z-ink); }
+.tanya__title svg { color: var(--z-accent); }
+.tanya__log { flex: 1; overflow-y: auto; padding: 16px; display: grid; align-content: start; gap: 12px; }
+.tanya__msg { max-width: 92%; padding: 10px 12px; border-radius: 12px; font-size: 14px; line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tanya__msg--user { justify-self: end; background: var(--z-accent-soft); color: var(--z-ink); }
+.tanya__msg--assistant { justify-self: start; background: var(--z-bg); border: 1px solid var(--z-hair); color: var(--z-ink); }
+.tanya__msg a { color: var(--z-accent); font-weight: 500; }
+.tanya__steps { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.tanya__suggest { display: grid; gap: 6px; }
+.tanya__suggest button { text-align: left; }
+.tanya__form { display: flex; gap: 8px; padding: 12px 16px 16px; border-top: 1px solid var(--z-hair); }
+.tanya__form textarea { flex: 1; min-width: 0; resize: none; min-height: 40px; max-height: 140px; }
+.z-side__ask { margin: 12px 12px 0; }
+.z-side__ask .btn { width: 100%; justify-content: flex-start; }
+.z-side--collapsed .z-side__ask .btn { justify-content: center; padding: 0; }
+
+@media (max-width: 900px) {
+  .ag-layout { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 768px) {
+  .ag-grid { grid-template-columns: minmax(0, 1fr); }
+  .ag-editor { padding: 16px; }
+  .ai-chips { max-width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ai-sheet__panel { animation: none; }
+  .ai-chip, .ag-item { transition: none; }
+}

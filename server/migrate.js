@@ -445,6 +445,30 @@ function assignDefaultWorkspace() {
   return assigned;
 }
 
+// H1: secrets at rest. Values written before encryption (or restored from a
+// backup, which decrypts them) are sealed in place. Idempotent.
+const AT_REST_SECRETS = { devices: ['access_token'], ai_settings: ['api_key'] };
+
+function sealSecretsAtRest() {
+  const { sealOnce, PREFIX } = require('./secretBox');
+  let sealed = 0;
+  for (const [table, columns] of Object.entries(AT_REST_SECRETS)) {
+    for (const column of columns) {
+      const rows = db.prepare(`SELECT rowid AS rid, ${column} AS v FROM ${table} WHERE ${column} IS NOT NULL AND ${column} != '' AND ${column} NOT LIKE ?`).all(`${PREFIX}%`);
+      const update = db.prepare(`UPDATE ${table} SET ${column} = ? WHERE rowid = ?`);
+      for (const row of rows) {
+        update.run(sealOnce(row.v), row.rid);
+        sealed += 1;
+      }
+    }
+  }
+  return sealed;
+}
+
+function migrateKnowledgeV2() {
+  return require('./knowledge/store').migrateLegacyKnowledgeBases();
+}
+
 function runMigrations() {
   const summary = {};
   summary.devices = migrateDevices();
@@ -460,10 +484,12 @@ function runMigrations() {
   summary.messages = chatCaches.messages;
   summary.users = seedAdminUser();
   summary.workspaceAssignments = assignDefaultWorkspace();
+  summary.secretsSealed = sealSecretsAtRest();
+  summary.knowledgeCollections = migrateKnowledgeV2();
 
   const anyMigrated = Object.values(summary).some((n) => n > 0);
   if (anyMigrated) {
-    console.log('[migrate] JSON → SQLite:', summary);
+    console.log('[migrate] summary:', summary);
   }
 
   return summary;
@@ -471,5 +497,7 @@ function runMigrations() {
 
 module.exports = {
   runMigrations,
-  assignDefaultWorkspace
+  assignDefaultWorkspace,
+  sealSecretsAtRest,
+  migrateKnowledgeV2
 };

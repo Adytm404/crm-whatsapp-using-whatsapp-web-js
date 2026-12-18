@@ -138,7 +138,9 @@ router.get('/stats', (req, res) => {
         // Needs a reply: the customer spoke last and nobody has opened the chat since.
         for (const chat of chats.values()) {
           const last = chat.lastMessage;
-          if (!last || last.fromMe || !(Number(chat.unreadCount) > 0) || chat.optedOut || chat.isGroup) continue;
+          // An AI hand-off always waits for a person, read or not.
+          const handedOff = Boolean(chat.needsHuman);
+          if (!handedOff && (!last || last.fromMe || !(Number(chat.unreadCount) > 0) || chat.optedOut || chat.isGroup)) continue;
           const sinceSec = Number(chat.lastInboundAt) || Number(last.timestamp) || Number(chat.timestamp) || 0;
           waiting.push({
             id: chat.id,
@@ -149,7 +151,9 @@ router.get('/stats', (req, res) => {
             preview: chatPreview(last),
             unreadCount: Number(chat.unreadCount) || 0,
             assignedUserId: chat.assignedUserId || null,
-            waitingSince: sinceSec ? sinceSec * 1000 : null
+            waitingSince: handedOff && chat.handoffAt ? chat.handoffAt : (sinceSec ? sinceSec * 1000 : null),
+            needsHuman: handedOff,
+            handoffReason: handedOff ? chat.handoffReason || 'Handed off by the AI' : null
           });
         }
       }
