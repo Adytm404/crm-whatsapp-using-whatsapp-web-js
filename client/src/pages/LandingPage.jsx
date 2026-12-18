@@ -1,35 +1,20 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import { Link } from 'react-router-dom';
 import {
   BsChatDotsFill, BsCheckAll, BsChevronLeft, BsCameraVideo, BsTelephone, BsPlusLg, BsCamera, BsMicFill,
   BsReception4, BsWifi, BsBatteryFull, BsStickies, BsCalendarCheck, BsPeople, BsShop, BsBriefcase,
   BsKanban, BsShieldCheck, BsLightningCharge, BsArrowRight, BsPatchCheck, BsQrCode, BsPhone
 } from 'react-icons/bs';
-import api from '../services/api';
+import { ACCESS_LINK, CONTACT_EMAIL, CONTACT_PHONE, isLoggedIn, useRegistrationOpen } from '../utils/publicAccess';
 import '../styles/marketing.css';
 
 // Signature: the double read-receipt tick, used as the bullet of every list.
 const Tick = () => <BsCheckAll className="mk-tick" aria-hidden="true" />;
 
-const CONTACT_EMAIL = 'admin@mail.zenhosta.com';
-const CONTACT_PHONE = '0851-5531-3144';
-const ACCESS_LINK = 'https://wa.me/6285155313144?text=' + encodeURIComponent('Halo, saya ingin mencoba Zenhosta CRM untuk bisnis saya.');
-
-const isLoggedIn = () => Boolean(localStorage.getItem('auth_token'));
-
 // Self sign-up is off on most deployments, so the main call to action follows
 // what a visitor can actually do: open the app, register, or ask for access.
 function usePrimaryAction() {
-  const [registrationOpen, setRegistrationOpen] = useState(false);
-  useEffect(() => {
-    if (isLoggedIn()) return undefined;
-    let alive = true;
-    api.get('/auth/registration')
-      .then((res) => { if (alive) setRegistrationOpen(Boolean(res.data?.enabled)); })
-      .catch(() => {});
-    return () => { alive = false; };
-  }, []);
-
+  const registrationOpen = useRegistrationOpen();
   if (isLoggedIn()) return { label: 'Buka dashboard', to: '/dashboard' };
   if (registrationOpen) return { label: 'Daftar', to: '/register' };
   return { label: 'Minta akses', href: ACCESS_LINK };

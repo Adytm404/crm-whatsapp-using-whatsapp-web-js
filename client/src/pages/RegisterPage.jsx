@@ -1,9 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { BsEye, BsEyeSlash, BsArrowRight } from 'react-icons/bs';
 import api from '../services/api';
 import socket from '../services/socket';
 import AuthLayout from '../components/AuthLayout';
+import { ACCESS_LINK, CONTACT_EMAIL, useRegistrationOpen } from '../utils/publicAccess';
 
 const RegisterPage = () => {
   const navigate = useNavigate();
@@ -11,13 +12,7 @@ const RegisterPage = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
-  const [enabled, setEnabled] = useState(null); // null = checking
-
-  useEffect(() => {
-    api.get('/auth/registration')
-      .then((res) => setEnabled(Boolean(res.data?.enabled)))
-      .catch(() => setEnabled(false));
-  }, []);
+  const enabled = useRegistrationOpen(); // null while checking
 
   if (localStorage.getItem('auth_token')) {
     return <Navigate to="/dashboard" replace />;
@@ -59,73 +54,91 @@ const RegisterPage = () => {
     }
   };
 
-  return (
-    <AuthLayout topText="Sudah punya akun?" topLink="/login" topLinkLabel="Masuk">
-      <form className="mk-form" onSubmit={handleSubmit} noValidate>
-        <h1>Buat akun baru</h1>
-        <p>Mulai kelola chat WhatsApp bisnismu dalam beberapa menit.</p>
+  if (enabled === null) {
+    return <AuthLayout><p className="mk-hint" role="status">Memeriksa pendaftaran…</p></AuthLayout>;
+  }
 
-        {enabled === false && (
-          <div className="mk-alert mk-alert--info">
-            Pendaftaran mandiri sedang ditutup. Hubungi admin untuk dibuatkan akun.
+  // Sign-up is closed: say so and give the one way forward, instead of a disabled form.
+  if (!enabled) {
+    return (
+      <AuthLayout>
+        <div className="mk-form">
+          <h1>Pendaftaran belum dibuka</h1>
+          <p>Akun Zenhosta CRM saat ini dibuatkan oleh tim kami. Kirim pesan lewat WhatsApp, kami siapkan akun untuk bisnismu.</p>
+          <div className="mk-form__actions">
+            <a href={ACCESS_LINK} target="_blank" rel="noopener noreferrer" className="mk-btn mk-btn--accent mk-btn--block">
+              Minta akses lewat WhatsApp <BsArrowRight />
+            </a>
+            <a href={`mailto:${CONTACT_EMAIL}`} className="mk-btn mk-btn--quiet mk-btn--block">Kirim email ke {CONTACT_EMAIL}</a>
           </div>
-        )}
+          <div className="mk-form__foot">
+            Sudah punya akun? <Link to="/login">Masuk</Link>
+          </div>
+        </div>
+      </AuthLayout>
+    );
+  }
+
+  return (
+    <AuthLayout>
+      <form className="mk-form" onSubmit={handleSubmit} noValidate>
+        <h1>Buat akun</h1>
+        <p>Kelola chat WhatsApp bisnismu dari satu inbox.</p>
+
         {error && <div className="mk-alert mk-alert--error" role="alert">{error}</div>}
 
-        <fieldset disabled={!enabled} style={{ border: 0, padding: 0, margin: 0 }}>
-          <div className="mk-field">
-            <label htmlFor="reg-name">Nama lengkap</label>
-            <input id="reg-name" className="mk-input" autoComplete="name" value={form.name} onChange={update('name')} placeholder="Nama kamu" />
-          </div>
+        <div className="mk-field">
+          <label htmlFor="reg-name">Nama lengkap</label>
+          <input id="reg-name" className="mk-input" autoComplete="name" value={form.name} onChange={update('name')} />
+        </div>
 
-          <div className="mk-field">
-            <label htmlFor="reg-email">Email</label>
-            <input id="reg-email" className="mk-input" type="email" autoComplete="email" value={form.email} onChange={update('email')} placeholder="nama@bisnis.com" />
-          </div>
+        <div className="mk-field">
+          <label htmlFor="reg-email">Email</label>
+          <input id="reg-email" className="mk-input" type="email" autoComplete="email" value={form.email} onChange={update('email')} placeholder="nama@bisnis.com" />
+        </div>
 
-          <div className="mk-field">
-            <label htmlFor="reg-password">Password</label>
-            <div className="mk-input-wrap">
-              <input
-                id="reg-password"
-                className="mk-input"
-                type={showPassword ? 'text' : 'password'}
-                autoComplete="new-password"
-                value={form.password}
-                onChange={update('password')}
-                placeholder="Minimal 8 karakter"
-              />
-              <button
-                type="button"
-                className="mk-eye"
-                onClick={() => setShowPassword((v) => !v)}
-                aria-label={showPassword ? 'Sembunyikan password' : 'Tampilkan password'}
-              >
-                {showPassword ? <BsEyeSlash /> : <BsEye />}
-              </button>
-            </div>
-          </div>
-
-          <div className="mk-field">
-            <label htmlFor="reg-confirm">Ulangi password</label>
+        <div className="mk-field">
+          <label htmlFor="reg-password">Password</label>
+          <div className="mk-input-wrap">
             <input
-              id="reg-confirm"
+              id="reg-password"
               className="mk-input"
               type={showPassword ? 'text' : 'password'}
               autoComplete="new-password"
-              value={form.confirm}
-              onChange={update('confirm')}
-              placeholder="Ketik ulang password"
+              value={form.password}
+              onChange={update('password')}
+              aria-describedby="reg-password-hint"
             />
+            <button
+              type="button"
+              className="mk-eye"
+              onClick={() => setShowPassword((v) => !v)}
+              aria-label={showPassword ? 'Sembunyikan password' : 'Tampilkan password'}
+            >
+              {showPassword ? <BsEyeSlash /> : <BsEye />}
+            </button>
           </div>
+          <span id="reg-password-hint" className="mk-hint">Minimal 8 karakter</span>
+        </div>
 
-          <button type="submit" className="mk-btn mk-btn--green mk-btn--block" disabled={submitting || !enabled}>
-            {submitting ? 'Membuat akun...' : <>Daftar <BsArrowRight /></>}
-          </button>
-        </fieldset>
+        <div className="mk-field">
+          <label htmlFor="reg-confirm">Ulangi password</label>
+          <input
+            id="reg-confirm"
+            className="mk-input"
+            type={showPassword ? 'text' : 'password'}
+            autoComplete="new-password"
+            value={form.confirm}
+            onChange={update('confirm')}
+          />
+        </div>
 
-        <p className="mk-hint" style={{ marginTop: '1rem', textAlign: 'center' }}>
-          Dengan mendaftar, kamu menyetujui <a href="/privacy" style={{ color: 'var(--mk-green)', fontWeight: 600 }}>Kebijakan Privasi</a> kami.
+        <button type="submit" className="mk-btn mk-btn--accent mk-btn--block" disabled={submitting}>
+          {submitting ? 'Membuat akun…' : <>Buat akun <BsArrowRight /></>}
+        </button>
+
+        <p className="mk-hint mk-form__legal">
+          Dengan membuat akun, kamu menyetujui <a href="/privacy">Kebijakan Privasi</a> kami.
         </p>
         <div className="mk-form__foot">
           Sudah punya akun? <Link to="/login">Masuk</Link>

@@ -4,6 +4,7 @@ import { BsEye, BsEyeSlash, BsArrowRight } from 'react-icons/bs';
 import api from '../services/api';
 import socket from '../services/socket';
 import AuthLayout from '../components/AuthLayout';
+import { ACCESS_LINK, useRegistrationOpen } from '../utils/publicAccess';
 
 const LoginPage = () => {
   const navigate = useNavigate();
@@ -12,6 +13,7 @@ const LoginPage = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const registrationOpen = useRegistrationOpen();
 
   if (localStorage.getItem('auth_token')) {
     return <Navigate to="/dashboard" replace />;
@@ -45,10 +47,10 @@ const LoginPage = () => {
   };
 
   return (
-    <AuthLayout topText="Belum punya akun?" topLink="/register" topLinkLabel="Daftar">
+    <AuthLayout>
       <form className="mk-form" onSubmit={handleSubmit} noValidate>
-        <h1>Selamat datang kembali</h1>
-        <p>Masuk untuk melanjutkan ke dashboard.</p>
+        <h1>Masuk ke Zenhosta CRM</h1>
+        <p>Gunakan email dan password akun timmu.</p>
 
         {error && <div className="mk-alert mk-alert--error" role="alert">{error}</div>}
 
@@ -76,7 +78,6 @@ const LoginPage = () => {
               autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="••••••••"
             />
             <button
               type="button"
@@ -89,12 +90,15 @@ const LoginPage = () => {
           </div>
         </div>
 
-        <button type="submit" className="mk-btn mk-btn--green mk-btn--block" disabled={submitting}>
+        <button type="submit" className="mk-btn mk-btn--accent mk-btn--block" disabled={submitting}>
           {submitting ? 'Memproses...' : <>Masuk <BsArrowRight /></>}
         </button>
 
         <div className="mk-form__foot">
-          Belum punya akun? <Link to="/register">Daftar di sini</Link>
+          Belum punya akun?{' '}
+          {registrationOpen
+            ? <Link to="/register">Daftar</Link>
+            : <a href={ACCESS_LINK} target="_blank" rel="noopener noreferrer">Minta akses lewat WhatsApp</a>}
         </div>
       </form>
     </AuthLayout>
