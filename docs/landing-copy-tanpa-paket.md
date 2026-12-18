@@ -28,7 +28,7 @@ Copy di bawah ditulis supaya tetap benar apa pun detailnya, tapi angka dan atura
 | P1 | Berapa deposit minimal? | Ditampilkan di section harga dan FAQ ("Mulai dari Rp…") |
 | P2 | Deposit dipakai untuk apa? Saldo terpotong per pemakaian (misalnya per pesan AI atau per bulan aktif), atau sekali bayar untuk akses? | Menentukan kata kunci: "saldo" (terpakai) vs "deposit sekali" (akses). Jangan sampai pengunjung mengira gratis selamanya |
 | P3 | Apakah saldo bisa hangus atau ada masa aktif? | Pertanyaan pertama yang akan ditanyakan orang |
-| P4 | Biaya percakapan Meta: dibayar langsung oleh pelanggan ke Meta (kartu di WhatsApp Manager, seperti sekarang), atau dipotong dari deposit? | **Wajib disebut jujur.** Template/broadcast WhatsApp ditagih Meta per pesan. Kalau tidak disebut, pelanggan merasa dibohongi saat tagihan Meta datang |
+| P4 | Biaya pesan Meta | **Sudah pasti (dicek 18 Des 2026):** sebagai Tech Provider, Meta menagih langsung ke akun bisnis pelanggan. Yang ditagih: template per pesan, dan sejak 1 Oktober 2026 juga balasan biasa di atas 1.000 per nomor per bulan. **Wajib disebut jujur** di Harga dan FAQ. Detail di `docs/plan-model-bisnis.md` bagian 2.2 |
 | P5 | Ada batas wajar (jumlah nomor, admin, kontak)? | Kalau ada batas, jangan pakai kata "tanpa batas". Pakai "semua fitur terbuka" saja, yang tetap benar |
 | P6 | Bagaimana cara isi deposit sekarang? | Saat ini belum ada sistem saldo di aplikasi. Kalau deposit diurus manual (transfer lalu admin mengaktifkan akun), CTA tetap "Minta akses lewat WhatsApp" |
 

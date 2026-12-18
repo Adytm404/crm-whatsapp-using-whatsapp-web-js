@@ -13,7 +13,7 @@ Angka rupiah di dokumen ini adalah **usulan awal untuk dihitung ulang**, bukan h
 | Model | **Saldo prabayar (deposit) yang terpakai sesuai pemakaian**. Tidak ada paket, tidak ada langganan wajib |
 | Yang didapat | Semua fitur untuk semua akun: inbox multi-nomor, multi-admin, AI Assistant, auto-responder, broadcast, pipeline, backup, dan nanti MCP serta Knowledge Importer |
 | Yang dibayar | (1) **Biaya nomor aktif per hari**, (2) **biaya AI per balasan**. Hanya dua meteran, mudah dipahami |
-| Biaya Meta | **Dibayar pelanggan langsung ke Meta** (kartu di WhatsApp Manager). Tidak lewat deposit di fase awal |
+| Biaya Meta | **Ditagih Meta langsung ke business portfolio milik pelanggan** (metode pembayaran di Billing Hub/WhatsApp Manager mereka sendiri). Ini aturan Meta untuk Tech Provider, bukan pilihan kita. Tidak lewat deposit |
 | Deposit minimal | Rp100.000 *(usulan)* |
 | Saldo hangus? | Tidak hangus selama akun aktif. Akun tanpa aktivitas dan tanpa top-up 12 bulan masuk proses penutupan dengan pemberitahuan *(usulan)* |
 | Saat saldo habis | **Inbox tetap jalan** (lihat dan balas manual). Yang berhenti hanya AI, auto-responder, dan broadcast terjadwal. Pelanggan bisnis tidak pernah terputus dari chat pelanggannya |
@@ -47,13 +47,32 @@ Ini konsisten dengan janji "semua fitur terbuka": memakai fitur tidak berbayar, 
 
 ### 2.2 Biaya dari Meta (di luar deposit)
 
-- Per Juli 2025, Meta menagih **per pesan template yang terkirim** (marketing, utility, authentication), dengan tarif per negara tujuan.
-  - Balasan dalam window 24 jam (service message) **tidak ditagih**.
-  - Template utility yang dikirim di dalam window juga tidak ditagih.
-  - **Cek ulang rate card terbaru Meta sebelum menulis angka apa pun.**
-- Fase awal: pelanggan memasang metode pembayaran sendiri di WhatsApp Manager. Tagihan Meta tidak lewat kita.
-- Teks di **Settings → Devices** yang menyebut "monthly free tier for service messages" berasal dari model lama dan **perlu diperbarui** agar sesuai model per pesan.
-- Fase lanjut (opsional): menjadi **Meta Solution Partner** dengan credit line, sehingga biaya Meta bisa dipotong dari deposit. Ini butuh status partner dan modal kerja (kita menalangi tagihan Meta), jadi jangan dijanjikan sekarang.
+Dicek ulang 18 Desember 2026 dari dokumentasi resmi Meta ([Pricing](https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing/), [Non-template messages](https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing/non-template-messages), [Solution Providers](https://developers.facebook.com/documentation/business-messaging/whatsapp/solution-providers/overview)). Tarif dan aturan Meta berubah setiap kuartal, jadi cek lagi sebelum menulis angka di landing.
+
+**Siapa yang membayar Meta**
+- Zenhosta terdaftar sebagai **Tech Provider**. Tech Provider **tidak punya credit line**. Setelah onboarding lewat Embedded Signup, pelanggan **wajib memasang metode pembayaran sendiri** di business portfolio mereka (Billing Hub / WhatsApp Manager). Meta menagih pemakaian API langsung ke pelanggan, dan kita menagih layanan kita sendiri.
+- Kalau pelanggan tidak punya metode pembayaran, Meta **tidak mengirim pesan yang berbayar**. Ini berlaku juga untuk balasan biasa (lihat di bawah). Jadi pemasangan kartu di Meta adalah langkah onboarding wajib, bukan opsional.
+- Alternatif di masa depan:
+  - menjadi **Solution Partner**, yang punya credit line dan bisa menagih pemakaian API langsung ke pelanggan (prosesnya panjang menurut Meta); atau
+  - **multi-partner solution** bersama Solution Partner lain yang membagikan credit line-nya ke pelanggan kita.
+  - Hanya dengan salah satu jalur itu biaya Meta bisa digabung ke deposit Zenhosta.
+
+**Apa yang ditagih Meta (per Desember 2026)**
+
+| Jenis pesan | Ditagih? | Catatan |
+|---|---|---|
+| Template marketing | Ya, per pesan terkirim | Tarif per negara tujuan |
+| Template utility dan authentication | Ya, per pesan terkirim | Ada tier volume per business portfolio. **Sejak 1 Oktober 2026, utility yang dikirim di dalam window 24 jam juga ditagih** (sebelumnya gratis) |
+| **Balasan biasa dalam window 24 jam (service message)** | **Ya, sejak 1 Oktober 2026**, per pesan terkirim | **1.000 service message gratis per nomor per bulan**, tidak terakumulasi. Tarif per negara sama dengan tarif utility/authentication. Tidak ada tier volume |
+| Pesan di window "free entry point" (dari iklan click-to-WhatsApp) | Gratis | Window bisa sampai 7 hari, hanya untuk pengguna Android/iOS |
+| Meta Business Agent | Ya, per token | Produk AI milik Meta sendiri. **Bukan AI yang kita pakai.** AI Assistant Zenhosta memakai provider kita sendiri, dan balasannya dihitung Meta sebagai service message biasa |
+
+**Akibatnya untuk model bisnis**
+- **Setiap balasan AI juga memakan kuota service message Meta pelanggan.** Lewat dari 1.000 pesan per nomor per bulan, balasan AI dan balasan manual sama-sama ditagih Meta ke pelanggan. Jadi biaya per balasan AI dari sisi pelanggan = **Rp150 (Zenhosta) + tarif service message Meta** (setelah kuota gratis habis).
+- Teks billing di **Settings → Devices** ("Meta charges per template message and, beyond the monthly free tier, for service messages") **sudah sesuai** aturan sekarang, jadi tidak perlu diubah.
+- Halaman Harga dan FAQ di landing wajib menyebut: biaya pesan WhatsApp ditagih Meta langsung ke akun bisnis pelanggan, termasuk balasan di atas 1.000 per nomor per bulan.
+- Tarif Indonesia (USD dan IDR) berubah lagi per **1 Januari 2027** menurut Meta. Jangan menulis angka rupiah Meta di landing sebelum tarif itu berlaku dan dicek.
+- Dashboard bisa membantu pelanggan mengontrol biaya Meta: tampilkan jumlah service message bulan ini per nomor dibanding kuota 1.000, plus jumlah template terkirim per kategori. Ini fitur kecil yang membuat model "transparan" terasa nyata.
 
 ### 2.3 Pendapatan tambahan (opsional, tidak melanggar "tanpa paket")
 
@@ -101,6 +120,7 @@ Pelajaran dari tabel:
 - **Satu CT per bisnis memakan margin pelanggan kecil.** Kalau target utamanya UMKM kecil, multi-tenant (D1) layak diprioritaskan.
 - **Biaya AI per balasan adalah tuas terbesar.** Pencarian knowledge (alih-alih menempel seluruh knowledge) harus masuk sebelum harga AI dikunci.
 - Harga balasan AI sebaiknya ditinjau setelah 1–2 bulan data nyata dari `agent_runs` (token per balasan sebenarnya).
+- Tabel ini hanya menghitung **biaya dan pendapatan Zenhosta**. Pelanggan juga membayar Meta langsung (template, dan service message di atas 1.000 per nomor per bulan). Saat menjelaskan "berapa biaya total per bulan" ke calon pelanggan, tampilkan dua bagian itu terpisah.
 
 ### 3.3 Pengaman biaya
 
@@ -167,7 +187,7 @@ Urutan yang disarankan: B0 → B1 → B2 → B4 → B3 → B6 → B5 (manual dul
 | **2. Menilai** | Membaca landing, FAQ, section Harga | Satu kartu harga, dua meteran, contoh biaya per bulan, catatan biaya Meta | — | Bingung biaya Meta → kotak "Yang perlu kamu tahu" | Klik "Daftar" / "Minta akses" |
 | **3. Daftar** | Isi nama, email, password, nama bisnis | Akun dan workspace jadi dalam 1 menit | B1 membuat workspace, user jadi admin | Spam akun → wajib deposit sebelum nomor bisa disambungkan | Daftar → deposit (%) |
 | **4. Deposit pertama** | Pilih nominal (Rp100.000 / 250.000 / 500.000 / bebas), bayar QRIS/VA | "Saldo Rp100.000 · cukup untuk ±1 bulan pemakaian kecil" | B5 webhook lunas → ledger → saldo | Gagal bayar → tagihan bisa dibayar ulang, ada bantuan WhatsApp | Waktu daftar → deposit |
-| **5. Sambungkan nomor** | Settings → Add device → Connect with Facebook (Embedded Signup) | Pilih WABA dan nomor, nomor tersambung | `connectEmbeddedSignup`; meteran nomor mulai besok | Nomor masih dipakai di WhatsApp Business App → jelaskan opsi coexistence. Belum pasang metode bayar Meta → pengingat | Nomor tersambung dalam 24 jam (%) |
+| **5. Sambungkan nomor** | Settings → Add device → Connect with Facebook (Embedded Signup) | Pilih WABA dan nomor, nomor tersambung | `connectEmbeddedSignup`; meteran nomor mulai besok | Nomor masih dipakai di WhatsApp Business App → jelaskan opsi coexistence. **Belum pasang metode bayar di Meta → langkah wajib berikutnya** (tanpa itu, pesan berbayar termasuk balasan di atas 1.000/bulan tidak terkirim); tampilkan status "Metode pembayaran Meta: belum ada" di Settings | Nomor tersambung + metode bayar Meta terpasang dalam 24 jam (%) |
 | **6. Ajari AI** | Unggah katalog/PDF di Knowledge Importer, cek tabel, jawab pertanyaan kelengkapan, setujui | Tabel entri + "Perlu dijawab"; biaya impor ditampilkan sebelum proses | Importer → staging → knowledge; meteran impor | Takut AI salah → konsol uji sebelum aktif | Knowledge disetujui (%) |
 | **7. Uji dan nyalakan** | Coba chat di konsol uji, lalu aktifkan agent | Simulasi jawaban dengan chip sumber | Agent aktif untuk nomor itu | AI terlalu bebas → aturan handoff default aktif | Agent aktif (%) = **aktivasi** |
 | **8. Momen "aha"** | Pelanggan bertanya malam hari, AI menjawab benar, pesanan masuk | Dashboard: "Ditangani AI: 34 chat" | `agent_runs`, pipeline bergeser | — | Balasan AI pertama dalam 7 hari |
@@ -205,7 +225,7 @@ Urutan yang disarankan: B0 → B1 → B2 → B4 → B3 → B6 → B5 (manual dul
 |---|---|---|
 | Saldo habis di tengah broadcast | Broadcast berhenti, sisa nomor ditandai "Dijeda: saldo habis" | Lanjutkan otomatis setelah top-up, tanpa mengirim dua kali (status per nomor sudah tersimpan di `broadcasts`) |
 | Saldo habis di malam hari | AI berhenti, chat masuk ke "Needs a reply" | Notifikasi sebelumnya sudah dua kali. Admin bisa top-up dari HP |
-| Kartu di Meta ditolak | Template gagal terkirim (error dari Meta) | Pesan error yang jelas: "Pembayaran di WhatsApp Manager bermasalah", dengan link panduan |
+| Kartu di Meta ditolak / belum ada | Template gagal terkirim, dan setelah kuota 1.000 habis **balasan biasa juga gagal** (error dari Meta) | Pesan error yang jelas di inbox: "Pembayaran di akun Meta-mu bermasalah, pesan tidak terkirim", dengan link panduan Billing Hub. Notifikasi ke admin workspace |
 | Kualitas nomor turun (Meta) | Batas kirim berkurang | Dashboard menampilkan kualitas (sudah ada di tabel nomor) + saran berhenti broadcast sementara |
 | AI menjawab salah | Pelanggan komplain | Log tindakan AI menunjukkan sumbernya, lalu perbaiki entri knowledge. Pertanyaan masuk "Perlu dijawab" |
 | Ingin berhenti | Tutup akun | Ekspor data → cabut nomor → refund sisa saldo sesuai kebijakan |
@@ -264,7 +284,7 @@ Landing: section Harga berangka dan FAQ saldo/biaya Meta dipasang di fase **Rili
 | M4 | Deposit minimal | Rp100.000 pertama, Rp50.000 berikutnya |
 | M5 | Saldo habis | Inbox tetap jalan, AI/broadcast dijeda, masa tenggang nomor 14 hari |
 | M6 | Refund | Sisa saldo dikembalikan saat tutup akun, dikurangi biaya transfer |
-| M7 | Biaya Meta | Dibayar langsung oleh pelanggan ke Meta (fase awal) |
+| M7 | Biaya Meta | Wajib dibayar pelanggan langsung ke Meta (aturan Tech Provider). Jalur credit line lewat Solution Partner / multi-partner dipertimbangkan nanti |
 | M8 | Payment gateway | Pilih satu yang mendukung QRIS + VA + webhook, setelah membandingkan biaya |
 | M9 | Pajak | Konsultasi status PKP dan PPN sebelum rilis publik |
 | M10 | Jasa setup berbayar | Ya, sebagai layanan terpisah dan opsional |
