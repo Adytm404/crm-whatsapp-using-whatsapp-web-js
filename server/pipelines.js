@@ -1,4 +1,4 @@
-const { db, jsonStringify, jsonParse } = require('./db');
+const { one, many, run, jsonStringify, jsonParse } = require('./db');
 
 const DEFAULT_STAGES = [
   { id: 'new', name: 'New Lead', color: '#2563eb', description: '' },
@@ -11,17 +11,7 @@ const MIN_MAX_CHATS = 1;
 const MAX_MAX_CHATS = 500;
 const MAX_DESCRIPTION_LENGTH = 300;
 
-const selectByDeviceStmt = db.prepare('SELECT * FROM pipelines WHERE device_id = ? ORDER BY created_at ASC');
-const selectByIdStmt = db.prepare('SELECT * FROM pipelines WHERE id = ? AND device_id = ?');
-const insertStmt = db.prepare(`
-  INSERT INTO pipelines (id, device_id, name, stages_json, max_chats, created_at, updated_at)
-  VALUES (?, ?, ?, ?, ?, ?, ?)
-`);
-const updateStmt = db.prepare(`
-  UPDATE pipelines
-  SET name = ?, stages_json = ?, max_chats = ?, updated_at = ?
-  WHERE id = ? AND device_id = ?
-`);
+const selectById = (pipelineId, deviceId) => one('SELECT * FROM pipelines WHERE id = ? AND device_id = ?', [pipelineId, deviceId]);
 
 function rowToPipeline(row) {
   if (!row) return null;
@@ -91,11 +81,11 @@ function normalizeMaxChats(value) {
   return Math.floor(parsed);
 }
 
-function getPipelines(deviceId) {
-  return selectByDeviceStmt.all(deviceId).map(rowToPipeline);
+async function getPipelines(deviceId) {
+  return (await many('SELECT * FROM pipelines WHERE device_id = ? ORDER BY created_at ASC', [deviceId])).map(rowToPipeline);
 }
 
-function createPipeline(deviceId, payload = {}) {
+async function createPipeline(deviceId, payload = {}) {
   const pipelineName = String(payload.name || '').trim();
 
   if (!pipelineName) {
@@ -116,7 +106,9 @@ function createPipeline(deviceId, payload = {}) {
     updatedAt: now
   };
 
-  insertStmt.run(
+  await run(`
+    INSERT INTO pipelines (id, device_id, name, stages_json, max_chats, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)`, [
     newPipeline.id,
     deviceId,
     newPipeline.name,
@@ -124,13 +116,13 @@ function createPipeline(deviceId, payload = {}) {
     newPipeline.maxChats,
     newPipeline.createdAt,
     newPipeline.updatedAt
-  );
+  ]);
 
   return newPipeline;
 }
 
-function updatePipeline(deviceId, pipelineId, payload = {}) {
-  const existing = rowToPipeline(selectByIdStmt.get(pipelineId, deviceId));
+async function updatePipeline(deviceId, pipelineId, payload = {}) {
+  const existing = rowToPipeline(await selectById(pipelineId, deviceId));
   if (!existing) {
     throw new Error('Pipeline not found');
   }
@@ -149,14 +141,17 @@ function updatePipeline(deviceId, pipelineId, payload = {}) {
     : normalizeMaxChats(payload.maxChats);
 
   const updatedAt = Date.now();
-  updateStmt.run(
+  await run(`
+    UPDATE pipelines
+    SET name = ?, stages_json = ?, max_chats = ?, updated_at = ?
+    WHERE id = ? AND device_id = ?`, [
     nextName,
     jsonStringify(nextStages),
     nextMaxChats,
     updatedAt,
     pipelineId,
     deviceId
-  );
+  ]);
 
   return {
     ...existing,
@@ -167,8 +162,8 @@ function updatePipeline(deviceId, pipelineId, payload = {}) {
   };
 }
 
-function findPipeline(deviceId, pipelineId) {
-  return rowToPipeline(selectByIdStmt.get(pipelineId, deviceId));
+async function findPipeline(deviceId, pipelineId) {
+  return rowToPipeline(await selectById(pipelineId, deviceId));
 }
 
 module.exports = {

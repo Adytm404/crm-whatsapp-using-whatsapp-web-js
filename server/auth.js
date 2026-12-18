@@ -1,6 +1,6 @@
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
-const { db } = require('./db');
+const { one, many, run, tx } = require('./db');
 
 const SALT_ROUNDS = 10;
 const TOKEN_EXPIRY = '7d';
@@ -24,8 +24,7 @@ async function verifyPassword(plain, hash) {
 
 async function updateUserPassword(userId, newPasswordPlain) {
   const hash = await bcrypt.hash(newPasswordPlain, SALT_ROUNDS);
-  db.prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?')
-    .run(hash, Date.now(), userId);
+  await run('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?', [hash, Date.now(), userId]);
 }
 
 function issueToken(user) {
@@ -46,17 +45,19 @@ function verifyToken(token) {
 
 const USER_COLUMNS = 'id, email, name, role, workspace_id, platform_role, password_hash, created_at, updated_at';
 
-function findUserById(id) {
-  return db.prepare(`SELECT ${USER_COLUMNS} FROM users WHERE id = ?`).get(id);
+async function findUserById(id) {
+  if (!id) return null;
+  return one(`SELECT ${USER_COLUMNS} FROM users WHERE id = ?`, [String(id)]);
 }
 
-function findUserByEmail(email) {
-  return db.prepare(`SELECT ${USER_COLUMNS} FROM users WHERE email = ?`).get(email);
+async function findUserByEmail(email) {
+  if (!email) return null;
+  return one(`SELECT ${USER_COLUMNS} FROM users WHERE email = ?`, [String(email)]);
 }
 
 // The user only when it belongs to this workspace (null otherwise, so callers answer 404).
-function findWorkspaceUser(id, workspaceId) {
-  const user = findUserById(id);
+async function findWorkspaceUser(id, workspaceId) {
+  const user = await findUserById(id);
   return user && workspaceId && user.workspace_id === workspaceId ? user : null;
 }
 
@@ -68,8 +69,8 @@ async function createUser({ email, name, password, role = 'agent', workspaceId }
   const id = require('crypto').randomUUID();
   const now = Date.now();
   const hash = await bcrypt.hash(password, SALT_ROUNDS);
-  db.prepare('INSERT INTO users (id, email, name, password_hash, created_at, updated_at, role, workspace_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(id, email, name || null, hash, now, now, ROLES.includes(role) ? role : 'agent', workspaceId);
+  await run('INSERT INTO users (id, email, name, password_hash, created_at, updated_at, role, workspace_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    [id, email, name || null, hash, now, now, ROLES.includes(role) ? role : 'agent', workspaceId]);
   return findUserById(id);
 }
 
@@ -91,36 +92,38 @@ function publicUser(row) {
   };
 }
 
-function listUsers(workspaceId) {
+async function listUsers(workspaceId) {
   if (!workspaceId) return [];
-  return db.prepare(`SELECT ${USER_COLUMNS} FROM users WHERE workspace_id = ? ORDER BY created_at ASC`).all(workspaceId)
+  return (await many(`SELECT ${USER_COLUMNS} FROM users WHERE workspace_id = ? ORDER BY created_at ASC`, [workspaceId]))
     .map((row) => ({ ...publicUser(row), createdAt: row.created_at }));
 }
 
-function countAdmins(workspaceId) {
-  return db.prepare("SELECT COUNT(*) AS c FROM users WHERE role = 'admin' AND workspace_id IS ?").get(workspaceId || null).c;
+async function countAdmins(workspaceId) {
+  return (await one("SELECT COUNT(*) AS c FROM users WHERE role = 'admin' AND workspace_id IS NOT DISTINCT FROM ?", [workspaceId || null])).c;
 }
 
-function updateUser(id, { name, role }) {
-  const user = findUserById(id);
+async function updateUser(id, { name, role }) {
+  const user = await findUserById(id);
   if (!user) return null;
   const nextRole = role === undefined ? user.role : role;
   if (!ROLES.includes(nextRole)) throw new Error('Role must be admin or agent');
-  if (user.role === 'admin' && nextRole !== 'admin' && countAdmins(user.workspace_id) <= 1) {
+  if (user.role === 'admin' && nextRole !== 'admin' && (await countAdmins(user.workspace_id)) <= 1) {
     throw new Error('At least one admin must remain');
   }
   const nextName = name === undefined ? user.name : (String(name || '').trim().slice(0, 80) || null);
-  db.prepare('UPDATE users SET name = ?, role = ?, updated_at = ? WHERE id = ?').run(nextName, nextRole, Date.now(), id);
+  await run('UPDATE users SET name = ?, role = ?, updated_at = ? WHERE id = ?', [nextName, nextRole, Date.now(), id]);
   return findUserById(id);
 }
 
-function deleteUser(id) {
-  const user = findUserById(id);
+async function deleteUser(id) {
+  const user = await findUserById(id);
   if (!user) return false;
-  if (user.role === 'admin' && countAdmins(user.workspace_id) <= 1) throw new Error('At least one admin must remain');
-  db.prepare('DELETE FROM users WHERE id = ?').run(id);
-  // Release the chats this user was handling.
-  db.prepare('UPDATE chats SET assigned_user_id = NULL WHERE assigned_user_id = ?').run(id);
+  if (user.role === 'admin' && (await countAdmins(user.workspace_id)) <= 1) throw new Error('At least one admin must remain');
+  await tx(async (t) => {
+    await t.run('DELETE FROM users WHERE id = ?', [id]);
+    // Release the chats this user was handling.
+    await t.run('UPDATE chats SET assigned_user_id = NULL WHERE assigned_user_id = ?', [id]);
+  });
   return true;
 }
 

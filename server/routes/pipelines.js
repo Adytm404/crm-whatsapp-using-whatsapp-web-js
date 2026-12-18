@@ -10,8 +10,8 @@ function getDeviceId(req) {
 }
 
 // Every pipeline route works on one number: it must be in the caller's workspace.
-router.use((req, res, next) => {
-  if (scopedDeviceId(req, res, getDeviceId(req))) next();
+router.use(async (req, res, next) => {
+  if (await scopedDeviceId(req, res, getDeviceId(req))) next();
 });
 
 function buildPipelineSummary(pipeline, chats) {
@@ -27,14 +27,14 @@ function buildPipelineSummary(pipeline, chats) {
   };
 }
 
-router.get('/', (req, res) => {
+router.get('/', async (req, res) => {
   try {
     const deviceId = req.query.deviceId;
     if (!deviceId) return res.status(400).json({ error: 'deviceId is required' });
 
     const chatsStore = getChatsStore(deviceId);
     const chats = chatsStore ? Array.from(chatsStore.values()) : [];
-    const pipelines = getPipelines(deviceId).map((pipeline) => buildPipelineSummary(pipeline, chats));
+    const pipelines = (await getPipelines(deviceId)).map((pipeline) => buildPipelineSummary(pipeline, chats));
     res.json(pipelines);
   } catch (error) {
     console.error('Error fetching pipelines:', error);
@@ -42,12 +42,12 @@ router.get('/', (req, res) => {
   }
 });
 
-router.post('/', (req, res) => {
+router.post('/', async (req, res) => {
   try {
     const deviceId = getDeviceId(req);
     if (!deviceId) return res.status(400).json({ error: 'deviceId is required' });
 
-    const pipeline = createPipeline(deviceId, {
+    const pipeline = await createPipeline(deviceId, {
       name: req.body.name,
       stages: Array.isArray(req.body.stages) && req.body.stages.length > 0 ? req.body.stages : DEFAULT_STAGES,
       maxChats: req.body.maxChats
@@ -60,13 +60,13 @@ router.post('/', (req, res) => {
   }
 });
 
-router.put('/:pipelineId', (req, res) => {
+router.put('/:pipelineId', async (req, res) => {
   try {
     const deviceId = getDeviceId(req);
     if (!deviceId) return res.status(400).json({ error: 'deviceId is required' });
 
     const { pipelineId } = req.params;
-    const pipeline = updatePipeline(deviceId, pipelineId, {
+    const pipeline = await updatePipeline(deviceId, pipelineId, {
       name: req.body.name,
       stages: req.body.stages,
       maxChats: req.body.maxChats
@@ -80,7 +80,7 @@ router.put('/:pipelineId', (req, res) => {
   }
 });
 
-router.get('/board', (req, res) => {
+router.get('/board', async (req, res) => {
   try {
     const deviceId = req.query.deviceId;
     const pipelineId = req.query.pipelineId;
@@ -88,7 +88,7 @@ router.get('/board', (req, res) => {
     if (!deviceId) return res.status(400).json({ error: 'deviceId is required' });
     if (!pipelineId) return res.status(400).json({ error: 'pipelineId is required' });
 
-    const pipeline = findPipeline(deviceId, pipelineId);
+    const pipeline = await findPipeline(deviceId, pipelineId);
     if (!pipeline) {
       return res.status(404).json({ error: 'Pipeline not found' });
     }
@@ -112,7 +112,7 @@ router.get('/board', (req, res) => {
   }
 });
 
-router.patch('/assign', (req, res) => {
+router.patch('/assign', async (req, res) => {
   try {
     const deviceId = getDeviceId(req);
     const { chatId, pipelineId, stageId } = req.body;
@@ -132,7 +132,7 @@ router.patch('/assign', (req, res) => {
 
     let nextPipeline = null;
     if (pipelineId) {
-      const pipeline = findPipeline(deviceId, pipelineId);
+      const pipeline = await findPipeline(deviceId, pipelineId);
       if (!pipeline) {
         return res.status(404).json({ error: 'Pipeline not found' });
       }
@@ -158,7 +158,7 @@ router.patch('/assign', (req, res) => {
     };
 
     chatsStore.set(chatId, updatedChat);
-    persistDeviceStores(deviceId);
+    await persistDeviceStores(deviceId);
 
     const io = req.app.get('io');
     emitToDevice(io, deviceId, 'chat_updated', { deviceId, chat: updatedChat });

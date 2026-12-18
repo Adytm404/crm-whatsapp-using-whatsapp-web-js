@@ -12,33 +12,44 @@ function extractToken(req) {
 // Loads the user and their workspace fresh from the DB on every request/handshake,
 // so role changes, deletions and workspace suspension apply immediately.
 // Returns { user, workspace } or { error, code }.
-function loadAuthContext(token) {
+async function loadAuthContext(token) {
   if (!token) return { error: 'Authentication required', code: 'AUTH_REQUIRED' };
   const payload = verifyToken(token);
   if (!payload?.sub) return { error: 'Invalid or expired token', code: 'INVALID_TOKEN' };
-  const row = findUserById(payload.sub);
+  const row = await findUserById(payload.sub);
   if (!row) return { error: 'User no longer exists', code: 'USER_MISSING' };
-  const workspace = getWorkspace(row.workspace_id);
+  const workspace = await getWorkspace(row.workspace_id);
   if (!workspace) return { error: 'Workspace not found', code: 'WORKSPACE_MISSING' };
   if (workspace.status === 'closed') return { error: 'This workspace has been closed', code: 'WORKSPACE_CLOSED' };
   const { id, email, name, role, workspaceId, platformRole } = publicUser(row);
   return { user: { id, email, name, role, workspaceId, platformRole }, workspace: publicWorkspace(workspace) };
 }
 
-function requireAuth(req, res, next) {
-  const context = loadAuthContext(extractToken(req));
+async function requireAuth(req, res, next) {
+  let context;
+  try {
+    context = await loadAuthContext(extractToken(req));
+  } catch (error) {
+    return next(error);
+  }
   if (context.error) return res.status(401).json({ error: context.error, code: context.code });
   req.user = context.user;
   req.workspace = context.workspace;
   next();
 }
 
-function socketAuth(socket, next) {
+async function socketAuth(socket, next) {
   const token = socket.handshake?.auth?.token
     || (typeof socket.handshake?.headers?.authorization === 'string'
       ? socket.handshake.headers.authorization.replace(/^Bearer\s+/i, '')
       : null);
-  const context = loadAuthContext(token);
+  let context;
+  try {
+    context = await loadAuthContext(token);
+  } catch (error) {
+    console.error('[auth] socket handshake failed:', error.message);
+    return next(new Error('Authentication unavailable'));
+  }
   if (context.error) return next(new Error(context.error));
   socket.user = context.user;
   socket.workspace = context.workspace;

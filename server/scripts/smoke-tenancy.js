@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Workspace isolation smoke test. Boots the whole server in-process against a
-// fresh temp data dir (CRM_DATA_DIR), with the Graph API stubbed, then checks
+// fresh temp data dir (CRM_DATA_DIR) and a throwaway PostgreSQL database
+// (scripts/lib/testPg.js: DATABASE_URL server, else embedded), with the Graph
+// API stubbed, then checks
 // that workspace B can neither see nor touch workspace A's data, over HTTP and
 // Socket.IO. Prints PASS/FAIL per assertion; exits 1 on any failure.
 //
@@ -11,6 +13,7 @@ const os = require('os');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { startTestPg } = require('./lib/testPg');
 
 const DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'crm-tenancy-'));
 const APP_SECRET = 'smoke-app-secret';
@@ -121,7 +124,10 @@ async function postWebhook(payload, secret = APP_SECRET) {
   return api('POST', '/api/whatsapp/webhook', { raw, headers: { 'X-Hub-Signature-256': signature } });
 }
 
+let testPg = null;
+
 async function main() {
+  testPg = await startTestPg('tenancy');
   const { ready } = require('../index.js');
   const port = await ready;
   BASE = `http://127.0.0.1:${port}`;
@@ -259,10 +265,10 @@ async function main() {
   check('B cannot delete A\'s quick reply (404)', (await api('DELETE', `/api/chat-templates/${tplA.data?.id}`, { token: tokenB })).status === 404);
 
   // ----- Broadcasts (row inserted directly: the template path needs real Meta templates) -----
-  const { db } = require('../db');
+  const db = require('../db');
   const bcId = `${Date.now()}999`;
-  db.prepare(`INSERT INTO broadcasts (id, device_id, template_name, language, created_by, total, sent, failed, skipped, status, results_json, numbers_json, payload_json, delay_min, delay_max, scheduled_at, created_at, finished_at)
-    VALUES (?, ?, 'promo', 'id', ?, 1, 0, 0, 0, 'scheduled', '[]', '[]', '{}', 1, 1, ?, ?, NULL)`).run(bcId, idA, loginA.data?.user?.id, Date.now() + 3600e3, Date.now());
+  await db.run(`INSERT INTO broadcasts (id, device_id, template_name, language, created_by, total, sent, failed, skipped, status, results_json, numbers_json, payload_json, delay_min, delay_max, scheduled_at, created_at, finished_at)
+    VALUES (?, ?, 'promo', 'id', ?, 1, 0, 0, 0, 'scheduled', '[]', '[]', '{}', 1, 1, ?, ?, NULL)`, [bcId, idA, loginA.data?.user?.id, Date.now() + 3600e3, Date.now()]);
   const histA = await api('GET', '/api/broadcast/history', { token: tokenA });
   check('A sees its broadcast in history', histA.data?.some((b) => b.id === bcId), histA.data);
   const histB = await api('GET', '/api/broadcast/history', { token: tokenB });
@@ -323,15 +329,15 @@ async function main() {
     .every((e) => e.payload?.deviceId !== idA));
 
   // ----- Suspended / closed workspace -----
-  const { db: database } = require('../db');
-  database.prepare("UPDATE workspaces SET status = 'suspended' WHERE id = ?").run(wsB);
+  const database = require('../db');
+  await database.run("UPDATE workspaces SET status = 'suspended' WHERE id = ?", [wsB]);
   const chatB = '6281300000002@c.us';
   const suspendedSend = await api('POST', `/api/chats/${encodeURIComponent(chatB)}/send?deviceId=${idB}`, { token: tokenB, body: { message: 'x' } });
   check('suspended workspace: send -> 423 WORKSPACE_SUSPENDED', suspendedSend.status === 423 && suspendedSend.data?.code === 'WORKSPACE_SUSPENDED', suspendedSend);
   check('suspended workspace: broadcast -> 423', (await api('POST', `/api/broadcast/send?deviceId=${idB}`, { token: tokenB, body: {} })).status === 423);
   check('suspended workspace: device connect -> 423', (await api('POST', `/api/device/${idB}/connect`, { token: tokenB, body: {} })).status === 423);
   check('suspended workspace: can still read chats', (await api('GET', `/api/chats?deviceId=${idB}`, { token: tokenB })).status === 200);
-  database.prepare("UPDATE workspaces SET status = 'closed' WHERE id = ?").run(wsB);
+  await database.run("UPDATE workspaces SET status = 'closed' WHERE id = ?", [wsB]);
   check('closed workspace: API -> 401', (await api('GET', '/api/device/list', { token: tokenB })).status === 401);
   check('closed workspace: login refused (403)', (await api('POST', '/api/auth/login', { body: { email: 'admin-b@example.test', password: 'admin-b-password' } })).status === 403);
   check('workspace A unaffected', (await api('GET', '/api/device/list', { token: tokenA })).status === 200);
@@ -343,11 +349,13 @@ async function main() {
 }
 
 main()
-  .then((failed) => {
-    try { fs.rmSync(DATA_DIR, { recursive: true, force: true }); } catch { /* Windows may still hold the DB */ }
-    process.exit(failed ? 1 : 0);
+  .then(async (failed) => {
+    try { fs.rmSync(DATA_DIR, { recursive: true, force: true }); } catch { /* Windows may still hold files */ }
+    if (testPg) await testPg.exit(failed ? 1 : 0);
+    else process.exit(failed ? 1 : 0);
   })
-  .catch((error) => {
+  .catch(async (error) => {
     console.error('smoke-tenancy crashed:', error);
-    process.exit(1);
+    if (testPg) await testPg.exit(1);
+    else process.exit(1);
   });

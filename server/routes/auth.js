@@ -21,8 +21,8 @@ const LOGIN_MAX_FAILS = 5;
 const loginFails = new Map(); // key -> { count, first }
 
 // Login/me/register payload: the user plus their workspace and platform role.
-function sessionPayload(row) {
-  const workspace = publicWorkspace(getWorkspace(row.workspace_id));
+async function sessionPayload(row) {
+  const workspace = publicWorkspace(await getWorkspace(row.workspace_id));
   const user = publicUser(row);
   return { user: { ...user, workspace }, workspace, platformRole: user.platformRole };
 }
@@ -62,18 +62,18 @@ router.post('/login', async (req, res) => {
   if (lockedMinutes) {
     return res.status(429).json({ error: `Too many failed attempts. Try again in ${lockedMinutes} minute(s).` });
   }
-  const user = findUserByEmail(normalizedEmail);
+  const user = await findUserByEmail(normalizedEmail);
   const ok = user ? await verifyPassword(password, user.password_hash) : false;
   if (!ok) {
     noteFail(key);
     return res.status(401).json({ error: 'Invalid email or password' });
   }
   loginFails.delete(key);
-  const workspace = getWorkspace(user.workspace_id);
+  const workspace = await getWorkspace(user.workspace_id);
   if (!workspace) return res.status(403).json({ error: 'Akun ini belum terhubung ke workspace. Hubungi admin.', code: 'WORKSPACE_MISSING' });
   if (workspace.status === 'closed') return res.status(403).json({ error: 'Workspace ini sudah ditutup.', code: 'WORKSPACE_CLOSED' });
   const token = issueToken(user);
-  res.json({ token, ...sessionPayload(user) });
+  res.json({ token, ...(await sessionPayload(user)) });
 });
 
 router.get('/registration', (req, res) => {
@@ -99,11 +99,11 @@ router.post('/register', async (req, res) => {
   if (String(password || '').length < 8) {
     return res.status(400).json({ error: 'Password minimal 8 karakter' });
   }
-  if (findUserByEmail(normalizedEmail)) {
+  if (await findUserByEmail(normalizedEmail)) {
     return res.status(409).json({ error: 'Email sudah terdaftar' });
   }
   // Every sign-up is a new business: its own workspace, with this user as its admin.
-  const workspace = createWorkspace(cleanBusinessName);
+  const workspace = await createWorkspace(cleanBusinessName);
   let user;
   try {
     user = await createUser({
@@ -114,17 +114,17 @@ router.post('/register', async (req, res) => {
       workspaceId: workspace.id
     });
   } catch (error) {
-    deleteWorkspace(workspace.id);
+    await deleteWorkspace(workspace.id).catch(() => {});
     if (/UNIQUE/i.test(error.message)) return res.status(409).json({ error: 'Email sudah terdaftar' });
     console.error('[auth] registration failed:', error);
     return res.status(500).json({ error: 'Pendaftaran gagal, coba lagi' });
   }
-  res.status(201).json({ token: issueToken(user), ...sessionPayload(user) });
+  res.status(201).json({ token: issueToken(user), ...(await sessionPayload(user)) });
 });
 
-router.get('/me', requireAuth, (req, res) => {
-  const row = findUserById(req.user.id);
-  res.json(sessionPayload(row));
+router.get('/me', requireAuth, async (req, res) => {
+  const row = await findUserById(req.user.id);
+  res.json(await sessionPayload(row));
 });
 
 router.post('/logout', requireAuth, (req, res) => {
@@ -139,7 +139,7 @@ router.post('/change-password', requireAuth, async (req, res) => {
   if (String(newPassword).length < 6) {
     return res.status(400).json({ error: 'New password must be at least 6 characters' });
   }
-  const user = findUserById(req.user.id);
+  const user = await findUserById(req.user.id);
   if (!user) return res.status(404).json({ error: 'User not found' });
   const ok = await verifyPassword(currentPassword, user.password_hash);
   if (!ok) return res.status(401).json({ error: 'Current password incorrect' });

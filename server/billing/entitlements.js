@@ -3,8 +3,10 @@
 // denied entitlement as "pause gracefully" (the AI agent hands the chat to a
 // person with reason 'needs_deposit'), never as a crash.
 //
-//   checkEntitlement(workspaceId, feature) -> { allowed, reason }
-//   recordUsage(workspaceId, meter, quantity, meta) -> void
+//   await checkEntitlement(workspaceId, feature) -> { allowed, reason }
+//   await recordUsage(workspaceId, meter, quantity, meta)
+// Both are async so a DB-backed implementation can replace the bodies without
+// touching the callers.
 const FEATURES = [
   'ai_reply', 'assistant', 'draft', 'knowledge_import', 'mcp',
   'auto_responder', 'broadcast', 'pipeline_ai', 'extra_channel'
@@ -15,13 +17,13 @@ const METERS = ['ai_reply', 'knowledge_import_page'];
 const overrides = new Map(); // `${workspaceId}|${feature}` -> { allowed, reason }
 const usageListeners = new Set();
 
-function checkEntitlement(workspaceId, feature) {
+async function checkEntitlement(workspaceId, feature) {
   const override = overrides.get(`${workspaceId}|${feature}`) || overrides.get(`*|${feature}`);
   if (override) return { ...override };
   return { allowed: true, reason: 'ok' };
 }
 
-function recordUsage(workspaceId, meter, quantity = 1, meta = {}) {
+async function recordUsage(workspaceId, meter, quantity = 1, meta = {}) {
   if (!workspaceId || !METERS.includes(meter)) return;
   const event = { workspaceId, meter, quantity: Number(quantity) || 0, meta: meta || {}, at: Date.now() };
   for (const listener of usageListeners) {

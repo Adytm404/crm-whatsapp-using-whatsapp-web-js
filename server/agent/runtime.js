@@ -10,7 +10,7 @@
 const OpenAI = require('openai');
 const { getAiSettings, getTimePartsInTimezone } = require('../aiSettings');
 const { checkEntitlement, recordUsage } = require('../billing/entitlements');
-const { getAiKnowledgeBaseById, normalizeKnowledgeItems } = require('../aiKnowledgeBases');
+const { normalizeKnowledgeItems } = require('../aiKnowledgeBases');
 const store = require('../knowledge/store');
 const questions = require('../knowledge/questions');
 const runs = require('./runs');
@@ -95,26 +95,27 @@ function withTimeout(promise, ms, label) {
 
 // ---------- Context ----------
 
-function agentCollectionIds(workspaceId, agent) {
+async function agentCollectionIds(workspaceId, agent) {
   const ids = [...(agent?.collectionIds || [])];
   if (agent?.knowledgeBaseId) ids.push(store.legacyCollectionId(agent.knowledgeBaseId));
-  return store.filterCollectionIds(workspaceId, ids);
+  return await store.filterCollectionIds(workspaceId, ids);
 }
 
-// Legacy chatbots without a knowledge base keep their inline items.
+// Legacy chatbots without a knowledge base keep their inline items (a chatbot
+// with a knowledge base reads it through its mirrored collection instead).
 function inlineKnowledge(agent) {
   if (!agent || agent.knowledgeBaseId) return '';
-  const kbItems = agent.knowledgeBaseId ? (getAiKnowledgeBaseById(agent.knowledgeBaseId)?.items || []) : [];
-  const items = kbItems.length ? kbItems : normalizeKnowledgeItems(agent.knowledgeItems);
+  const items = normalizeKnowledgeItems(agent.knowledgeItems);
   return items.map((item, i) => `[note] ${item.title || `Knowledge ${i + 1}`}\n${item.content}`).join('\n\n').slice(0, SMALL_COLLECTION_CHARS);
 }
 
-function retrieveKnowledge(workspaceId, collectionIds, queryText) {
-  const matched = store.searchKnowledge(workspaceId, collectionIds, queryText, { limit: KNOWLEDGE_TOP_K });
+async function retrieveKnowledge(workspaceId, collectionIds, queryText) {
+  const matched = await store.searchKnowledge(workspaceId, collectionIds, queryText, { limit: KNOWLEDGE_TOP_K });
   let extra = [];
   // Small collections (typical for migrated chatbots) are sent whole, as before.
   if (collectionIds.length) {
-    const all = collectionIds.flatMap((id) => store.listEntries(workspaceId, { collectionId: id, limit: 40 }));
+    const all = [];
+    for (const id of collectionIds) all.push(...await store.listEntries(workspaceId, { collectionId: id, limit: 40 }));
     const total = all.reduce((sum, e) => sum + store.entryToPromptText(e).length, 0);
     if (all.length <= 30 && total <= SMALL_COLLECTION_CHARS) {
       const seen = new Set(matched.map((e) => e.id));
@@ -181,7 +182,7 @@ async function toolLoop({ client, model, messages, registry, ctx, run }) {
       if (useTools && toolsRejected(error)) {
         // Provider without function calling: knowledge-only mode.
         console.warn(`[agent] provider rejected tools (${error.message}); continuing without tools`);
-        run.addStep({ kind: 'guardrail', name: 'tools_unsupported', label: 'Knowledge-only mode', result: error.message, status: 'warning' });
+        await run.addStep({ kind: 'guardrail', name: 'tools_unsupported', label: 'Knowledge-only mode', result: error.message, status: 'warning' });
         useTools = false;
         out.toolsMode = 'knowledge_only';
         for (let i = messages.length - 1; i >= 0; i -= 1) {
@@ -197,7 +198,7 @@ async function toolLoop({ client, model, messages, registry, ctx, run }) {
     out.tokensOut += completion.usage?.completion_tokens || 0;
     const choice = completion.choices?.[0]?.message || {};
     const toolCalls = useTools ? (choice.tool_calls || []).filter((tc) => tc?.function?.name) : [];
-    run.addStep({ kind: 'model', name: model, label: toolCalls.length ? `Model asked for ${toolCalls.length} tool call(s)` : 'Model reply', result: stripThinking(choice.content || ''), durationMs: Date.now() - started });
+    await run.addStep({ kind: 'model', name: model, label: toolCalls.length ? `Model asked for ${toolCalls.length} tool call(s)` : 'Model reply', result: stripThinking(choice.content || ''), durationMs: Date.now() - started });
 
     if (!toolCalls.length) {
       out.text = stripThinking(choice.content || '');
@@ -206,7 +207,7 @@ async function toolLoop({ client, model, messages, registry, ctx, run }) {
     if (call === MAX_MODEL_CALLS - 1) {
       out.stepLimit = true;
       out.text = stripThinking(choice.content || '');
-      run.addStep({ kind: 'guardrail', name: 'step_limit', label: 'Step limit reached', status: 'warning' });
+      await run.addStep({ kind: 'guardrail', name: 'step_limit', label: 'Step limit reached', status: 'warning' });
       return out;
     }
 
@@ -225,7 +226,7 @@ async function toolLoop({ client, model, messages, registry, ctx, run }) {
       const needsApproval = tool.policy === 'approval'
         || (tool.source === 'connection' && !conn.isWriteTool(tool.toolName) && conn.isWriteCall(tool.toolName, args));
       if (needsApproval && ctx.mode === 'customer') {
-        const approval = runs.createApproval({
+        const approval = await runs.createApproval({
           workspaceId: ctx.workspaceId,
           runId: run.id,
           agentId: ctx.agent?.id || null,
@@ -238,7 +239,7 @@ async function toolLoop({ client, model, messages, registry, ctx, run }) {
           summary: `${tool.label}: ${JSON.stringify(runs.maskArgs(args)).slice(0, 200)}`
         });
         out.approvals.push(approval);
-        run.addStep({ kind: 'approval', name: tool.toolName || tool.name, label: tool.label, serverId: tool.serverId || null, args, result: 'Waiting for approval', status: 'pending' });
+        await run.addStep({ kind: 'approval', name: tool.toolName || tool.name, label: tool.label, serverId: tool.serverId || null, args, result: 'Waiting for approval', status: 'pending' });
         realtime.toWorkspace(ctx.workspaceId, 'tool_approval_requested', { deviceId: ctx.deviceId, chatId: ctx.chatId, approval });
         messages.push({ role: 'tool', tool_call_id: tc.id, content: wrapToolData(tc.function.name, { status: 'pending_approval', note: 'An admin must approve this action first. Tell the customer you are checking and will follow up.' }) });
         continue;
@@ -249,10 +250,10 @@ async function toolLoop({ client, model, messages, registry, ctx, run }) {
         continue;
       }
       if (tool.source === 'connection') {
-        const entitlement = checkEntitlement(ctx.workspaceId, 'mcp');
+        const entitlement = await checkEntitlement(ctx.workspaceId, 'mcp');
         if (!entitlement.allowed) {
           out.failures.push({ tool: tool.label, error: 'needs_deposit', needsDeposit: true });
-          run.addStep({ kind: 'tool', name: tool.toolName, label: tool.label, serverId: tool.serverId, args, result: entitlement.reason, status: 'denied' });
+          await run.addStep({ kind: 'tool', name: tool.toolName, label: tool.label, serverId: tool.serverId, args, result: entitlement.reason, status: 'denied' });
           messages.push({ role: 'tool', tool_call_id: tc.id, content: wrapToolData(tc.function.name, { error: 'Not available right now.' }) });
           continue;
         }
@@ -261,11 +262,11 @@ async function toolLoop({ client, model, messages, registry, ctx, run }) {
       try {
         const result = await withTimeout(Promise.resolve().then(() => tool.execute(args, ctx)), TOOL_TIMEOUT_MS, tool.label);
         out.successfulTools += tool.name === 'no_answer' || tool.name === 'handoff_to_human' ? 0 : 1;
-        run.addStep({ kind: 'tool', name: tool.toolName || tool.name, label: result?.label || tool.label, serverId: tool.serverId || null, args, result: typeof result?.data === 'string' ? result.data : JSON.stringify(result?.data ?? null), status: 'ok', durationMs: Date.now() - toolStarted });
+        await run.addStep({ kind: 'tool', name: tool.toolName || tool.name, label: result?.label || tool.label, serverId: tool.serverId || null, args, result: typeof result?.data === 'string' ? result.data : JSON.stringify(result?.data ?? null), status: 'ok', durationMs: Date.now() - toolStarted });
         messages.push({ role: 'tool', tool_call_id: tc.id, content: wrapToolData(tc.function.name, result?.data ?? null) });
       } catch (error) {
         out.failures.push({ tool: tool.label, error: error.message });
-        run.addStep({ kind: 'tool', name: tool.toolName || tool.name, label: tool.label, serverId: tool.serverId || null, args, result: error.message, status: 'error', durationMs: Date.now() - toolStarted });
+        await run.addStep({ kind: 'tool', name: tool.toolName || tool.name, label: tool.label, serverId: tool.serverId || null, args, result: error.message, status: 'error', durationMs: Date.now() - toolStarted });
         messages.push({ role: 'tool', tool_call_id: tc.id, content: wrapToolData(tc.function.name, { error: error.message }) });
       }
     }
@@ -302,8 +303,8 @@ async function sendHandoffMessage(ctx, rules, { replyTo, runId }) {
   }
 }
 
-function handoff(ctx, run, { reason, rules, sendMessage = true, replyTo, label }) {
-  run.addStep({ kind: 'handoff', name: 'handoff', label: label || `Handed to the team · ${reason}`, result: reason, status: 'ok' });
+async function handoff(ctx, run, { reason, rules, sendMessage = true, replyTo, label }) {
+  await run.addStep({ kind: 'handoff', name: 'handoff', label: label || `Handed to the team · ${reason}`, result: reason, status: 'ok' });
   return (async () => {
     const sent = sendMessage ? await sendHandoffMessage(ctx, rules, { replyTo, runId: run.id }) : null;
     wa().markHandoff(ctx.deviceId, ctx.chatId, reason, { pauseHours: rules.pauseHours });
@@ -329,36 +330,36 @@ function runInboundAgent({ device, chat, message, agent }) {
 
 async function inboundRun({ device, chat, message, agent, trigger = 'inbound', resumeNote = null, excludeTools = [] }) {
   const workspaceId = device.workspaceId;
-  const settings = getAiSettings();
+  const settings = await getAiSettings();
   const rules = agent.handoffRules;
-  const run = runs.startRun({ workspaceId, agentId: agent.id, deviceId: device.id, chatId: chat.id, trigger, inputText: resumeNote ? `[${trigger}] ${message?.body || ''}` : message?.body || '', model: settings.model });
+  const run = await runs.startRun({ workspaceId, agentId: agent.id, deviceId: device.id, chatId: chat.id, trigger, inputText: resumeNote ? `[${trigger}] ${message?.body || ''}` : message?.body || '', model: settings.model });
   const ctx = {
     mode: 'customer', workspaceId, deviceId: device.id, chatId: chat.id, chat, agent, runId: run.id,
-    collectionIds: agentCollectionIds(workspaceId, agent), sources: new Set(), inputText: message?.body || '', handoff: null, noAnswer: null
+    collectionIds: await agentCollectionIds(workspaceId, agent), sources: new Set(), inputText: message?.body || '', handoff: null, noAnswer: null
   };
   const replyTo = message?.id || undefined;
-  const finish = (fields) => {
-    const result = run.finish(fields);
+  const finish = async (fields) => {
+    const result = await run.finish(fields);
     emitRun(result);
     return result;
   };
 
   try {
     // Billing seam: no balance → pause gracefully.
-    const entitlement = checkEntitlement(workspaceId, 'ai_reply');
+    const entitlement = await checkEntitlement(workspaceId, 'ai_reply');
     if (!entitlement.allowed) {
       await handoff(ctx, run, { reason: 'needs_deposit', rules, sendMessage: false, label: 'AI paused · needs deposit' });
-      return finish({ status: 'handoff', handoffReason: 'needs_deposit' });
+      return await finish({ status: 'handoff', handoffReason: 'needs_deposit' });
     }
     if (!wa().serviceWindowOpen(chat)) {
       if (rules.enabled && rules.rules.window_closed) await handoff(ctx, run, { reason: 'window_closed', rules, sendMessage: false, label: '24-hour window closed' });
-      return finish({ status: rules.rules.window_closed ? 'handoff' : 'skipped', handoffReason: 'window_closed' });
+      return await finish({ status: rules.rules.window_closed ? 'handoff' : 'skipped', handoffReason: 'window_closed' });
     }
     if (!resumeNote) {
       const detected = detectHandoff(message?.body, rules);
       if (detected) {
         const sent = await handoff(ctx, run, { reason: detected.reason, rules, replyTo });
-        return finish({ status: 'handoff', handoffReason: detected.reason, messageId: sent?.id || null, replyText: sent?.body || null });
+        return await finish({ status: 'handoff', handoffReason: detected.reason, messageId: sent?.id || null, replyText: sent?.body || null });
       }
     }
     if (!settings.apiKey || !settings.model) throw new Error('AI credentials are incomplete');
@@ -366,14 +367,14 @@ async function inboundRun({ device, chat, message, agent, trigger = 'inbound', r
     // Context
     const history = wa().getChatMessages(device.id, chat.id).filter((m) => m.id !== message?.id);
     const recentInbound = history.filter((m) => !m.fromMe).slice(-2).map((m) => m.body).join(' ');
-    const { matched, extra } = retrieveKnowledge(workspaceId, ctx.collectionIds, `${message?.body || ''} ${recentInbound}`);
+    const { matched, extra } = await retrieveKnowledge(workspaceId, ctx.collectionIds, `${message?.body || ''} ${recentInbound}`);
     matched.concat(extra).forEach((e) => ctx.sources.add(e.id));
-    run.addStep({ kind: 'retrieval', name: 'knowledge', label: matched.length ? `Knowledge · ${matched.length} match${matched.length === 1 ? '' : 'es'}` : 'Knowledge · no match', args: { query: message?.body || '' }, result: matched.map((e) => e.title).join(' | ') || 'none', status: 'ok' });
+    await run.addStep({ kind: 'retrieval', name: 'knowledge', label: matched.length ? `Knowledge · ${matched.length} match${matched.length === 1 ? '' : 'es'}` : 'Knowledge · no match', args: { query: message?.body || '' }, result: matched.map((e) => e.title).join(' | ') || 'none', status: 'ok' });
     const inline = inlineKnowledge(agent);
     const knowledgeText = [...matched, ...extra].map(store.entryToPromptText).join('\n\n') + (inline ? `\n\n${inline}` : '');
     const hasKnowledge = Boolean(knowledgeText.trim());
 
-    const registry = buildRegistry({ workspaceId, deviceId: device.id, agent, mode: 'customer', channel: device.channel, excludeTools });
+    const registry = await buildRegistry({ workspaceId, deviceId: device.id, agent, mode: 'customer', channel: device.channel, excludeTools });
     const profile = require('./tools').customerProfile(ctx);
     const system = [
       baseSystemPrompt({ businessName: device.info?.verifiedName || device.info?.pageName || device.name, channel: device.channel, maxChars: agent.maxReplyChars, timezone: settings.timezone }),
@@ -393,27 +394,27 @@ async function inboundRun({ device, chat, message, agent, trigger = 'inbound', r
     const deposit = loop.failures.find((f) => f.needsDeposit);
     if (deposit) {
       await handoff(ctx, run, { reason: 'needs_deposit', rules, sendMessage: true, replyTo, label: 'AI paused · needs deposit' });
-      return finish({ status: 'handoff', handoffReason: 'needs_deposit', ...tokens });
+      return await finish({ status: 'handoff', handoffReason: 'needs_deposit', ...tokens });
     }
     if (loop.failures.length && rules.enabled && rules.rules.tool_failure) {
       const reason = `Tool failed: ${loop.failures[0].tool}`;
       const sent = await handoff(ctx, run, { reason, rules, replyTo });
-      return finish({ status: 'handoff', handoffReason: reason, messageId: sent?.id || null, ...tokens });
+      return await finish({ status: 'handoff', handoffReason: reason, messageId: sent?.id || null, ...tokens });
     }
     if (loop.stepLimit && rules.enabled && rules.rules.step_limit) {
       const sent = await handoff(ctx, run, { reason: 'Step limit reached', rules, replyTo });
-      return finish({ status: 'handoff', handoffReason: 'Step limit reached', messageId: sent?.id || null, ...tokens });
+      return await finish({ status: 'handoff', handoffReason: 'Step limit reached', messageId: sent?.id || null, ...tokens });
     }
 
     let reply = loop.text;
     if (ctx.noAnswer) {
-      const recorded = questions.recordChatQuestion(workspaceId, { text: ctx.noAnswer, collectionId: ctx.collectionIds[0] || null, deviceId: device.id, chatId: chat.id });
+      const recorded = await questions.recordChatQuestion(workspaceId, { text: ctx.noAnswer, collectionId: ctx.collectionIds[0] || null, deviceId: device.id, chatId: chat.id });
       if (recorded?.created) realtime.toWorkspace(workspaceId, 'knowledge_question_created', { question: recorded.question });
       const streak = wa().setNoAnswerStreak(device.id, chat.id, (chat.aiNoAnswerStreak || 0) + 1);
-      run.addStep({ kind: 'guardrail', name: 'no_answer', label: 'No answer · sent to Knowledge', result: ctx.noAnswer, status: 'warning' });
+      await run.addStep({ kind: 'guardrail', name: 'no_answer', label: 'No answer · sent to Knowledge', result: ctx.noAnswer, status: 'warning' });
       if (streak >= 2 && rules.enabled && rules.rules.no_answer_twice) {
         const sent = await handoff(ctx, run, { reason: 'No answer twice in a row', rules, replyTo });
-        return finish({ status: 'handoff', handoffReason: 'No answer twice in a row', messageId: sent?.id || null, ...tokens });
+        return await finish({ status: 'handoff', handoffReason: 'No answer twice in a row', messageId: sent?.id || null, ...tokens });
       }
     } else if (!ctx.handoff && loop.approvals.length === 0) {
       wa().setNoAnswerStreak(device.id, chat.id, 0);
@@ -422,9 +423,9 @@ async function inboundRun({ device, chat, message, agent, trigger = 'inbound', r
     if (!reply && loop.approvals.length) reply = SAFE_CHECKING_REPLY;
     // A5: prices and stock need a source in this run (knowledge or a tool result).
     if (reply && mentionsFigures(reply) && !hasKnowledge && ctx.sources.size === 0 && loop.successfulTools === 0) {
-      run.addStep({ kind: 'guardrail', name: 'unsourced_figure', label: 'Blocked an unsourced price/stock', result: reply, status: 'blocked' });
+      await run.addStep({ kind: 'guardrail', name: 'unsourced_figure', label: 'Blocked an unsourced price/stock', result: reply, status: 'blocked' });
       const sent = await handoff(ctx, run, { reason: 'Price or stock without a source', rules, replyTo });
-      return finish({ status: 'handoff', handoffReason: 'Price or stock without a source', messageId: sent?.id || null, ...tokens });
+      return await finish({ status: 'handoff', handoffReason: 'Price or stock without a source', messageId: sent?.id || null, ...tokens });
     }
     if (!reply) {
       if (agent.fallbackMessage) reply = agent.fallbackMessage;
@@ -437,26 +438,26 @@ async function inboundRun({ device, chat, message, agent, trigger = 'inbound', r
     if (reply) {
       try {
         sent = await wa().sendTextMessage(device.id, chat.id, reply, { replyTo, meta: { agentRunId: run.id } });
-        recordUsage(workspaceId, 'ai_reply', 1, { runId: run.id, kind: trigger, deviceId: device.id });
+        await recordUsage(workspaceId, 'ai_reply', 1, { runId: run.id, kind: trigger, deviceId: device.id });
       } catch (error) {
         if (error.code === 'WINDOW_CLOSED') {
           await handoff(ctx, run, { reason: 'window_closed', rules, sendMessage: false, label: '24-hour window closed' });
-          return finish({ status: 'handoff', handoffReason: 'window_closed', ...tokens });
+          return await finish({ status: 'handoff', handoffReason: 'window_closed', ...tokens });
         }
         throw error;
       }
     }
     if (ctx.handoff) {
-      run.addStep({ kind: 'handoff', name: 'handoff', label: `Handed to the team · ${ctx.handoff.reason}`, result: ctx.handoff.reason, status: 'ok' });
+      await run.addStep({ kind: 'handoff', name: 'handoff', label: `Handed to the team · ${ctx.handoff.reason}`, result: ctx.handoff.reason, status: 'ok' });
       if (!sent) await sendHandoffMessage(ctx, rules, { replyTo, runId: run.id });
       wa().markHandoff(device.id, chat.id, ctx.handoff.reason, { pauseHours: rules.pauseHours });
-      return finish({ status: 'handoff', handoffReason: ctx.handoff.reason, messageId: sent?.id || null, replyText: reply, ...tokens });
+      return await finish({ status: 'handoff', handoffReason: ctx.handoff.reason, messageId: sent?.id || null, replyText: reply, ...tokens });
     }
-    return finish({ status: loop.approvals.length ? 'waiting_approval' : 'replied', messageId: sent?.id || null, replyText: reply, ...tokens });
+    return await finish({ status: loop.approvals.length ? 'waiting_approval' : 'replied', messageId: sent?.id || null, replyText: reply, ...tokens });
   } catch (error) {
     console.error(`[agent] run ${run.id} failed: ${error.message}`);
-    run.addStep({ kind: 'error', name: 'error', label: 'Error', result: error.message, status: 'error' });
-    const result = finish({ status: 'error', error: error.message });
+    await run.addStep({ kind: 'error', name: 'error', label: 'Error', result: error.message, status: 'error' });
+    const result = await finish({ status: 'error', error: error.message });
     if (agent.fallbackMessage && wa().serviceWindowOpen(chat)) {
       await wa().sendTextMessage(device.id, chat.id, agent.fallbackMessage, { replyTo, meta: { agentRunId: run.id } }).catch(() => {});
     }
@@ -484,37 +485,37 @@ function findDevice(deviceId) {
 // Approve: run the tool, then a new run continues the conversation with the
 // result. Reject: the chat goes to a person.
 async function decideToolApproval(approvalId, workspaceId, decision, user) {
-  const approval = runs.getApproval(approvalId, workspaceId);
+  const approval = await runs.getApproval(approvalId, workspaceId);
   if (!approval) throw new ApprovalError('Approval not found', 404);
   if (!['approved', 'rejected'].includes(decision)) throw new ApprovalError('Decision must be approved or rejected');
-  if (!runs.decideApproval(approval.id, decision, user?.id || null)) throw new ApprovalError('This action was already decided', 409);
-  const decided = runs.getApproval(approval.id);
+  if (!await runs.decideApproval(approval.id, decision, user?.id || null)) throw new ApprovalError('This action was already decided', 409);
+  const decided = await runs.getApproval(approval.id);
   realtime.toWorkspace(workspaceId, 'tool_approval_decided', { deviceId: decided.deviceId, chatId: decided.chatId, approval: decided });
 
   const device = findDevice(decided.deviceId);
   const chat = device ? wa().getChat(decided.deviceId, decided.chatId) : null;
   const { getAiChatbotById } = require('../aiChatbots');
-  const agent = resolveAgent(getAiChatbotById(decided.agentId) || { id: null, tools: normalizeAgentTools(null), handoffRules: normalizeHandoffRules(null), collectionIds: [] });
+  const agent = resolveAgent(await getAiChatbotById(decided.agentId) || { id: null, tools: normalizeAgentTools(null), handoffRules: normalizeHandoffRules(null), collectionIds: [] });
   if (!device || !chat) {
-    return { approval: runs.finishApproval(decided.id, decision === 'approved' ? 'failed' : 'rejected', 'Chat no longer exists'), run: null };
+    return { approval: await runs.finishApproval(decided.id, decision === 'approved' ? 'failed' : 'rejected', 'Chat no longer exists'), run: null };
   }
 
   if (decision === 'rejected') {
-    const finished = runs.finishApproval(decided.id, 'rejected', `Rejected by ${user?.name || 'an admin'}`);
+    const finished = await runs.finishApproval(decided.id, 'rejected', `Rejected by ${user?.name || 'an admin'}`);
     wa().markHandoff(device.id, chat.id, `Action rejected: ${decided.toolLabel || decided.tool}`, { pauseHours: agent.handoffRules.pauseHours });
     realtime.toWorkspace(workspaceId, 'tool_approval_decided', { deviceId: finished.deviceId, chatId: finished.chatId, approval: finished });
     return { approval: finished, run: null };
   }
 
   // Approved: execute exactly the stored call.
-  const registry = buildRegistry({ workspaceId, deviceId: device.id, agent, mode: 'customer', channel: device.channel });
+  const registry = await buildRegistry({ workspaceId, deviceId: device.id, agent, mode: 'customer', channel: device.channel });
   const tool = registry.find((t) => (decided.serverId ? t.serverId === decided.serverId && t.toolName === decided.tool : t.source === 'builtin' && t.name === decided.tool));
   const ctx = { mode: 'customer', workspaceId, deviceId: device.id, chatId: chat.id, chat, agent, runId: decided.runId, collectionIds: [], sources: new Set() };
   let resultText;
   let ok = false;
   if (!tool) {
     resultText = 'The tool is no longer available (connection removed, revoked or turned off).';
-  } else if (tool.source === 'connection' && !checkEntitlement(workspaceId, 'mcp').allowed) {
+  } else if (tool.source === 'connection' && !(await checkEntitlement(workspaceId, 'mcp')).allowed) {
     resultText = 'needs_deposit';
   } else {
     try {
@@ -525,7 +526,7 @@ async function decideToolApproval(approvalId, workspaceId, decision, user) {
       resultText = error.message;
     }
   }
-  const finished = runs.finishApproval(decided.id, ok ? 'executed' : 'failed', resultText);
+  const finished = await runs.finishApproval(decided.id, ok ? 'executed' : 'failed', resultText);
   realtime.toWorkspace(workspaceId, 'tool_approval_decided', { deviceId: finished.deviceId, chatId: finished.chatId, approval: finished });
 
   const label = decided.toolLabel || humanize(decided.tool);
@@ -551,14 +552,14 @@ async function decideToolApproval(approvalId, workspaceId, decision, user) {
 // ---------- Drafts (T2) ----------
 
 async function draftReply({ workspaceId, deviceId, chatId, user }) {
-  const entitlement = checkEntitlement(workspaceId, 'draft');
+  const entitlement = await checkEntitlement(workspaceId, 'draft');
   if (!entitlement.allowed) {
     const error = new Error('AI drafts are paused until the balance is topped up');
     error.status = 402;
     error.code = 'needs_deposit';
     throw error;
   }
-  const settings = getAiSettings();
+  const settings = await getAiSettings();
   if (!settings.apiKey || !settings.model) {
     const error = new Error('AI is not configured yet');
     error.status = 400;
@@ -572,21 +573,21 @@ async function draftReply({ workspaceId, deviceId, chatId, user }) {
     throw error;
   }
   const { getPrimaryAgent } = require('../aiChatbots');
-  const primary = getPrimaryAgent(deviceId);
+  const primary = await getPrimaryAgent(deviceId);
   const agent = resolveAgent(primary || {
-    id: null, systemPrompt: '', historyCount: 10, collectionIds: store.listCollections(workspaceId).map((c) => c.id),
+    id: null, systemPrompt: '', historyCount: 10, collectionIds: (await store.listCollections(workspaceId)).map((c) => c.id),
     tools: { builtin: ['get_customer', 'search_knowledge', 'search_quick_replies'], connections: 'all' }
   });
-  const run = runs.startRun({ workspaceId, agentId: agent.id, deviceId, chatId, userId: user?.id || null, trigger: 'draft', model: settings.model });
-  const ctx = { mode: 'draft', workspaceId, deviceId, chatId, chat, agent, runId: run.id, collectionIds: agentCollectionIds(workspaceId, agent), sources: new Set() };
-  if (!primary) ctx.collectionIds = store.listCollections(workspaceId).map((c) => c.id);
+  const run = await runs.startRun({ workspaceId, agentId: agent.id, deviceId, chatId, userId: user?.id || null, trigger: 'draft', model: settings.model });
+  const ctx = { mode: 'draft', workspaceId, deviceId, chatId, chat, agent, runId: run.id, collectionIds: await agentCollectionIds(workspaceId, agent), sources: new Set() };
+  if (!primary) ctx.collectionIds = (await store.listCollections(workspaceId)).map((c) => c.id);
   try {
     const history = wa().getChatMessages(deviceId, chatId);
     const lastInbound = history.filter((m) => !m.fromMe).slice(-3).map((m) => m.body).join(' ');
-    const { matched, extra } = retrieveKnowledge(workspaceId, ctx.collectionIds, lastInbound);
-    run.addStep({ kind: 'retrieval', name: 'knowledge', label: `Knowledge · ${matched.length} match${matched.length === 1 ? '' : 'es'}`, result: matched.map((e) => e.title).join(' | ') || 'none' });
+    const { matched, extra } = await retrieveKnowledge(workspaceId, ctx.collectionIds, lastInbound);
+    await run.addStep({ kind: 'retrieval', name: 'knowledge', label: `Knowledge · ${matched.length} match${matched.length === 1 ? '' : 'es'}`, result: matched.map((e) => e.title).join(' | ') || 'none' });
     const knowledgeText = [...matched, ...extra].map(store.entryToPromptText).join('\n\n') + (inlineKnowledge(agent) ? `\n\n${inlineKnowledge(agent)}` : '');
-    const registry = buildRegistry({ workspaceId, deviceId, agent, mode: 'draft', channel: device.channel });
+    const registry = await buildRegistry({ workspaceId, deviceId, agent, mode: 'draft', channel: device.channel });
     const system = [
       baseSystemPrompt({ businessName: device.info?.verifiedName || device.name, channel: device.channel, maxChars: agent.maxReplyChars, timezone: settings.timezone }),
       'You are drafting the next reply for a team member, who will edit and send it. Write only the reply text. If you lack information, write the best safe reply and leave a placeholder like [cek harga].',
@@ -598,12 +599,12 @@ async function draftReply({ workspaceId, deviceId, chatId, user }) {
     if (messages[messages.length - 1]?.role !== 'user') messages.push({ role: 'user', content: '(Draft the next reply from the business.)' });
     const loop = await toolLoop({ client: createClient(settings), model: settings.model, messages, registry, ctx, run });
     const text = capLength(loop.text, agent.maxReplyChars);
-    const finished = run.finish({ status: 'draft', replyText: text, toolsMode: loop.toolsMode, tokensIn: loop.tokensIn, tokensOut: loop.tokensOut });
-    recordUsage(workspaceId, 'ai_reply', 1, { runId: run.id, kind: 'draft', deviceId });
+    const finished = await run.finish({ status: 'draft', replyText: text, toolsMode: loop.toolsMode, tokensIn: loop.tokensIn, tokensOut: loop.tokensOut });
+    await recordUsage(workspaceId, 'ai_reply', 1, { runId: run.id, kind: 'draft', deviceId });
     return { text, run: finished };
   } catch (error) {
-    run.addStep({ kind: 'error', name: 'error', label: 'Error', result: error.message, status: 'error' });
-    run.finish({ status: 'error', error: error.message });
+    await run.addStep({ kind: 'error', name: 'error', label: 'Error', result: error.message, status: 'error' });
+    await run.finish({ status: 'error', error: error.message });
     throw error;
   }
 }
@@ -611,14 +612,14 @@ async function draftReply({ workspaceId, deviceId, chatId, user }) {
 // ---------- Tanya AI (T1) ----------
 
 async function askAssistant({ workspaceId, workspaceName, user, question, history = [] }) {
-  const entitlement = checkEntitlement(workspaceId, 'assistant');
+  const entitlement = await checkEntitlement(workspaceId, 'assistant');
   if (!entitlement.allowed) {
     const error = new Error('Tanya AI is paused until the balance is topped up');
     error.status = 402;
     error.code = 'needs_deposit';
     throw error;
   }
-  const settings = getAiSettings();
+  const settings = await getAiSettings();
   if (!settings.apiKey || !settings.model) {
     const error = new Error('AI is not configured yet');
     error.status = 400;
@@ -630,10 +631,10 @@ async function askAssistant({ workspaceId, workspaceName, user, question, histor
     error.status = 400;
     throw error;
   }
-  const run = runs.startRun({ workspaceId, userId: user?.id || null, trigger: 'staff_ask', inputText: text, model: settings.model });
+  const run = await runs.startRun({ workspaceId, userId: user?.id || null, trigger: 'staff_ask', inputText: text, model: settings.model });
   const ctx = { mode: 'staff', workspaceId, user, runId: run.id, sources: new Set() };
   try {
-    const registry = buildRegistry({ workspaceId, mode: 'staff' });
+    const registry = await buildRegistry({ workspaceId, mode: 'staff' });
     const now = getTimePartsInTimezone(new Date(), settings.timezone);
     const system = [
       `You are "Tanya AI", the assistant for the team of "${workspaceName || 'this business'}" inside their CRM (WhatsApp, Instagram and Messenger inbox, pipeline, customers, knowledge).`,
@@ -647,12 +648,12 @@ async function askAssistant({ workspaceId, workspaceName, user, question, histor
     const messages = [{ role: 'system', content: system }, ...prior, { role: 'user', content: text }];
     const loop = await toolLoop({ client: createClient(settings), model: settings.model, messages, registry, ctx, run });
     const answer = loop.text || 'Maaf, saya belum bisa menjawab itu.';
-    const finished = run.finish({ status: 'answered', replyText: answer, toolsMode: loop.toolsMode, tokensIn: loop.tokensIn, tokensOut: loop.tokensOut });
-    recordUsage(workspaceId, 'ai_reply', 1, { runId: run.id, kind: 'assistant' });
+    const finished = await run.finish({ status: 'answered', replyText: answer, toolsMode: loop.toolsMode, tokensIn: loop.tokensIn, tokensOut: loop.tokensOut });
+    await recordUsage(workspaceId, 'ai_reply', 1, { runId: run.id, kind: 'assistant' });
     return { answer, run: finished };
   } catch (error) {
-    run.addStep({ kind: 'error', name: 'error', label: 'Error', result: error.message, status: 'error' });
-    run.finish({ status: 'error', error: error.message });
+    await run.addStep({ kind: 'error', name: 'error', label: 'Error', result: error.message, status: 'error' });
+    await run.finish({ status: 'error', error: error.message });
     throw error;
   }
 }

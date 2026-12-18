@@ -7,10 +7,10 @@
 // handleWebhookPayload, dispatched on payload.object); outbound goes through the
 // device's channel adapter. Chats, the 24-hour window, automations and socket
 // events are channel-neutral. Chats and messages are cached in per-device Maps
-// and written through to SQLite.
+// and written through to PostgreSQL (batched upserts, see markDirty).
 const path = require('path');
 const fs = require('fs');
-const { db, jsonStringify, jsonParse, toInt, fromInt, DATA_DIR } = require('./db');
+const { one, many, run, tx, jsonStringify, jsonParse, toInt, fromInt, DATA_DIR } = require('./db');
 const { findMatchingAutoResponder, recordAutoResponse } = require('./autoResponder');
 const { findMatchingAiChatbot } = require('./aiChatbots');
 const { extractDigits, formatPhoneNumber } = require('./phoneNumbers');
@@ -41,35 +41,25 @@ for (const dir of [DATA_DIR, MEDIA_DIR, UPLOADS_DIR]) {
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
 }
 
-const selectDevicesStmt = db.prepare(`
+const SELECT_DEVICES_SQL = `
   SELECT id, name, workspace_id, created_at, phone_number_id, waba_id, access_token, connection_type, phone_info_json, connected_at,
          channel, page_id, ig_user_id, channel_info_json, token_expires_at
-  FROM devices ORDER BY created_at ASC
-`);
-const insertDeviceStmt = db.prepare('INSERT OR IGNORE INTO devices (id, name, created_at, workspace_id, channel) VALUES (?, ?, ?, ?, ?)');
-const deleteDeviceStmt = db.prepare('DELETE FROM devices WHERE id = ?');
-const updateCredentialsStmt = db.prepare(`
+  FROM devices`;
+const UPDATE_CREDENTIALS_SQL = `
   UPDATE devices SET phone_number_id = ?, waba_id = ?, access_token = ?, connection_type = ?, phone_info_json = ?, connected_at = ?
-  WHERE id = ?
-`);
-const updatePhoneInfoStmt = db.prepare('UPDATE devices SET phone_info_json = ? WHERE id = ?');
-const updatePageCredentialsStmt = db.prepare(`
+  WHERE id = ?`;
+const UPDATE_PAGE_CREDENTIALS_SQL = `
   UPDATE devices SET page_id = ?, ig_user_id = ?, access_token = ?, connection_type = ?, channel_info_json = ?, connected_at = ?, token_expires_at = ?
-  WHERE id = ?
-`);
-const updateChannelInfoStmt = db.prepare('UPDATE devices SET channel_info_json = ? WHERE id = ?');
-const findDeviceByPhoneNumberIdStmt = db.prepare('SELECT id FROM devices WHERE phone_number_id = ?');
+  WHERE id = ?`;
 
-const selectChatsStmt = db.prepare('SELECT * FROM chats WHERE device_id = ?');
-const selectMessagesStmt = db.prepare('SELECT * FROM messages WHERE device_id = ? ORDER BY chat_id, timestamp ASC');
-const upsertChatStmt = db.prepare(`
-  INSERT INTO chats (
-    device_id, chat_id, name, is_group, phone_number, formatted_phone_number,
-    pipeline_json, unread_count, last_message_json, timestamp, profile_pic, user_id,
-    assigned_user_id, bot_paused_until, opted_out, opted_out_at, custom_name, tags_json, notes, channel,
-    needs_human, handoff_reason, handoff_at, ai_no_answer_streak
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  ON CONFLICT(device_id, chat_id) DO UPDATE SET
+const CHAT_COLUMNS = [
+  'device_id', 'chat_id', 'name', 'is_group', 'phone_number', 'formatted_phone_number',
+  'pipeline_json', 'unread_count', 'last_message_json', 'timestamp', 'profile_pic', 'user_id',
+  'assigned_user_id', 'bot_paused_until', 'opted_out', 'opted_out_at', 'custom_name', 'tags_json', 'notes', 'channel',
+  'needs_human', 'handoff_reason', 'handoff_at', 'ai_no_answer_streak'
+];
+const CHAT_UPSERT_TAIL = `
+  ON CONFLICT (device_id, chat_id) DO UPDATE SET
     name = excluded.name,
     is_group = excluded.is_group,
     phone_number = excluded.phone_number,
@@ -91,22 +81,20 @@ const upsertChatStmt = db.prepare(`
     needs_human = excluded.needs_human,
     handoff_reason = excluded.handoff_reason,
     handoff_at = excluded.handoff_at,
-    ai_no_answer_streak = excluded.ai_no_answer_streak
-`);
-const upsertMessageStmt = db.prepare(`
-  INSERT INTO messages (
-    id, device_id, chat_id, msg_from, msg_to, from_me, body, timestamp,
-    type, has_media, media_json, ack, contact_name, quoted_message_json, error_json, meta_json
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  ON CONFLICT(device_id, id) DO UPDATE SET
+    ai_no_answer_streak = excluded.ai_no_answer_streak`;
+const MESSAGE_COLUMNS = [
+  'id', 'device_id', 'chat_id', 'msg_from', 'msg_to', 'from_me', 'body', 'timestamp',
+  'type', 'has_media', 'media_json', 'ack', 'contact_name', 'quoted_message_json', 'error_json', 'meta_json'
+];
+const MESSAGE_UPSERT_TAIL = `
+  ON CONFLICT (device_id, id) DO UPDATE SET
     ack = excluded.ack,
     body = excluded.body,
     media_json = excluded.media_json,
     error_json = excluded.error_json,
-    meta_json = excluded.meta_json
-`);
-const deleteChatsForDeviceStmt = db.prepare('DELETE FROM chats WHERE device_id = ?');
-const deleteMessagesForDeviceStmt = db.prepare('DELETE FROM messages WHERE device_id = ?');
+    meta_json = excluded.meta_json`;
+// Rows per multi-row INSERT (24 columns x 500 rows stays far below PostgreSQL's 65535 parameters).
+const UPSERT_CHUNK_ROWS = 500;
 
 // ---------- Errors ----------
 
@@ -198,16 +186,17 @@ function rowToCredentials(row) {
   };
 }
 
-function loadPersistedStores(id) {
+async function loadPersistedStores(id) {
   const chatsStore = new Map();
   const messagesStore = new Map();
 
-  for (const row of selectChatsStmt.all(id)) {
+  for (const row of await many('SELECT * FROM chats WHERE device_id = ?', [id])) {
     const chat = rowToChat(row);
     chatsStore.set(chat.id, chat);
   }
 
-  for (const row of selectMessagesStmt.all(id)) {
+  // row_seq keeps insertion order between messages of the same second.
+  for (const row of await many('SELECT * FROM messages WHERE device_id = ? ORDER BY chat_id, timestamp ASC, row_seq ASC', [id])) {
     const message = rowToMessage(row);
     if (!messagesStore.has(message.chatId)) messagesStore.set(message.chatId, []);
     messagesStore.get(message.chatId).push(message);
@@ -222,109 +211,193 @@ function loadPersistedStores(id) {
 
 // ---------- Persistence ----------
 
-function writeChat(deviceId, chat) {
-  upsertChatStmt.run(
+// INTEGER / BIGINT columns: PostgreSQL rejects fractions (SQLite stored anything).
+function int(value) {
+  const n = Math.trunc(Number(value));
+  return Number.isFinite(n) ? n : 0;
+}
+
+function intOrNull(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const n = Math.trunc(Number(value));
+  return Number.isFinite(n) ? n : null;
+}
+
+function chatParams(deviceId, chat) {
+  return [
     deviceId, chat.id, chat.name || '',
     toInt(chat.isGroup),
     chat.phoneNumber || null,
     chat.formattedPhoneNumber || null,
     jsonStringify(chat.pipeline || null),
-    Number(chat.unreadCount) || 0,
+    int(chat.unreadCount),
     jsonStringify(chat.lastMessage || null),
-    Number(chat.timestamp) || 0,
+    int(chat.timestamp),
     chat.profilePic || null,
     chat.userId || null,
     chat.assignedUserId || null,
-    Number(chat.botPausedUntil) || 0,
+    int(chat.botPausedUntil),
     toInt(chat.optedOut),
-    chat.optedOutAt || null,
+    intOrNull(chat.optedOutAt),
     toInt(chat.customName),
     jsonStringify(Array.isArray(chat.tags) ? chat.tags : []),
     chat.notes || null,
     chat.channel || channelForChatId(chat.id),
     toInt(chat.needsHuman),
     chat.handoffReason || null,
-    chat.handoffAt || null,
-    Number(chat.aiNoAnswerStreak) || 0
-  );
+    intOrNull(chat.handoffAt),
+    int(chat.aiNoAnswerStreak)
+  ];
 }
 
-function writeMessage(deviceId, m) {
-  upsertMessageStmt.run(
+function messageParams(deviceId, m) {
+  return [
     m.id, deviceId, m.chatId,
     m.from || null, m.to || null,
     toInt(m.fromMe),
     m.body || '',
-    Number(m.timestamp) || 0,
+    int(m.timestamp),
     m.type || null,
     toInt(m.hasMedia),
     jsonStringify(m.media || null),
-    Number(m.ack) || 0,
+    int(m.ack),
     m.contactName || '',
     jsonStringify(m.quotedMessage || null),
     jsonStringify(m.error || null),
     jsonStringify(m.meta || null)
-  );
+  ];
 }
 
-// Full write of every chat + message. Used by routes that mutate chats in place
-// (pipelines, scheduler) — they don't know which rows changed.
-function persistDeviceStores(id) {
-  const device = devices.get(id);
-  if (!device) return;
-  try {
-    db.transaction(() => {
-      for (const chat of device.chatsStore.values()) writeChat(id, chat);
-      for (const items of device.messagesStore.values()) {
-        for (const m of items || []) if (m?.id) writeMessage(id, m);
-      }
-    })();
-    device.dirtyChats.clear();
-    device.dirtyMessages.clear();
-  } catch (error) {
-    console.error(`Error persisting chat cache for ${id}:`, error.message);
+// INSERT ... VALUES (...), (...) ON CONFLICT DO UPDATE, in chunks. Each row's
+// key must be unique inside one statement (callers dedupe).
+async function upsertRows(t, table, columns, tail, rows) {
+  for (let i = 0; i < rows.length; i += UPSERT_CHUNK_ROWS) {
+    const chunk = rows.slice(i, i + UPSERT_CHUNK_ROWS);
+    const params = [];
+    const tuples = chunk.map((values) => {
+      const placeholders = values.map((value) => {
+        params.push(value);
+        return `$${params.length}`;
+      });
+      return `(${placeholders.join(', ')})`;
+    });
+    await t.run(`INSERT INTO ${table} (${columns.join(', ')}) VALUES ${tuples.join(', ')} ${tail}`, params);
   }
 }
 
-function flushDirty(id) {
+// One transaction per write: the given chats and messages of one device.
+async function writeRows(deviceId, chats, messages) {
+  const device = devices.get(deviceId);
+  const chatRows = new Map();
+  for (const chat of chats) if (chat?.id) chatRows.set(chat.id, chatParams(deviceId, chat));
+  const messageRows = new Map();
+  for (const m of messages) if (m?.id) messageRows.set(m.id, messageParams(deviceId, m));
+  if (chatRows.size === 0 && messageRows.size === 0) return;
+  await tx(async (t) => {
+    await upsertRows(t, 'chats', CHAT_COLUMNS, CHAT_UPSERT_TAIL, Array.from(chatRows.values()));
+    await upsertRows(t, 'messages', MESSAGE_COLUMNS, MESSAGE_UPSERT_TAIL, Array.from(messageRows.values()));
+  });
+  if (device) device.writeFailures = 0;
+}
+
+// Writes for one device run one after the other, so an older snapshot never
+// lands after a newer one.
+function queueWrite(device, task) {
+  const next = (device.writeQueue || Promise.resolve()).then(task);
+  device.writeQueue = next.catch(() => {});
+  return next;
+}
+
+// Writes every chat of the device (plus the messages still waiting in the
+// dirty set). Used by code that mutates chats in place without markDirty
+// (pipelines, scheduler). Messages are only ever changed inside this module,
+// which always marks them dirty, so they are not rewritten wholesale.
+async function persistDeviceStores(id) {
   const device = devices.get(id);
   if (!device) return;
-  try {
-    db.transaction(() => {
-      for (const chatId of device.dirtyChats) {
-        const chat = device.chatsStore.get(chatId);
-        if (chat) writeChat(id, chat);
-      }
-      for (const m of device.dirtyMessages.values()) writeMessage(id, m);
-    })();
-  } catch (error) {
-    console.error(`Error persisting changes for ${id}:`, error.message);
-  }
-  device.dirtyChats.clear();
-  device.dirtyMessages.clear();
-}
-
-function markDirty(device, { chatId, message } = {}) {
-  if (chatId) device.dirtyChats.add(chatId);
-  if (message?.id) device.dirtyMessages.set(message.id, message);
-  const existing = persistTimers.get(device.id);
-  if (existing) clearTimeout(existing);
-  persistTimers.set(device.id, setTimeout(() => {
-    persistTimers.delete(device.id);
-    flushDirty(device.id);
-  }, 300));
-}
-
-function clearPersistedStores(id) {
   const timer = persistTimers.get(id);
   if (timer) {
     clearTimeout(timer);
     persistTimers.delete(id);
   }
-  db.transaction(() => {
-    deleteMessagesForDeviceStmt.run(id);
-    deleteChatsForDeviceStmt.run(id);
-  })();
+  const chats = Array.from(device.chatsStore.values());
+  const messages = Array.from(device.dirtyMessages.values());
+  device.dirtyChats.clear();
+  device.dirtyMessages.clear();
+  try {
+    await queueWrite(device, () => writeRows(id, chats, messages));
+  } catch (error) {
+    console.error(`Error persisting chat cache for ${id}:`, error.message);
+    requeueDirty(device, chats.map((c) => c.id), messages);
+  }
+}
+
+// A failed write (e.g. the database was briefly unreachable) is retried every
+// 5 s; after 5 failures in a row the batch is dropped (logged) so one bad row
+// cannot block every later write of the device.
+const MAX_WRITE_RETRIES = 5;
+
+function requeueDirty(device, chatIds, messages) {
+  if (devices.get(device.id) !== device) return;
+  device.writeFailures = (device.writeFailures || 0) + 1;
+  if (device.writeFailures > MAX_WRITE_RETRIES) {
+    console.error(`[whatsapp] device ${device.id}: dropping ${chatIds.length} chat(s) / ${messages.length} message(s) after ${MAX_WRITE_RETRIES} failed writes`);
+    device.writeFailures = 0;
+    return;
+  }
+  for (const chatId of chatIds) device.dirtyChats.add(chatId);
+  for (const m of messages) if (!device.dirtyMessages.has(m.id)) device.dirtyMessages.set(m.id, m);
+  scheduleFlush(device, 5000);
+}
+
+async function flushDirty(id) {
+  const device = devices.get(id);
+  if (!device) return;
+  const chatIds = Array.from(device.dirtyChats);
+  const chats = chatIds.map((chatId) => device.chatsStore.get(chatId)).filter(Boolean);
+  const messages = Array.from(device.dirtyMessages.values());
+  device.dirtyChats.clear();
+  device.dirtyMessages.clear();
+  if (chats.length === 0 && messages.length === 0) return;
+  try {
+    await queueWrite(device, () => writeRows(id, chats, messages));
+  } catch (error) {
+    console.error(`Error persisting changes for ${id}:`, error.message);
+    requeueDirty(device, chatIds, messages);
+  }
+}
+
+function scheduleFlush(device, delayMs = 300) {
+  const existing = persistTimers.get(device.id);
+  if (existing) clearTimeout(existing);
+  persistTimers.set(device.id, setTimeout(() => {
+    persistTimers.delete(device.id);
+    flushDirty(device.id).catch((error) => console.error(`Error persisting changes for ${device.id}:`, error.message));
+  }, delayMs));
+}
+
+function markDirty(device, { chatId, message } = {}) {
+  if (chatId) device.dirtyChats.add(chatId);
+  if (message?.id) device.dirtyMessages.set(message.id, message);
+  scheduleFlush(device);
+}
+
+async function clearPersistedStores(id) {
+  const timer = persistTimers.get(id);
+  if (timer) {
+    clearTimeout(timer);
+    persistTimers.delete(id);
+  }
+  const device = devices.get(id);
+  if (device) {
+    device.dirtyChats.clear();
+    device.dirtyMessages.clear();
+    await device.writeQueue;
+  }
+  await tx(async (t) => {
+    await t.run('DELETE FROM messages WHERE device_id = ?', [id]);
+    await t.run('DELETE FROM chats WHERE device_id = ?', [id]);
+  });
 }
 
 // ---------- Device state ----------
@@ -399,10 +472,21 @@ function storedInfo(row) {
   return rowChannel(row) === 'whatsapp' ? jsonParse(row.phone_info_json, null) : jsonParse(row.channel_info_json, null);
 }
 
-function createDeviceInstance(row) {
-  if (devices.has(row.id)) return devices.get(row.id);
+// Loading a device's chats/messages is async: concurrent callers for the same
+// id share one load.
+const pendingInstances = new Map();
 
-  const { chatsStore, messagesStore } = loadPersistedStores(row.id);
+async function createDeviceInstance(row) {
+  if (devices.has(row.id)) return devices.get(row.id);
+  if (pendingInstances.has(row.id)) return pendingInstances.get(row.id);
+  const loading = buildDeviceInstance(row).finally(() => pendingInstances.delete(row.id));
+  pendingInstances.set(row.id, loading);
+  return loading;
+}
+
+async function buildDeviceInstance(row) {
+  const { chatsStore, messagesStore } = await loadPersistedStores(row.id);
+  if (devices.has(row.id)) return devices.get(row.id);
   const credentials = rowToCredentials(row);
   const channel = rowChannel(row);
   const device = {
@@ -419,6 +503,7 @@ function createDeviceInstance(row) {
     chatsStore,
     dirtyChats: new Set(),
     dirtyMessages: new Map(),
+    writeQueue: Promise.resolve(),
     // Ids of messages this CRM sent (incl. split parts), to drop their echoes.
     sentIds: new Set()
   };
@@ -435,8 +520,8 @@ async function verifyDevice(id) {
   if (!device?.credentials) return;
   try {
     const info = await getAdapter(device.channel).verify(device.credentials);
-    if (device.channel === 'whatsapp') updatePhoneInfoStmt.run(jsonStringify(info), id);
-    else updateChannelInfoStmt.run(jsonStringify(info), id);
+    if (device.channel === 'whatsapp') await run('UPDATE devices SET phone_info_json = ? WHERE id = ?', [jsonStringify(info), id]);
+    else await run('UPDATE devices SET channel_info_json = ? WHERE id = ?', [jsonStringify(info), id]);
     device.info = buildInfo(device.credentials, info, device.channel);
     device.status = 'connected';
     device.error = null;
@@ -456,7 +541,7 @@ async function verifyDevice(id) {
 
 async function initWhatsApp(socketIO) {
   io = socketIO;
-  for (const row of selectDevicesStmt.all()) createDeviceInstance(row);
+  for (const row of await many(`${SELECT_DEVICES_SQL} ORDER BY created_at ASC`)) await createDeviceInstance(row);
 }
 
 function getWhatsAppState(id) {
@@ -493,7 +578,7 @@ function getDeviceCredentials(id) {
 }
 
 async function refreshDevicesFromDatabase() {
-  const rows = selectDevicesStmt.all();
+  const rows = await many(`${SELECT_DEVICES_SQL} ORDER BY created_at ASC`);
   const ids = new Set(rows.map((r) => r.id));
 
   for (const id of Array.from(devices.keys())) {
@@ -507,30 +592,31 @@ async function refreshDevicesFromDatabase() {
       existing.workspaceId = row.workspace_id || null;
       existing.channel = rowChannel(row);
       existing.credentials = rowToCredentials(row);
-      const { chatsStore, messagesStore } = loadPersistedStores(row.id);
+      const { chatsStore, messagesStore } = await loadPersistedStores(row.id);
       existing.chatsStore = chatsStore;
       existing.messagesStore = messagesStore;
       existing.status = existing.credentials ? 'connecting' : 'disconnected';
       existing.info = buildInfo(existing.credentials, storedInfo(row), existing.channel);
       if (existing.credentials) verifyDevice(row.id).catch(() => {});
     } else {
-      createDeviceInstance(row);
+      await createDeviceInstance(row);
     }
     const device = devices.get(row.id);
     emitForDevice(device, 'chats_loaded', { deviceId: row.id, chats: Array.from(device.chatsStore.values()) });
   }
 
   // A restore can move numbers between workspaces or drop them: refresh every list.
-  for (const workspace of listWorkspaces()) emitDeviceList(workspace.id);
+  for (const workspace of await listWorkspaces()) emitDeviceList(workspace.id);
 }
 
-function createDevice(id, name, workspaceId, channel = 'whatsapp') {
+async function createDevice(id, name, workspaceId, channel = 'whatsapp') {
   if (!workspaceId) throw new WhatsAppError('workspaceId is required', 'VALIDATION');
   const normalized = normalizeChannel(channel);
   if (!normalized) throw new WhatsAppError('Channel must be whatsapp, messenger or instagram', 'VALIDATION');
-  insertDeviceStmt.run(id, name, Date.now(), workspaceId, normalized);
-  const row = selectDevicesStmt.all().find((r) => r.id === id);
-  const device = createDeviceInstance(row || { id, name, workspace_id: workspaceId, channel: normalized });
+  await run('INSERT INTO devices (id, name, created_at, workspace_id, channel) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING',
+    [id, name, Date.now(), workspaceId, normalized]);
+  const row = await one(`${SELECT_DEVICES_SQL} WHERE id = ?`, [id]);
+  const device = await createDeviceInstance(row || { id, name, workspace_id: workspaceId, channel: normalized });
   emitDeviceList(workspaceId);
   return device;
 }
@@ -542,16 +628,16 @@ async function deleteDevice(id) {
   } catch (e) {
     console.warn(`[whatsapp] disconnect during delete failed for ${id}: ${e.message}`);
   }
+  await clearPersistedStores(id);
   devices.delete(id);
-  clearPersistedStores(id);
-  deleteDeviceStmt.run(id);
+  await run('DELETE FROM devices WHERE id = ?', [id]);
   emitDeviceList(workspaceId);
 }
 
 // ---------- Connecting numbers ----------
 
-function assertPhoneNumberIdFree(phoneNumberId, deviceId) {
-  const owner = findDeviceByPhoneNumberIdStmt.get(phoneNumberId);
+async function assertPhoneNumberIdFree(phoneNumberId, deviceId) {
+  const owner = await one('SELECT id FROM devices WHERE phone_number_id = ?', [phoneNumberId]);
   if (owner && owner.id !== deviceId) {
     throw new WhatsAppError('This phone number is already connected to another device in this CRM', 'PHONE_IN_USE', 409);
   }
@@ -559,7 +645,7 @@ function assertPhoneNumberIdFree(phoneNumberId, deviceId) {
 
 async function saveCredentials(id, { phoneNumberId, wabaId, accessToken, connectionType }) {
   const device = requireChannel(id, 'whatsapp');
-  assertPhoneNumberIdFree(phoneNumberId, id);
+  await assertPhoneNumberIdFree(phoneNumberId, id);
 
   device.status = 'connecting';
   device.error = null;
@@ -576,10 +662,10 @@ async function saveCredentials(id, { phoneNumberId, wabaId, accessToken, connect
   }
 
   const credentials = { phoneNumberId, wabaId: wabaId || null, accessToken, connectionType, connectedAt: Date.now() };
-  updateCredentialsStmt.run(
+  await run(UPDATE_CREDENTIALS_SQL, [
     credentials.phoneNumberId, credentials.wabaId, sealSecret(credentials.accessToken),
     credentials.connectionType, jsonStringify(info), credentials.connectedAt, id
-  );
+  ]);
   device.credentials = credentials;
   device.info = buildInfo(credentials, info, 'whatsapp');
   device.status = 'connected';
@@ -796,10 +882,10 @@ async function connectMetaPage(id, { channel, code, pageId, pageAccessToken, igU
     throw error;
   }
 
-  updatePageCredentialsStmt.run(
+  await run(UPDATE_PAGE_CREDENTIALS_SQL, [
     credentials.pageId, credentials.igUserId, sealSecret(credentials.accessToken), credentials.connectionType,
     jsonStringify(info), credentials.connectedAt, credentials.tokenExpiresAt, id
-  );
+  ]);
   device.credentials = credentials;
   device.info = buildInfo(credentials, info, device.channel);
   device.status = 'connected';
@@ -822,9 +908,9 @@ async function disconnectClient(id, { keepHistory = true } = {}) {
   const previous = device.credentials;
 
   if (PAGE_CHANNELS.includes(device.channel)) {
-    updatePageCredentialsStmt.run(null, null, null, null, null, null, null, id);
+    await run(UPDATE_PAGE_CREDENTIALS_SQL, [null, null, null, null, null, null, null, id]);
   } else {
-    updateCredentialsStmt.run(null, null, null, null, null, null, id);
+    await run(UPDATE_CREDENTIALS_SQL, [null, null, null, null, null, null, id]);
   }
   device.credentials = null;
   device.info = null;
@@ -850,7 +936,7 @@ async function disconnectClient(id, { keepHistory = true } = {}) {
   }
 
   if (!keepHistory) {
-    clearPersistedStores(id);
+    await clearPersistedStores(id);
     device.messagesStore.clear();
     device.chatsStore.clear();
   }
@@ -1043,12 +1129,12 @@ function windowClosedError(device) {
 // normal reply; a person replying by hand (humanAgent) may use the HUMAN_AGENT
 // tag up to 7 days when the platform has Meta's approval for it; automated
 // messages outside the window are always refused.
-function sendPolicy(device, chat, { enforceWindow = true, humanAgent = false } = {}) {
+async function sendPolicy(device, chat, { enforceWindow = true, humanAgent = false } = {}) {
   const pageChannel = device.channel !== 'whatsapp';
   if (!pageChannel && !enforceWindow) return {};
   if (serviceWindowOpen(chat)) return {};
   const nowSec = Math.floor(Date.now() / 1000);
-  if (pageChannel && humanAgent && getWaSettings().humanAgentEnabled
+  if (pageChannel && humanAgent && (await getWaSettings()).humanAgentEnabled
     && chat.lastInboundAt && nowSec - chat.lastInboundAt < HUMAN_AGENT_WINDOW_SECONDS) {
     return { tag: 'HUMAN_AGENT' };
   }
@@ -1143,7 +1229,7 @@ async function sendTextMessage(deviceId, chatId, text, { replyTo, enforceWindow 
   const body = String(text || '').trim();
   if (!body) throw new WhatsAppError('Message is empty', 'VALIDATION');
   const chat = ensureChat(device, chatId);
-  const policy = sendPolicy(device, chat, { enforceWindow, humanAgent });
+  const policy = await sendPolicy(device, chat, { enforceWindow, humanAgent });
   const to = recipientForChat(chatId, chat, device);
   try {
     const sent = await getAdapter(device.channel).sendText(device.credentials, to, body, { replyTo, tag: policy.tag });
@@ -1166,7 +1252,7 @@ async function sendTextMessage(deviceId, chatId, text, { replyTo, enforceWindow 
 async function sendMediaMessage(deviceId, chatId, file, { caption, replyTo, enforceWindow = true, humanAgent = false } = {}) {
   const device = requireConnectedDevice(deviceId);
   const chat = ensureChat(device, chatId);
-  const policy = sendPolicy(device, chat, { enforceWindow, humanAgent });
+  const policy = await sendPolicy(device, chat, { enforceWindow, humanAgent });
   const to = recipientForChat(chatId, chat, device);
   const mimetype = file.mimetype || 'application/octet-stream';
   const filename = file.originalname || path.basename(file.path);
@@ -1948,8 +2034,8 @@ async function runAutomations(device, chat, message) {
   if (chat.optedOut || (chat.botPausedUntil && chat.botPausedUntil > Date.now())) return;
   // Matchers were written against whatsapp-web.js messages: body / from / fromMe.
   const probe = { body: message.body, from: chat.id, fromMe: false };
-  const autoResponder = findMatchingAutoResponder(device.id, probe);
-  const aiChatbot = autoResponder ? null : findMatchingAiChatbot(device.id, probe);
+  const autoResponder = await findMatchingAutoResponder(device.id, probe);
+  const aiChatbot = autoResponder ? null : await findMatchingAiChatbot(device.id, probe);
   const responder = autoResponder || aiChatbot;
   if (!responder) return;
 
@@ -1975,7 +2061,7 @@ async function runAutomations(device, chat, message) {
     } else if (autoResponder.replyText) {
       await sendTextMessage(device.id, chat.id, autoResponder.replyText, { replyTo: message.id });
     }
-    recordAutoResponse(autoResponder.id, device.id, chat.id);
+    await recordAutoResponse(autoResponder.id, device.id, chat.id);
     return;
   }
 
@@ -1983,13 +2069,17 @@ async function runAutomations(device, chat, message) {
   await require('./agent/runtime').runInboundAgent({ device, chat, message, agent: aiChatbot });
 }
 
-// Flush pending writes on shutdown.
+// Flush pending writes on shutdown, wait for writes in flight, close the pool.
 async function shutdownAll() {
   for (const [id, timer] of persistTimers.entries()) {
     clearTimeout(timer);
     persistTimers.delete(id);
-    flushDirty(id);
   }
+  for (const device of devices.values()) {
+    if (device.dirtyChats.size || device.dirtyMessages.size) await flushDirty(device.id);
+    await device.writeQueue;
+  }
+  await require('./db').close();
 }
 
 module.exports = {

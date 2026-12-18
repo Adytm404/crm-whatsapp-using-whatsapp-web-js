@@ -21,8 +21,8 @@ class GraphApiError extends Error {
   }
 }
 
-function graphUrl(pathname, query) {
-  const version = getWaSettings().graphApiVersion;
+async function graphUrl(pathname, query) {
+  const version = (await getWaSettings()).graphApiVersion;
   const url = new URL(`${GRAPH_HOST}/${version}/${String(pathname).replace(/^\/+/, '')}`);
   for (const [key, value] of Object.entries(query || {})) {
     if (value !== undefined && value !== null && value !== '') url.searchParams.set(key, String(value));
@@ -61,7 +61,7 @@ async function graphRequest(pathname, { method = 'GET', token, query, json, form
   } else if (form) {
     body = form;
   }
-  const res = await fetch(absoluteUrl || graphUrl(pathname, query), { method, headers, body });
+  const res = await fetch(absoluteUrl || await graphUrl(pathname, query), { method, headers, body });
   return parseGraphResponse(res);
 }
 
@@ -99,7 +99,7 @@ async function listWabaPhoneNumbers(wabaId, token) {
 // Embedded Signup returns a short-lived code; trade it for a business
 // integration system user token scoped to the client's WABA.
 async function exchangeCodeForToken(code) {
-  const { appId, appSecret } = getWaSettings();
+  const { appId, appSecret } = await getWaSettings();
   if (!appId || !appSecret) throw new Error('Meta App ID and App Secret must be set in Settings → WhatsApp API');
   const data = await graphRequest('oauth/access_token', {
     query: { client_id: appId, client_secret: appSecret, code }
@@ -214,7 +214,7 @@ async function uploadTemplateExample(appId, token, filePath, mimetype, filename)
     query: { file_name: filename || path.basename(filePath), file_length: size, file_type: mimetype }
   });
   if (!session?.id) throw new Error('Meta did not open an upload session');
-  const res = await fetch(graphUrl(session.id), {
+  const res = await fetch(await graphUrl(session.id), {
     method: 'POST',
     headers: { Authorization: `OAuth ${token}`, file_offset: '0' },
     body: fs.readFileSync(filePath)

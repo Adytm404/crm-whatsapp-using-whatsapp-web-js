@@ -1,5 +1,5 @@
 const express = require('express');
-const { db, jsonParse } = require('../db');
+const { statement, jsonParse } = require('../db');
 const { normalizeAnyPhoneCandidate, formatPhoneNumber } = require('../phoneNumbers');
 const { scopedDeviceId } = require('../tenancy');
 
@@ -27,25 +27,25 @@ const CUSTOMER_FILTER_SQL = `
   )
 `;
 
-const selectCustomersStmt = db.prepare(`
+const selectCustomersStmt = statement(`
   SELECT *
   FROM chats
   WHERE ${CUSTOMER_FILTER_SQL}
-  ORDER BY timestamp DESC, name COLLATE NOCASE ASC
+  ORDER BY timestamp DESC, LOWER(name) COLLATE "C" ASC
   LIMIT ? OFFSET ?
 `);
 
-const countCustomersStmt = db.prepare(`
+const countCustomersStmt = statement(`
   SELECT COUNT(*) AS total
   FROM chats
   WHERE ${CUSTOMER_FILTER_SQL}
 `);
 
-const selectCustomersForExportStmt = db.prepare(`
+const selectCustomersForExportStmt = statement(`
   SELECT *
   FROM chats
   WHERE ${CUSTOMER_FILTER_SQL}
-  ORDER BY timestamp DESC, name COLLATE NOCASE ASC
+  ORDER BY timestamp DESC, LOWER(name) COLLATE "C" ASC
 `);
 
 function normalizeQuery(value) {
@@ -118,12 +118,12 @@ function hydrateCustomerPhone(row) {
 
 router.get('/export', async (req, res) => {
   try {
-    const deviceId = scopedDeviceId(req, res, req.query.deviceId);
+    const deviceId = await scopedDeviceId(req, res, req.query.deviceId);
     if (!deviceId) return;
     const q = normalizeQuery(req.query.q);
 
     const filterParams = buildFilterParams(deviceId, q);
-    const rows = selectCustomersForExportStmt.all(...filterParams);
+    const rows = await selectCustomersForExportStmt.all(...filterParams);
     const customers = rows.map(hydrateCustomerPhone);
     const numbers = Array.from(new Set(
       customers.map((customer) => customer.phoneNumber).filter(Boolean)
@@ -146,18 +146,18 @@ router.get('/export', async (req, res) => {
 
 router.get('/', async (req, res) => {
   try {
-    const deviceId = scopedDeviceId(req, res, req.query.deviceId);
+    const deviceId = await scopedDeviceId(req, res, req.query.deviceId);
     if (!deviceId) return;
     const q = normalizeQuery(req.query.q);
     const limit = normalizeLimit(req.query.limit);
     const page = normalizePage(req.query.page);
 
     const filterParams = buildFilterParams(deviceId, q);
-    const total = Number(countCustomersStmt.get(...filterParams)?.total) || 0;
+    const total = Number((await countCustomersStmt.get(...filterParams))?.total) || 0;
     const totalPages = Math.max(1, Math.ceil(total / limit));
     const currentPage = Math.min(page, totalPages);
     const offset = (currentPage - 1) * limit;
-    const rows = selectCustomersStmt.all(...filterParams, limit, offset);
+    const rows = await selectCustomersStmt.all(...filterParams, limit, offset);
     const customers = rows.map(hydrateCustomerPhone);
 
     res.json({

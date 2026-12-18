@@ -66,17 +66,17 @@ function sortedChats(chatsStore) {
 }
 
 // GET /api/chats — history stays readable even while the number is disconnected.
-router.get('/', (req, res) => {
+router.get('/', async (req, res) => {
   // 400 without deviceId, 404 when the number is not in the caller's workspace.
-  const deviceId = scopedDeviceId(req, res, deviceIdOf(req));
+  const deviceId = await scopedDeviceId(req, res, deviceIdOf(req));
   if (!deviceId) return;
   const chatsStore = getChatsStore(deviceId);
   res.json(chatsStore ? sortedChats(chatsStore) : []);
 });
 
 // GET /api/chats/search
-router.get('/search', (req, res) => {
-  const deviceId = scopedDeviceId(req, res, deviceIdOf(req));
+router.get('/search', async (req, res) => {
+  const deviceId = await scopedDeviceId(req, res, deviceIdOf(req));
   if (!deviceId) return;
   const query = normalizeSearchValue(req.query.q).trim();
 
@@ -104,9 +104,9 @@ router.get('/search', (req, res) => {
 
 // POST /api/chats/start — open (or create) a conversation with a phone number.
 // The first message to a new contact must be a template.
-router.post('/start', requireActiveWorkspace, (req, res) => {
+router.post('/start', requireActiveWorkspace, async (req, res) => {
   try {
-    const deviceId = scopedDeviceId(req, res, deviceIdOf(req));
+    const deviceId = await scopedDeviceId(req, res, deviceIdOf(req));
     if (!deviceId) return;
     res.json(startChat(deviceId, req.body?.number));
   } catch (error) {
@@ -115,16 +115,16 @@ router.post('/start', requireActiveWorkspace, (req, res) => {
 });
 
 // GET /api/chats/:chatId/messages
-router.get('/:chatId/messages', (req, res) => {
-  const deviceId = scopedDeviceId(req, res, deviceIdOf(req));
+router.get('/:chatId/messages', async (req, res) => {
+  const deviceId = await scopedDeviceId(req, res, deviceIdOf(req));
   if (!deviceId) return;
   const messagesStore = getMessagesStore(deviceId);
   res.json(messagesStore?.get(req.params.chatId) || []);
 });
 
 // POST /api/chats/:chatId/seen — clear the CRM unread badge (no read receipt).
-router.post('/:chatId/seen', (req, res) => {
-  const deviceId = scopedDeviceId(req, res, deviceIdOf(req));
+router.post('/:chatId/seen', async (req, res) => {
+  const deviceId = await scopedDeviceId(req, res, deviceIdOf(req));
   if (!deviceId) return;
   res.json({ success: true, chat: clearUnread(deviceId, req.params.chatId) });
 });
@@ -132,7 +132,7 @@ router.post('/:chatId/seen', (req, res) => {
 // POST /api/chats/:chatId/send — free-form text (only inside the 24h window)
 router.post('/:chatId/send', requireActiveWorkspace, async (req, res) => {
   try {
-    const deviceId = scopedDeviceId(req, res, deviceIdOf(req));
+    const deviceId = await scopedDeviceId(req, res, deviceIdOf(req));
     if (!deviceId) return;
     const { message, quotedMessageId } = req.body || {};
     // humanAgent: typed by a person, so Messenger/Instagram may use the Human Agent tag (see sendPolicy).
@@ -147,7 +147,7 @@ router.post('/:chatId/send', requireActiveWorkspace, async (req, res) => {
 // POST /api/chats/:chatId/send-media — multipart: file, caption?, quotedMessageId?
 router.post('/:chatId/send-media', requireActiveWorkspace, upload.single('file'), async (req, res) => {
   try {
-    const deviceId = scopedDeviceId(req, res, deviceIdOf(req));
+    const deviceId = await scopedDeviceId(req, res, deviceIdOf(req));
     if (!deviceId) return;
     if (!req.file) return res.status(400).json({ error: 'No file provided' });
     const sent = await sendMediaMessage(deviceId, req.params.chatId, req.file, {
@@ -166,7 +166,7 @@ router.post('/:chatId/send-media', requireActiveWorkspace, upload.single('file')
 // body: { name, language, params: { headerValues, bodyValues, buttonValues } }
 router.post('/:chatId/send-template', requireActiveWorkspace, upload.single('headerFile'), async (req, res) => {
   try {
-    const deviceId = scopedDeviceId(req, res, deviceIdOf(req));
+    const deviceId = await scopedDeviceId(req, res, deviceIdOf(req));
     if (!deviceId) return;
     assertTemplatesSupported(deviceId);
     const { name, language } = req.body || {};
@@ -187,12 +187,12 @@ router.post('/:chatId/send-template', requireActiveWorkspace, upload.single('hea
 });
 
 // PATCH /api/chats/:chatId/assign — body: { userId | null }
-router.patch('/:chatId/assign', (req, res) => {
+router.patch('/:chatId/assign', async (req, res) => {
   try {
-    const deviceId = scopedDeviceId(req, res, deviceIdOf(req));
+    const deviceId = await scopedDeviceId(req, res, deviceIdOf(req));
     if (!deviceId) return;
     const userId = req.body?.userId || null;
-    if (userId && !findWorkspaceUser(userId, req.user.workspaceId)) return res.status(400).json({ error: 'User not found' });
+    if (userId && !await findWorkspaceUser(userId, req.user.workspaceId)) return res.status(400).json({ error: 'User not found' });
     res.json(assignChat(deviceId, req.params.chatId, userId));
   } catch (error) {
     sendError(res, error);
@@ -200,9 +200,9 @@ router.patch('/:chatId/assign', (req, res) => {
 });
 
 // PATCH /api/chats/:chatId/profile — body: { name?, tags?: string[], notes? }
-router.patch('/:chatId/profile', (req, res) => {
+router.patch('/:chatId/profile', async (req, res) => {
   try {
-    const deviceId = scopedDeviceId(req, res, deviceIdOf(req));
+    const deviceId = await scopedDeviceId(req, res, deviceIdOf(req));
     if (!deviceId) return;
     res.json(updateChatProfile(deviceId, req.params.chatId, req.body || {}));
   } catch (error) {
@@ -211,9 +211,9 @@ router.patch('/:chatId/profile', (req, res) => {
 });
 
 // PATCH /api/chats/:chatId/bot — body: { paused: boolean, hours?: number (0 = until resumed) }
-router.patch('/:chatId/bot', (req, res) => {
+router.patch('/:chatId/bot', async (req, res) => {
   try {
-    const deviceId = scopedDeviceId(req, res, deviceIdOf(req));
+    const deviceId = await scopedDeviceId(req, res, deviceIdOf(req));
     if (!deviceId) return;
     res.json(setBotPaused(deviceId, req.params.chatId, Boolean(req.body?.paused), req.body?.hours));
   } catch (error) {
@@ -222,9 +222,9 @@ router.patch('/:chatId/bot', (req, res) => {
 });
 
 // PATCH /api/chats/:chatId/opt-out — body: { optedOut: boolean }
-router.patch('/:chatId/opt-out', (req, res) => {
+router.patch('/:chatId/opt-out', async (req, res) => {
   try {
-    const deviceId = scopedDeviceId(req, res, deviceIdOf(req));
+    const deviceId = await scopedDeviceId(req, res, deviceIdOf(req));
     if (!deviceId) return;
     res.json(setOptOut(deviceId, req.params.chatId, Boolean(req.body?.optedOut)));
   } catch (error) {

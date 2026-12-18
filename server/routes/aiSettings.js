@@ -3,13 +3,13 @@ const { getAiSettings, updateAiSettings } = require('../aiSettings');
 
 const router = express.Router();
 
-router.get('/', (req, res) => {
-  res.json(getAiSettings());
+router.get('/', async (req, res) => {
+  res.json(await getAiSettings());
 });
 
-router.put('/', (req, res) => {
+router.put('/', async (req, res) => {
   try {
-    const settings = updateAiSettings(req.body || {});
+    const settings = await updateAiSettings(req.body || {});
     res.json(settings);
   } catch (error) {
     res.status(400).json({ error: error.message });

@@ -1,6 +1,6 @@
 # CRM WhatsApp
 
-Multi-number WhatsApp CRM di atas **WhatsApp Business Platform (Cloud API) resmi dari Meta**. Setiap "device" adalah satu nomor WhatsApp Business (`phone_number_id` di dalam sebuah WABA) dengan inbox, auto-responder, AI chatbot, pipeline, dan broadcast masing-masing. Pesan masuk lewat webhook Meta; tidak ada browser/Puppeteer di server. Frontend React 19 + Vite, backend Express + Socket.IO, persistence SQLite (`better-sqlite3`).
+Multi-number WhatsApp CRM di atas **WhatsApp Business Platform (Cloud API) resmi dari Meta**. Setiap "device" adalah satu nomor WhatsApp Business (`phone_number_id` di dalam sebuah WABA) dengan inbox, auto-responder, AI chatbot, pipeline, dan broadcast masing-masing. Pesan masuk lewat webhook Meta; tidak ada browser/Puppeteer di server. Frontend React 19 + Vite, backend Express + Socket.IO, database PostgreSQL (`pg`).
 
 ## Quick start
 
@@ -8,9 +8,14 @@ Multi-number WhatsApp CRM di atas **WhatsApp Business Platform (Cloud API) resmi
 # Pertama kali
 npm run install:all
 
+# Server butuh PostgreSQL (database kosong; skema dibuat otomatis saat boot)
+export DATABASE_URL=postgres://crm:password@localhost:5432/crm
+
 # Jalanin dev (server :3001 + client :3000)
 npm run dev
 ```
+
+Tanpa `DATABASE_URL` server berhenti saat boot dengan pesan yang jelas. Smoke test (`server/scripts/smoke-*.js`) tidak butuh PostgreSQL terpasang: tanpa `DATABASE_URL` mereka menjalankan PostgreSQL embedded (devDependency `embedded-postgres`), lihat [CLAUDE.md](CLAUDE.md).
 
 Buka `http://localhost:3000` → akan redirect ke `/login`.
 
@@ -30,7 +35,7 @@ Aturan Cloud API yang terasa di UI:
 
 ## Default credentials
 
-Saat boot pertama, server seed satu user admin ke tabel `users` di SQLite (`server/data/app.db`).
+Saat boot pertama, server seed satu user admin ke tabel `users` di PostgreSQL.
 
 | Field    | Default              | Override env var      |
 | -------- | -------------------- | --------------------- |
@@ -45,15 +50,15 @@ Seed log muncul sekali di console saat boot pertama:
 [migrate] change the password or set SEED_ADMIN_PASSWORD env before first boot.
 ```
 
-Seed bersifat **idempotent** — kalau tabel `users` sudah ada isinya, seed di-skip. Untuk reset: hapus baris user dari `app.db` (atau hapus `server/data/app.db` kalau OK reset seluruh state) dan boot ulang.
+Seed bersifat **idempotent** — kalau tabel `users` sudah ada isinya, seed di-skip. Untuk reset: hapus baris user dari tabel `users` (atau kosongkan database kalau OK reset seluruh state) dan boot ulang.
 
 ### Ganti password admin
 
-Belum ada UI ganti password. Sementara ini bisa lewat SQLite langsung:
+User bisa ganti password sendiri di Settings → Account. Kalau lupa, lewat database langsung (dengan `DATABASE_URL` yang sama dengan server):
 
 ```bash
 cd server
-node -e "const bcrypt=require('bcryptjs');const{db}=require('./db');db.prepare('UPDATE users SET password_hash=?, updated_at=? WHERE email=?').run(bcrypt.hashSync('PASSWORD_BARU',10),Date.now(),'admin@nyandrive.id');console.log('ok');"
+node -e "const bcrypt=require('bcryptjs');const db=require('./db');db.run('UPDATE users SET password_hash=?, updated_at=? WHERE email=?',[bcrypt.hashSync('PASSWORD_BARU',10),Date.now(),'admin@nyandrive.id']).then(()=>{console.log('ok');return db.close();});"
 ```
 
 Atau override saat boot pertama dengan env var:
@@ -64,17 +69,21 @@ SEED_ADMIN_EMAIL=you@example.com SEED_ADMIN_PASSWORD='ganti-ini' npm run dev
 
 ## Environment variables
 
-Semua opsional — semua punya fallback dev yang jalan tanpa konfigurasi.
+`DATABASE_URL` wajib; sisanya opsional dengan fallback dev.
 
 | Variable              | Default                    | Kegunaan                                         |
 | --------------------- | -------------------------- | ------------------------------------------------ |
+| `DATABASE_URL`        | — (wajib)                  | Koneksi PostgreSQL, `postgres://user:pass@host:5432/db` |
+| `PG_POOL_MAX`         | `10`                       | Jumlah koneksi maksimal ke PostgreSQL            |
 | `PORT`                | `3001`                     | Port HTTP server                                 |
 | `JWT_SECRET`          | dev fallback (warn di log) | Signing secret JWT. **WAJIB set di production.** |
 | `SEED_ADMIN_EMAIL`    | `admin@nyandrive.id`       | Override email admin saat first boot             |
 | `SEED_ADMIN_PASSWORD` | `admin123`                 | Override password admin saat first boot          |
 | `SEED_ADMIN_NAME`     | `Admin`                    | Display name user admin                          |
 
-Runtime config AI provider (base URL, API key, model) **tidak** lewat env — disimpan di SQLite via Settings UI.
+Runtime config AI provider (base URL, API key, model) **tidak** lewat env — disimpan di PostgreSQL via Settings UI.
+
+Di Docker (`docker-compose.yml`), `DATABASE_URL` dirakit dari `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` (wajib) di `.env`; lihat `.env.example`.
 
 ## Auth flow
 
@@ -117,7 +126,8 @@ Gotcha: Vite proxy nunjuk ke `localhost:3001`, jadi server harus udah up duluan 
 
 ## Arsitektur singkat
 
-- **Persistence:** SQLite (`server/data/app.db`). Kredensial Cloud API per nomor (phone number id, WABA id, token) disimpan di tabel `devices`; pengaturan app Meta di `wa_platform_settings`.
+- **Persistence:** PostgreSQL. Skema = file migrasi berversi di `server/migrations/` (dijalankan otomatis saat boot). Kredensial Cloud API per nomor (phone number id, WABA id, token) disimpan di tabel `devices`; pengaturan app Meta di `wa_platform_settings` (token dan App Secret terenkripsi).
+- **Install lama (SQLite):** kalau `server/data/app.db` ada dan PostgreSQL masih kosong, isinya diimpor otomatis saat boot pertama lalu file di-rename `app.db.migrated-to-pg`. Impor manual / uji coba: `node scripts/sqlite-to-pg.js --dry-run`.
 - **Keying:** Hampir semua fitur per-device. API pakai `?deviceId=...` atau body `deviceId`. Socket event selalu carry `deviceId` — client filter di sisinya.
 - **Socket events yang di-emit:** `device_list_updated`, `device_status`, `qr_code`, `new_message`, `message_ack`, `chat_updated`, `chats_loaded`, `broadcast_complete`, `pipeline_updated`, `pipeline_scheduler_update`.
 - **AI provider:** pakai OpenAI SDK tapi base URL bisa di-override lewat `ai-settings` — cocok untuk OpenRouter / local LLM / endpoint OpenAI-compatible lain.
@@ -126,7 +136,9 @@ Detail lebih lengkap ada di [CLAUDE.md](CLAUDE.md).
 
 ## Troubleshooting
 
-**Lupa password admin** — edit langsung di SQLite (lihat "Ganti password admin" di atas) atau hapus `server/data/app.db` untuk reset lengkap.
+**Lupa password admin** — ubah langsung di database (lihat "Ganti password admin" di atas) atau kosongkan database untuk reset lengkap.
+
+**`DATABASE_URL is not set`** — server butuh PostgreSQL; isi `DATABASE_URL` (atau `POSTGRES_PASSWORD` di `.env` kalau pakai Docker).
 
 **`[auth] JWT_SECRET env var is not set — using dev fallback`** — normal di dev, tapi **jangan deploy ke production seperti ini**. Set `JWT_SECRET` ke string acak (contoh: `openssl rand -hex 32`).
 

@@ -11,8 +11,8 @@ const { requireAdmin } = require('../middleware/auth');
 const router = express.Router();
 
 // Numbers of the caller's workspace: chatbots can only be read, created or moved within them.
-function getDeviceIds(req) {
-  return listWorkspaceDeviceIds(req.user.workspaceId);
+async function getDeviceIds(req) {
+  return await listWorkspaceDeviceIds(req.user.workspaceId);
 }
 
 function parseBoolean(value, defaultValue = false) {
@@ -86,22 +86,22 @@ function definedOnly(payload) {
   return Object.fromEntries(Object.entries(payload).filter(([, value]) => value !== undefined));
 }
 
-router.get('/', (req, res) => {
-  res.json(getAiChatbots(getDeviceIds(req)));
+router.get('/', async (req, res) => {
+  res.json(await getAiChatbots(await getDeviceIds(req)));
 });
 
-router.post('/', requireAdmin, (req, res) => {
+router.post('/', requireAdmin, async (req, res) => {
   try {
-    const chatbot = createAiChatbot(buildPayload(req.body), getDeviceIds(req), { workspaceId: req.user.workspaceId });
+    const chatbot = await createAiChatbot(buildPayload(req.body), await getDeviceIds(req), { workspaceId: req.user.workspaceId });
     res.json(chatbot);
   } catch (error) {
     res.status(400).json({ error: error.message });
   }
 });
 
-router.put('/:id', requireAdmin, (req, res) => {
+router.put('/:id', requireAdmin, async (req, res) => {
   try {
-    const chatbot = updateAiChatbot(req.params.id, definedOnly(buildPayload(req.body)), getDeviceIds(req), { workspaceId: req.user.workspaceId });
+    const chatbot = await updateAiChatbot(req.params.id, definedOnly(buildPayload(req.body)), await getDeviceIds(req), { workspaceId: req.user.workspaceId });
     res.json(chatbot);
   } catch (error) {
     const status = error.message === 'AI chatbot not found' ? 404 : 400;
@@ -109,9 +109,9 @@ router.put('/:id', requireAdmin, (req, res) => {
   }
 });
 
-router.delete('/:id', requireAdmin, (req, res) => {
+router.delete('/:id', requireAdmin, async (req, res) => {
   try {
-    deleteAiChatbot(req.params.id, getDeviceIds(req));
+    await deleteAiChatbot(req.params.id, await getDeviceIds(req));
     res.json({ success: true });
   } catch (error) {
     const status = error.message === 'AI chatbot not found' ? 404 : 400;

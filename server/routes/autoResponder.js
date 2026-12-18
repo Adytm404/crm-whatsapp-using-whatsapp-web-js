@@ -27,8 +27,8 @@ const upload = multer({
 });
 
 // Numbers of the caller's workspace: rules can only be read, created or moved within them.
-function getDeviceIds(req) {
-  return listWorkspaceDeviceIds(req.user.workspaceId);
+async function getDeviceIds(req) {
+  return await listWorkspaceDeviceIds(req.user.workspaceId);
 }
 
 function parseBoolean(value, defaultValue = false) {
@@ -113,24 +113,24 @@ function attachUploadedMedia(payload, file) {
   };
 }
 
-router.get('/', (req, res) => {
-  res.json(getAutoResponders(getDeviceIds(req)));
+router.get('/', async (req, res) => {
+  res.json(await getAutoResponders(await getDeviceIds(req)));
 });
 
-router.post('/', upload.single('file'), (req, res) => {
+router.post('/', upload.single('file'), async (req, res) => {
   try {
     const payload = attachUploadedMedia(buildPayload(req), req.file);
-    const rule = createAutoResponder(payload, getDeviceIds(req));
+    const rule = await createAutoResponder(payload, await getDeviceIds(req));
     res.json(rule);
   } catch (error) {
     res.status(400).json({ error: error.message });
   }
 });
 
-router.put('/:id', upload.single('file'), (req, res) => {
+router.put('/:id', upload.single('file'), async (req, res) => {
   try {
     const payload = attachUploadedMedia(buildPayload(req), req.file);
-    const rule = updateAutoResponder(req.params.id, payload, getDeviceIds(req));
+    const rule = await updateAutoResponder(req.params.id, payload, await getDeviceIds(req));
     res.json(rule);
   } catch (error) {
     const status = error.message === 'Auto responder not found' ? 404 : 400;
@@ -138,9 +138,9 @@ router.put('/:id', upload.single('file'), (req, res) => {
   }
 });
 
-router.delete('/:id', (req, res) => {
+router.delete('/:id', async (req, res) => {
   try {
-    deleteAutoResponder(req.params.id, getDeviceIds(req));
+    await deleteAutoResponder(req.params.id, await getDeviceIds(req));
     res.json({ success: true });
   } catch (error) {
     const status = error.message === 'Auto responder not found' ? 404 : 400;

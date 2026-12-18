@@ -18,12 +18,12 @@ function guardPlatformStaff(req, res, target) {
   return true;
 }
 
-router.get('/directory', (req, res) => {
-  res.json(listUsers(req.user.workspaceId).map(({ id, name, email }) => ({ id, name, email })));
+router.get('/directory', async (req, res) => {
+  res.json((await listUsers(req.user.workspaceId)).map(({ id, name, email }) => ({ id, name, email })));
 });
 
-router.get('/', requireAdmin, (req, res) => {
-  res.json(listUsers(req.user.workspaceId));
+router.get('/', requireAdmin, async (req, res) => {
+  res.json(await listUsers(req.user.workspaceId));
 });
 
 router.post('/', requireAdmin, async (req, res) => {
@@ -31,7 +31,7 @@ router.post('/', requireAdmin, async (req, res) => {
   const normalizedEmail = String(email || '').trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) return res.status(400).json({ error: 'Invalid email' });
   if (String(password || '').length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters' });
-  if (findUserByEmail(normalizedEmail)) return res.status(409).json({ error: 'Email is already registered' });
+  if (await findUserByEmail(normalizedEmail)) return res.status(409).json({ error: 'Email is already registered' });
   try {
     const user = await createUser({
       email: normalizedEmail,
@@ -49,13 +49,13 @@ router.post('/', requireAdmin, async (req, res) => {
 router.patch('/:id', requireAdmin, async (req, res) => {
   try {
     const { name, role, password } = req.body || {};
-    const target = findWorkspaceUser(req.params.id, req.user.workspaceId);
+    const target = await findWorkspaceUser(req.params.id, req.user.workspaceId);
     if (!target) return res.status(404).json({ error: 'User not found' });
     if (!guardPlatformStaff(req, res, target)) return;
     if (req.params.id === req.user.id && role && role !== 'admin') {
       return res.status(400).json({ error: 'You cannot remove your own admin role' });
     }
-    const user = updateUser(req.params.id, { name, role });
+    const user = await updateUser(req.params.id, { name, role });
     if (password !== undefined) {
       if (String(password).length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters' });
       await updateUserPassword(req.params.id, String(password));
@@ -66,13 +66,13 @@ router.patch('/:id', requireAdmin, async (req, res) => {
   }
 });
 
-router.delete('/:id', requireAdmin, (req, res) => {
+router.delete('/:id', requireAdmin, async (req, res) => {
   try {
     if (req.params.id === req.user.id) return res.status(400).json({ error: 'You cannot delete your own account' });
-    const target = findWorkspaceUser(req.params.id, req.user.workspaceId);
+    const target = await findWorkspaceUser(req.params.id, req.user.workspaceId);
     if (!target) return res.status(404).json({ error: 'User not found' });
     if (!guardPlatformStaff(req, res, target)) return;
-    if (!deleteUser(req.params.id)) return res.status(404).json({ error: 'User not found' });
+    if (!(await deleteUser(req.params.id))) return res.status(404).json({ error: 'User not found' });
     releaseAssignments(req.params.id);
     res.json({ success: true });
   } catch (error) {

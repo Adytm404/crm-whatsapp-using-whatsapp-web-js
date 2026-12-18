@@ -14,13 +14,13 @@ const {
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 100 * 1024 * 1024 } });
 
-router.get('/settings', (_req, res) => {
-  res.json(getBackupSettings());
+router.get('/settings', async (_req, res) => {
+  res.json(await getBackupSettings());
 });
 
-router.put('/settings', (req, res) => {
+router.put('/settings', async (req, res) => {
   try {
-    const settings = updateBackupSettings(req.body || {});
+    const settings = await updateBackupSettings(req.body || {});
     res.json(settings);
   } catch (error) {
     res.status(400).json({ error: error.message });
@@ -41,9 +41,9 @@ router.get('/files/:filename', (req, res) => {
   }
 });
 
-router.get('/export', (_req, res) => {
+router.get('/export', async (_req, res) => {
   try {
-    const sql = createBackupSql();
+    const sql = await createBackupSql();
     const filename = buildBackupFilename();
     res.setHeader('Content-Type', 'application/sql; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
@@ -67,9 +67,9 @@ router.post('/restore', upload.single('file'), async (req, res) => {
   }
 });
 
-router.post('/local-run', (_req, res) => {
+router.post('/local-run', async (_req, res) => {
   try {
-    const result = createLocalBackup();
+    const result = await createLocalBackup();
     res.json(result);
   } catch (error) {
     res.status(500).json({ error: error.message });

@@ -11,11 +11,11 @@ const { handleWebhookPayload } = require('../whatsapp');
 const router = express.Router();
 
 // Subscription handshake.
-router.get('/', (req, res) => {
+router.get('/', async (req, res) => {
   const mode = req.query['hub.mode'];
   const token = req.query['hub.verify_token'];
   const challenge = req.query['hub.challenge'];
-  const { webhookVerifyToken } = getWaSettings();
+  const { webhookVerifyToken } = await getWaSettings();
 
   if (mode === 'subscribe' && webhookVerifyToken && token === webhookVerifyToken) {
     return res.status(200).type('text/plain').send(String(challenge || ''));
@@ -23,8 +23,8 @@ router.get('/', (req, res) => {
   return res.sendStatus(403);
 });
 
-router.post('/', (req, res) => {
-  const { appSecret } = getWaSettings();
+router.post('/', async (req, res) => {
+  const { appSecret } = await getWaSettings();
   if (!appSecret) {
     console.warn('[webhook] rejected: App Secret is not set in Settings → WhatsApp API, cannot verify X-Hub-Signature-256');
     return res.sendStatus(403);

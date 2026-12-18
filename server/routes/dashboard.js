@@ -97,7 +97,7 @@ function chatPreview(lastMessage) {
   return lastMessage.hasMedia ? 'Attachment' : '';
 }
 
-router.get('/stats', (req, res) => {
+router.get('/stats', async (req, res) => {
   try {
     const requestedDeviceId = String(req.query.deviceId || '').trim();
     // Only the caller's workspace: a foreign deviceId is "not found".
@@ -204,7 +204,7 @@ router.get('/stats', (req, res) => {
       }
     });
 
-    const activeBroadcasts = getActiveBroadcasts(req.user.workspaceId);
+    const activeBroadcasts = await getActiveBroadcasts(req.user.workspaceId);
     const broadcasts = Array.from(activeBroadcasts.values())
       .filter((broadcast) => !requestedDeviceId || broadcast.deviceId === requestedDeviceId)
       .filter((broadcast) => !broadcast.createdAt || (broadcast.createdAt >= dateRange.startMs && broadcast.createdAt <= dateRange.endMs));

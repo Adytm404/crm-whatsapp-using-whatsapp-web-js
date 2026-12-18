@@ -1,15 +1,54 @@
 services:
+  # Database utama. Tidak dibuka ke host (hanya bisa diakses container crm).
+  postgres:
+    image: postgres:17-alpine
+    container_name: crm-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-crm}
+      POSTGRES_USER: ${POSTGRES_USER:-crm}
+      # WAJIB. Pakai karakter aman URL, contoh: openssl rand -hex 24
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD wajib di-set di .env}
+      # UTF8 + locale C: urutan teks dan LOWER()/LIKE sama seperti SQLite dulu.
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C"
+    # Disetel untuk host 2 GB RAM.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=128MB
+      - -c
+      - max_connections=50
+      - -c
+      - effective_cache_size=512MB
+      - -c
+      - work_mem=4MB
+    volumes:
+      - ./data/pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
   crm:
     build:
       context: .
       dockerfile: Dockerfile
     container_name: crm-whatsapp
     restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
     ports:
       - "${APP_PORT:-3001}:3001"
     environment:
       NODE_ENV: production
       PORT: 3001
+      # Dirakit dari variabel POSTGRES_* (host = nama service "postgres").
+      DATABASE_URL: postgres://${POSTGRES_USER:-crm}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD wajib di-set di .env}@postgres:5432/${POSTGRES_DB:-crm}
+      # Jumlah koneksi maksimal dari app ke PostgreSQL.
+      PG_POOL_MAX: ${PG_POOL_MAX:-10}
       # Ganti ke random string di .env — fallback dev-nya nggak aman untuk production.
       # Contoh generate: openssl rand -hex 32
       JWT_SECRET: ${JWT_SECRET:-change-me-generate-with-openssl-rand-hex-32}
@@ -31,7 +70,9 @@ services:
       LEGAL_ADDRESS: ${LEGAL_ADDRESS:-}
       LEGAL_SERVICE_NAME: ${LEGAL_SERVICE_NAME:-}
     volumes:
-      # SQLite database + cached JSON stores
+      # Backup SQL, file JSON lama, dan app.db (SQLite lama). Saat boot pertama
+      # dengan PostgreSQL kosong, app.db di sini diimpor otomatis lalu di-rename
+      # menjadi app.db.migrated-to-pg.
       - ./data/db:/app/server/data
       # Outgoing media uploads
       - ./data/uploads:/app/server/uploads

@@ -21,9 +21,13 @@ const { isDeviceInWorkspace } = require('../tenancy');
 const router = express.Router();
 
 // Every /:id route: the device must belong to the caller's workspace (404 otherwise).
-router.param('id', (req, res, next, id) => {
-  if (!isDeviceInWorkspace(id, req.user?.workspaceId)) {
-    return res.status(404).json({ error: 'Device not found', code: 'NOT_FOUND' });
+router.param('id', async (req, res, next, id) => {
+  try {
+    if (!(await isDeviceInWorkspace(id, req.user?.workspaceId))) {
+      return res.status(404).json({ error: 'Device not found', code: 'NOT_FOUND' });
+    }
+  } catch (error) {
+    return next(error);
   }
   next();
 });
@@ -40,14 +44,14 @@ router.get('/list', (req, res) => {
 });
 
 // POST /api/device/create — body: { name, channel?: 'whatsapp' | 'messenger' | 'instagram' }
-router.post('/create', requireAdmin, requireActiveWorkspace, (req, res) => {
+router.post('/create', requireAdmin, requireActiveWorkspace, async (req, res) => {
   const name = String(req.body?.name || '').trim();
   if (!name) return res.status(400).json({ error: 'Name is required' });
   const channel = normalizeChannel(req.body?.channel);
   if (!channel) return res.status(400).json({ error: 'Channel must be whatsapp, messenger or instagram', code: 'VALIDATION' });
   // Random suffix: two workspaces may create a number in the same millisecond.
   const id = `device_${Date.now()}${Math.floor(Math.random() * 1000).toString().padStart(3, '0')}`;
-  const device = createDevice(id, name, req.user.workspaceId, channel);
+  const device = await createDevice(id, name, req.user.workspaceId, channel);
   res.json({ success: true, device: { id: device.id, name: device.name, status: device.status, channel: device.channel } });
 });
 
@@ -55,11 +59,11 @@ router.post('/create', requireAdmin, requireActiveWorkspace, (req, res) => {
 router.delete('/:id', requireAdmin, async (req, res) => {
   try {
     const { id } = req.params;
-    deleteAutoRespondersByDevice(id);
-    removeDeviceFromChatTemplates(id);
-    deleteAiChatbotsByDevice(id);
+    await deleteAutoRespondersByDevice(id);
+    await removeDeviceFromChatTemplates(id);
+    await deleteAiChatbotsByDevice(id);
     // Connections keep device ids in a JSON column (no FK): clean them by hand.
-    require('../mcp/connections').removeDeviceFromServers(id);
+    await require('../mcp/connections').removeDeviceFromServers(id);
     await deleteDevice(id);
     res.json({ success: true, message: 'Device deleted' });
   } catch (error) {

@@ -10,8 +10,8 @@ const { listWorkspaceDeviceIds } = require('../tenancy');
 const router = express.Router();
 
 // A quick reply may only be assigned to numbers of the caller's workspace.
-function getDeviceIds(req) {
-  return listWorkspaceDeviceIds(req.user.workspaceId);
+async function getDeviceIds(req) {
+  return await listWorkspaceDeviceIds(req.user.workspaceId);
 }
 
 function parseDeviceIds(value) {
@@ -31,32 +31,32 @@ function parseDeviceIds(value) {
   }
 }
 
-router.get('/', (req, res) => {
-  res.json(getChatTemplates(req.user.workspaceId, req.query.deviceId || null));
+router.get('/', async (req, res) => {
+  res.json(await getChatTemplates(req.user.workspaceId, req.query.deviceId || null));
 });
 
-router.post('/', (req, res) => {
+router.post('/', async (req, res) => {
   try {
-    const template = createChatTemplate({
+    const template = await createChatTemplate({
       name: req.body.name,
       shortcut: req.body.shortcut,
       content: req.body.content,
       deviceIds: parseDeviceIds(req.body.deviceIds)
-    }, getDeviceIds(req), req.user.workspaceId);
+    }, await getDeviceIds(req), req.user.workspaceId);
     res.json(template);
   } catch (error) {
     res.status(400).json({ error: error.message });
   }
 });
 
-router.put('/:id', (req, res) => {
+router.put('/:id', async (req, res) => {
   try {
-    const template = updateChatTemplate(req.params.id, {
+    const template = await updateChatTemplate(req.params.id, {
       name: req.body.name,
       shortcut: req.body.shortcut,
       content: req.body.content,
       deviceIds: parseDeviceIds(req.body.deviceIds)
-    }, getDeviceIds(req), req.user.workspaceId);
+    }, await getDeviceIds(req), req.user.workspaceId);
     res.json(template);
   } catch (error) {
     const status = error.message === 'Chat template not found' ? 404 : 400;
@@ -64,9 +64,9 @@ router.put('/:id', (req, res) => {
   }
 });
 
-router.delete('/:id', (req, res) => {
+router.delete('/:id', async (req, res) => {
   try {
-    deleteChatTemplate(req.params.id, req.user.workspaceId);
+    await deleteChatTemplate(req.params.id, req.user.workspaceId);
     res.json({ success: true });
   } catch (error) {
     const status = error.message === 'Chat template not found' ? 404 : 400;

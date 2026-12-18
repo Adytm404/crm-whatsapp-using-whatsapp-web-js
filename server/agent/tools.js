@@ -81,7 +81,7 @@ const BUILTIN_DEFS = {
     description: 'Search the business knowledge (products, prices, policies, shipping, hours, FAQ, promos) for a query. Use it when the provided knowledge does not cover the question.',
     parameters: { type: 'object', properties: { query: { type: 'string', description: 'What to look for' } }, required: ['query'] },
     execute: async (args, ctx) => {
-      const entries = searchKnowledge(ctx.workspaceId, ctx.collectionIds, args.query, { limit: 5 });
+      const entries = await searchKnowledge(ctx.workspaceId, ctx.collectionIds, args.query, { limit: 5 });
       entries.forEach((entry) => ctx.sources?.add(entry.id));
       return { data: entries.length ? entries.map(entryToPromptText).join('\n\n') : 'No matching knowledge entry.' };
     }
@@ -92,7 +92,7 @@ const BUILTIN_DEFS = {
     execute: async (args, ctx) => {
       const { getChatTemplates } = require('../chatTemplates');
       const words = String(args.query || '').toLowerCase().split(/\s+/).filter((w) => w.length > 2);
-      const found = getChatTemplates(ctx.workspaceId, ctx.deviceId)
+      const found = (await getChatTemplates(ctx.workspaceId, ctx.deviceId))
         .map((t) => ({ t, score: words.filter((w) => `${t.name} ${t.shortcut} ${t.content}`.toLowerCase().includes(w)).length }))
         .filter((x) => x.score > 0)
         .sort((a, b) => b.score - a.score)
@@ -106,7 +106,7 @@ const BUILTIN_DEFS = {
     parameters: { type: 'object', properties: { stage: { type: 'string', description: 'Stage name' } }, required: ['stage'] },
     execute: async (args, ctx) => {
       const { getPipelines } = require('../pipelines');
-      const pipelines = getPipelines(ctx.deviceId);
+      const pipelines = await getPipelines(ctx.deviceId);
       if (!pipelines.length) throw new Error('This number has no pipeline');
       const match = findStage(pipelines, args.stage, ctx.chat?.pipeline?.pipelineId);
       if (!match) throw new Error(`Stage "${args.stage}" does not exist. Stages: ${pipelines.flatMap((p) => p.stages.map((s) => s.name)).join(', ')}`);
@@ -181,9 +181,9 @@ const NO_ANSWER_DEF = {
 
 // ---------- Staff tools (Tanya AI) ----------
 
-function workspaceDevices(ctx) {
+async function workspaceDevices(ctx) {
   const { listWorkspaceDeviceIds } = require('../tenancy');
-  return listWorkspaceDeviceIds(ctx.workspaceId).map((id) => wa().getDeviceSummary(id)).filter(Boolean);
+  return (await listWorkspaceDeviceIds(ctx.workspaceId)).map((id) => wa().getDeviceSummary(id)).filter(Boolean);
 }
 
 function chatSummary(device, chat) {
@@ -217,7 +217,7 @@ const STAFF_DEFS = {
     execute: async (args, ctx) => {
       const nowSec = Date.now() / 1000;
       const out = [];
-      for (const device of workspaceDevices(ctx)) {
+      for (const device of await workspaceDevices(ctx)) {
         for (const chat of (wa().getChatsStore(device.id) || new Map()).values()) {
           if (chat.isGroup) continue;
           const last = chat.lastMessage;
@@ -238,7 +238,7 @@ const STAFF_DEFS = {
     parameters: { type: 'object', properties: { deviceId: { type: 'string' }, chatId: { type: 'string' }, limit: { type: 'number' } }, required: ['deviceId', 'chatId'] },
     execute: async (args, ctx) => {
       const { isDeviceInWorkspace } = require('../tenancy');
-      if (!isDeviceInWorkspace(args.deviceId, ctx.workspaceId)) throw new Error('Chat not found');
+      if (!await isDeviceInWorkspace(args.deviceId, ctx.workspaceId)) throw new Error('Chat not found');
       const messages = wa().getChatMessages(args.deviceId, args.chatId).slice(-Math.min(Number(args.limit) || 15, 40));
       if (!messages.length) throw new Error('Chat not found');
       return { data: messages.map((m) => `${m.fromMe ? 'Business' : 'Customer'} (${new Date(m.timestamp * 1000).toISOString().slice(0, 16)}): ${String(m.body || `[${m.type}]`).slice(0, 300)}`).join('\n') };
@@ -250,9 +250,9 @@ const STAFF_DEFS = {
     execute: async (args, ctx) => {
       const { getPipelines } = require('../pipelines');
       const result = [];
-      for (const device of workspaceDevices(ctx)) {
+      for (const device of await workspaceDevices(ctx)) {
         const chats = Array.from((wa().getChatsStore(device.id) || new Map()).values());
-        for (const pipeline of getPipelines(device.id)) {
+        for (const pipeline of await getPipelines(device.id)) {
           result.push({
             number: device.name,
             pipeline: pipeline.name,
@@ -270,7 +270,7 @@ const STAFF_DEFS = {
       const q = String(args.query || '').toLowerCase().trim();
       if (!q) throw new Error('Query is empty');
       const out = [];
-      for (const device of workspaceDevices(ctx)) {
+      for (const device of await workspaceDevices(ctx)) {
         for (const chat of (wa().getChatsStore(device.id) || new Map()).values()) {
           const hay = `${chat.name} ${chat.phoneNumber || ''} ${(chat.tags || []).join(' ')} ${chat.notes || ''}`.toLowerCase();
           if (hay.includes(q)) out.push(chatSummary(device, chat));
@@ -284,7 +284,7 @@ const STAFF_DEFS = {
     description: 'Search the business knowledge base.',
     parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
     execute: async (args, ctx) => {
-      const entries = searchKnowledge(ctx.workspaceId, listCollections(ctx.workspaceId).map((c) => c.id), args.query, { limit: 6 });
+      const entries = await searchKnowledge(ctx.workspaceId, (await listCollections(ctx.workspaceId)).map((c) => c.id), args.query, { limit: 6 });
       return { data: entries.length ? entries.map(entryToPromptText).join('\n\n') : 'No matching knowledge entry.' };
     }
   }
@@ -298,7 +298,7 @@ function connectionLabel(server, toolName) {
 
 // mode: 'customer' (inbound reply), 'draft' (inbox draft: no CRM writes, no
 // approvals), 'staff' (Tanya AI). `excludeTools`: registry names to leave out.
-function buildRegistry({ workspaceId, deviceId = null, agent = null, mode = 'customer', channel = 'whatsapp', excludeTools = [] }) {
+async function buildRegistry({ workspaceId, deviceId = null, agent = null, mode = 'customer', channel = 'whatsapp', excludeTools = [] }) {
   const used = new Set();
   const registry = [];
   const exclude = new Set(excludeTools);
@@ -321,7 +321,7 @@ function buildRegistry({ workspaceId, deviceId = null, agent = null, mode = 'cus
     if (mode === 'customer') registry.push({ name: safeFunctionName('no_answer', used), label: 'No answer', source: 'builtin', policy: 'auto', ...NO_ANSWER_DEF });
   }
 
-  for (const { server, tool, policy } of connections.listAgentTools(workspaceId, { deviceId, agent, mode: mode === 'staff' ? 'staff' : 'customer' })) {
+  for (const { server, tool, policy } of await connections.listAgentTools(workspaceId, { deviceId, agent, mode: mode === 'staff' ? 'staff' : 'customer' })) {
     if (mode === 'draft' && policy !== 'auto') continue;
     const key = `${server.id}:${tool.name}`;
     if (exclude.has(key)) continue;

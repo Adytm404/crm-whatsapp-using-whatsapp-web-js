@@ -13,8 +13,8 @@ const { getTemplates, invalidateTemplates, buildCreatePayload } = require('../wa
 const router = express.Router();
 
 // The device must be in the caller's workspace (404 otherwise) and have a WABA.
-function requireWaba(req, res) {
-  const deviceId = scopedDeviceId(req, res, req.query.deviceId || req.body?.deviceId);
+async function requireWaba(req, res) {
+  const deviceId = await scopedDeviceId(req, res, req.query.deviceId || req.body?.deviceId);
   if (!deviceId) return null;
   if (getDeviceChannel(deviceId) !== 'whatsapp') {
     res.status(400).json({ error: 'Message templates are WhatsApp only', code: 'CHANNEL_UNSUPPORTED' });
@@ -33,7 +33,7 @@ function requireWaba(req, res) {
 }
 
 router.get('/', async (req, res) => {
-  const credentials = requireWaba(req, res);
+  const credentials = await requireWaba(req, res);
   if (!credentials) return;
   try {
     const templates = await getTemplates(credentials.wabaId, credentials.accessToken, { force: req.query.refresh === '1' });
@@ -46,13 +46,13 @@ router.get('/', async (req, res) => {
 
 // JSON, or multipart with "data" (JSON form) + "headerFile" for media headers.
 router.post('/', upload.single('headerFile'), async (req, res) => {
-  const credentials = requireWaba(req, res);
+  const credentials = await requireWaba(req, res);
   if (!credentials) return;
   let payload;
   try {
     const input = typeof req.body?.data === 'string' ? JSON.parse(req.body.data) : (req.body || {});
     if (req.file && ['IMAGE', 'VIDEO', 'DOCUMENT'].includes(String(input.headerFormat || '').toUpperCase())) {
-      const { appId } = getWaSettings();
+      const { appId } = await getWaSettings();
       if (!appId) return res.status(400).json({ error: 'Set the Meta App ID in Settings → WhatsApp API first' });
       try {
         input.headerHandle = await cloud.uploadTemplateExample(appId, credentials.accessToken, req.file.path, req.file.mimetype, req.file.originalname);
@@ -74,7 +74,7 @@ router.post('/', upload.single('headerFile'), async (req, res) => {
 });
 
 router.delete('/:name', async (req, res) => {
-  const credentials = requireWaba(req, res);
+  const credentials = await requireWaba(req, res);
   if (!credentials) return;
   try {
     await cloud.deleteTemplate(credentials.wabaId, credentials.accessToken, req.params.name, req.query.templateId);

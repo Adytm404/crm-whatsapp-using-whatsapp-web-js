@@ -1,12 +1,12 @@
 // Broadcasts go out as approved template messages: recipients are usually
 // outside the 24-hour customer service window, where free-form text is refused.
-// Campaigns are stored in SQLite (history survives restarts), contacts who
+// Campaigns are stored in the database (history survives restarts), contacts who
 // replied STOP are skipped, {nama} personalises variables, and a campaign can
 // be scheduled for later.
 const express = require('express');
 const multer = require('multer');
 const path = require('path');
-const { db, jsonStringify, jsonParse } = require('../db');
+const { statement, jsonStringify, jsonParse } = require('../db');
 const { getChatsStore, isDeviceConnected, sendTemplateMessage, isOptedOut, onMessageStatus, getDeviceChannel } = require('../whatsapp');
 const { prepareTemplate, parseParams, renderPreview } = require('../waTemplates');
 const { extractDigits } = require('../phoneNumbers');
@@ -24,23 +24,24 @@ const storage = multer.diskStorage({
 });
 const upload = multer({ storage, limits: { fileSize: 100 * 1024 * 1024 } });
 
-const insertStmt = db.prepare(`
+const insertStmt = statement(`
   INSERT INTO broadcasts (id, device_id, template_name, language, created_by, total, sent, failed, skipped, status,
     results_json, numbers_json, payload_json, delay_min, delay_max, scheduled_at, created_at, finished_at)
   VALUES (?, ?, ?, ?, ?, ?, 0, 0, 0, ?, '[]', ?, ?, ?, ?, ?, ?, NULL)
 `);
-const progressStmt = db.prepare('UPDATE broadcasts SET sent = ?, failed = ?, skipped = ?, status = ?, results_json = ?, finished_at = ? WHERE id = ?');
-const selectOneStmt = db.prepare('SELECT * FROM broadcasts WHERE id = ?');
-const selectRecentStmt = db.prepare('SELECT * FROM broadcasts ORDER BY created_at DESC LIMIT ?');
-const selectByStatusStmt = db.prepare('SELECT * FROM broadcasts WHERE status = ?');
+const progressStmt = statement('UPDATE broadcasts SET sent = ?, failed = ?, skipped = ?, status = ?, results_json = ?, finished_at = ? WHERE id = ?');
+const selectOneStmt = statement('SELECT * FROM broadcasts WHERE id = ?');
+const selectRecentStmt = statement('SELECT * FROM broadcasts ORDER BY created_at DESC LIMIT ?');
+const selectByStatusStmt = statement('SELECT * FROM broadcasts WHERE status = ?');
+const claimStmt = statement("UPDATE broadcasts SET status = 'running' WHERE id = ? AND status = 'scheduled'");
 // Campaigns of one workspace = campaigns of its numbers.
-const selectRecentForWorkspaceStmt = db.prepare(`
+const selectRecentForWorkspaceStmt = statement(`
   SELECT * FROM broadcasts
   WHERE device_id IN (SELECT id FROM devices WHERE workspace_id = ?)
   ORDER BY created_at DESC LIMIT ?
 `);
 
-// Campaigns being sent right now (live counters); everything else comes from SQLite.
+// Campaigns being sent right now (live counters); everything else comes from the database.
 const running = new Map();
 // wamid -> broadcast id, so late delivery failures update the campaign report.
 const messageIndex = new Map();
@@ -74,21 +75,21 @@ function publicState(state) {
 }
 
 // Used by the dashboard: the workspace's campaigns, keyed by id.
-function getActiveBroadcasts(workspaceId) {
+async function getActiveBroadcasts(workspaceId) {
   const map = new Map();
   if (!workspaceId) return map;
-  for (const row of selectRecentForWorkspaceStmt.all(workspaceId, 1000)) map.set(row.id, rowToBroadcast(row));
+  for (const row of await selectRecentForWorkspaceStmt.all(workspaceId, 1000)) map.set(row.id, rowToBroadcast(row));
   return map;
 }
 
 // A campaign row only when its number belongs to the caller's workspace.
-function findWorkspaceBroadcast(req, id) {
-  const row = selectOneStmt.get(id);
-  return row && isDeviceInWorkspace(row.device_id, req.user?.workspaceId) ? row : null;
+async function findWorkspaceBroadcast(req, id) {
+  const row = await selectOneStmt.get(id);
+  return row && await isDeviceInWorkspace(row.device_id, req.user?.workspaceId) ? row : null;
 }
 
-function save(state) {
-  progressStmt.run(state.sent, state.failed, state.skipped, state.status, jsonStringify(state.results), state.finishedAt || null, state.id);
+async function save(state) {
+  await progressStmt.run(state.sent, state.failed, state.skipped, state.status, jsonStringify(state.results), state.finishedAt || null, state.id);
 }
 
 function toChatId(input) {
@@ -130,7 +131,7 @@ async function processBroadcast(state) {
   const { template, input } = state.prepared;
   const chats = getChatsStore(state.deviceId);
   state.status = 'running';
-  save(state);
+  await save(state);
 
   for (let i = 0; i < state.numbers.length; i++) {
     const target = state.numbers[i];
@@ -158,7 +159,7 @@ async function processBroadcast(state) {
     }
     state.pending--;
     emitProgress(state, target);
-    if (i % 10 === 9) save(state);
+    if (i % 10 === 9) await save(state);
 
     if (i < state.numbers.length - 1) {
       const delay = (state.delayMin + Math.random() * (state.delayMax - state.delayMin)) * 1000;
@@ -168,7 +169,7 @@ async function processBroadcast(state) {
 
   state.status = 'completed';
   state.finishedAt = Date.now();
-  save(state);
+  await save(state);
   running.delete(state.id);
   emitToDevice(io, state.deviceId, 'broadcast_complete', {
     deviceId: state.deviceId,
@@ -186,7 +187,7 @@ function start(state) {
     console.error('Error processing broadcast:', error);
     state.status = 'failed';
     state.finishedAt = Date.now();
-    save(state);
+    save(state).catch((e) => console.error('Error saving broadcast:', e.message));
     running.delete(state.id);
     emitToDevice(io, state.deviceId, 'broadcast_complete', {
       deviceId: state.deviceId, broadcastId: state.id, sent: state.sent, failed: state.failed, total: state.total, error: error.message
@@ -218,22 +219,27 @@ function stateFromRow(row) {
   };
 }
 
-// Start scheduled campaigns that are due; mark campaigns that were cut off by a restart.
-function initBroadcasts(socketIO) {
-  io = socketIO;
-  for (const row of selectByStatusStmt.all('running')) {
-    progressStmt.run(row.sent, row.failed, row.skipped || 0, 'interrupted', row.results_json, Date.now(), row.id);
+async function startDueCampaigns() {
+  for (const row of await selectByStatusStmt.all('scheduled')) {
+    if (row.scheduled_at > Date.now()) continue;
+    if (!isDeviceConnected(row.device_id)) continue;
+    // Claim it first so two app instances never send the same campaign.
+    const claimed = await claimStmt.run(row.id);
+    if (!claimed.changes) continue;
+    start(stateFromRow({ ...row, status: 'running' }));
   }
-  for (const row of selectRecentStmt.all(50)) {
+}
+
+// Start scheduled campaigns that are due; mark campaigns that were cut off by a restart.
+async function initBroadcasts(socketIO) {
+  io = socketIO;
+  for (const row of await selectByStatusStmt.all('running')) {
+    await progressStmt.run(row.sent, row.failed, row.skipped || 0, 'interrupted', row.results_json, Date.now(), row.id);
+  }
+  for (const row of await selectRecentStmt.all(50)) {
     for (const r of jsonParse(row.results_json, [])) if (r.messageId) messageIndex.set(r.messageId, row.id);
   }
-  const tick = () => {
-    for (const row of selectByStatusStmt.all('scheduled')) {
-      if (row.scheduled_at > Date.now()) continue;
-      if (!isDeviceConnected(row.device_id)) continue;
-      start(stateFromRow(row));
-    }
-  };
+  const tick = () => startDueCampaigns().catch((error) => console.error('[broadcast] scheduler tick failed:', error.message));
   setInterval(tick, 30 * 1000).unref();
   setTimeout(tick, 5000).unref();
 
@@ -242,8 +248,14 @@ function initBroadcasts(socketIO) {
     if (ack !== -1) return;
     const broadcastId = messageIndex.get(messageId);
     if (!broadcastId) return;
+    markLateFailure(broadcastId, messageId, error).catch((e) => console.warn('[broadcast] late failure not saved:', e.message));
+  });
+}
+
+async function markLateFailure(broadcastId, messageId, error) {
+  {
     const live = running.get(broadcastId);
-    const row = live ? null : selectOneStmt.get(broadcastId);
+    const row = live ? null : await selectOneStmt.get(broadcastId);
     const state = live || (row && { ...rowToBroadcast(row), finishedAt: row.finished_at });
     if (!state) return;
     const result = state.results.find((r) => r.messageId === messageId);
@@ -252,8 +264,8 @@ function initBroadcasts(socketIO) {
     result.error = error?.title || error?.message || 'Not delivered';
     state.sent--;
     state.failed++;
-    save(state);
-  });
+    await save(state);
+  }
 }
 
 // POST /api/broadcast/send — multipart:
@@ -261,7 +273,7 @@ function initBroadcasts(socketIO) {
 //   scheduledAt? (ISO time or ms) — omit to send now
 router.post('/send', requireActiveWorkspace, upload.single('headerFile'), async (req, res) => {
   try {
-    const deviceId = scopedDeviceId(req, res, req.query.deviceId || req.body?.deviceId);
+    const deviceId = await scopedDeviceId(req, res, req.query.deviceId || req.body?.deviceId);
     if (!deviceId) return;
     if (getDeviceChannel(deviceId) !== 'whatsapp') return res.status(400).json({ error: 'Broadcasts are WhatsApp only', code: 'CHANNEL_UNSUPPORTED' });
     if (!isDeviceConnected(deviceId)) return res.status(400).json({ error: 'WhatsApp number is not connected' });
@@ -292,14 +304,14 @@ router.post('/send', requireActiveWorkspace, upload.single('headerFile'), async 
     // Random tail: campaigns from different workspaces can start in the same millisecond.
     const id = `${Date.now()}${Math.floor(Math.random() * 1000).toString().padStart(3, '0')}`;
     const status = scheduledAt && scheduledAt > Date.now() ? 'scheduled' : 'queued';
-    insertStmt.run(
+    await insertStmt.run(
       id, deviceId, prepared.template.name, prepared.template.language, req.user?.id || null, numberList.length, status,
       jsonStringify(numberList), jsonStringify({ template: prepared.template, input: prepared.input }),
       delayMin, delayMax, scheduledAt, Date.now()
     );
 
     res.json({ broadcastId: id, total: numberList.length, status, scheduledAt });
-    if (status === 'queued') start(stateFromRow(selectOneStmt.get(id)));
+    if (status === 'queued') start(stateFromRow(await selectOneStmt.get(id)));
   } catch (error) {
     const status = error.status || 500;
     if (status >= 500) console.error('Error starting broadcast:', error);
@@ -308,18 +320,18 @@ router.post('/send', requireActiveWorkspace, upload.single('headerFile'), async 
 });
 
 // POST /api/broadcast/:id/cancel — only for scheduled campaigns
-router.post('/:id/cancel', (req, res) => {
-  const row = findWorkspaceBroadcast(req, req.params.id);
+router.post('/:id/cancel', async (req, res) => {
+  const row = await findWorkspaceBroadcast(req, req.params.id);
   if (!row) return res.status(404).json({ error: 'Broadcast not found' });
   if (row.status !== 'scheduled') return res.status(400).json({ error: 'Only scheduled broadcasts can be cancelled' });
-  progressStmt.run(0, 0, 0, 'cancelled', '[]', Date.now(), row.id);
+  await progressStmt.run(0, 0, 0, 'cancelled', '[]', Date.now(), row.id);
   res.json({ success: true });
 });
 
 // GET /api/broadcast/import-session — phone numbers of every 1:1 chat this number has
 // (contacts who opted out are left out).
-router.get('/import-session', (req, res) => {
-  const deviceId = scopedDeviceId(req, res, req.query.deviceId);
+router.get('/import-session', async (req, res) => {
+  const deviceId = await scopedDeviceId(req, res, req.query.deviceId);
   if (!deviceId) return;
   const chats = Array.from(getChatsStore(deviceId)?.values() || []);
   const direct = chats.filter((chat) => !chat.isGroup && !chat.optedOut);
@@ -338,15 +350,15 @@ router.get('/import-session', (req, res) => {
 });
 
 // GET /api/broadcast/status/:id
-router.get('/status/:id', (req, res) => {
-  const row = findWorkspaceBroadcast(req, req.params.id);
+router.get('/status/:id', async (req, res) => {
+  const row = await findWorkspaceBroadcast(req, req.params.id);
   if (!row) return res.status(404).json({ error: 'Broadcast not found' });
   res.json(rowToBroadcast(row));
 });
 
 // GET /api/broadcast/history?deviceId=
-router.get('/history', (req, res) => {
-  const list = selectRecentForWorkspaceStmt.all(req.user.workspaceId, 200).map(rowToBroadcast)
+router.get('/history', async (req, res) => {
+  const list = (await selectRecentForWorkspaceStmt.all(req.user.workspaceId, 200)).map(rowToBroadcast)
     .filter((b) => !req.query.deviceId || b.deviceId === req.query.deviceId)
     .map(({ results, ...rest }) => rest);
   res.json(list);

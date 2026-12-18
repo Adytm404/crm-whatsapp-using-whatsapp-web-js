@@ -1,13 +1,20 @@
-// Full-text index of knowledge entries (K2). The ONLY place that knows the
-// index is SQLite FTS5: swap this file for a Postgres tsvector/GIN version
-// (same exported functions) when the data layer moves.
+// Full-text search over knowledge entries (K2). The ONLY place that knows how
+// the index works: PostgreSQL full-text search on knowledge_entries.search_tsv,
+// a generated tsvector over title (weight A), fields_text (B) and body (C),
+// with a GIN index (migrations/001_init.sql). fields_text is the typed fields
+// as text (normalize.fieldsToText), written here by indexEntry().
 //
-//   initSearchIndex()                       create the index if missing
-//   indexEntry(entry)                       (re)index one entry; inactive entries are removed
+//   initSearchIndex()                       nothing to create (the schema has it)
+//   indexEntry(entry)                       (re)index one entry
 //   removeEntry(entryId) / removeCollection(collectionId)
 //   search(workspaceId, text, { limit })    -> [{ entryId, collectionId, score }] best first
 //   clearIndex() / countIndexed()
-const { db } = require('../db');
+//
+// Matching keeps the SQLite FTS5 semantics: any of the query words, each as a
+// prefix ("gamis" matches "gamisnya"), ranked by ts_rank. Only active entries
+// are found. When that finds nothing, a substring (ILIKE) match on the words
+// catches very short or partial words the tokenizer drops or splits.
+const { many, one, run } = require('../db');
 const { fieldsToText } = require('./normalize');
 
 const STOPWORDS = new Set((
@@ -17,31 +24,8 @@ const STOPWORDS = new Set((
   + 'the a an is are of to for and or in on what how do does can you i me my your'
 ).split(/\s+/));
 
-let stmts = null;
-
-function initSearchIndex() {
-  db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_fts USING fts5(
-    entry_id UNINDEXED, workspace_id UNINDEXED, collection_id UNINDEXED,
-    title, body, fields_text,
-    tokenize = 'unicode61 remove_diacritics 2'
-  )`);
-  stmts = {
-    remove: db.prepare('DELETE FROM knowledge_fts WHERE entry_id = ?'),
-    insert: db.prepare('INSERT INTO knowledge_fts (entry_id, workspace_id, collection_id, title, body, fields_text) VALUES (?, ?, ?, ?, ?, ?)'),
-    removeCollection: db.prepare('DELETE FROM knowledge_fts WHERE collection_id = ?'),
-    // bm25 weights follow the column order: title counts most, then fields, then body.
-    search: db.prepare(`
-      SELECT entry_id, collection_id, bm25(knowledge_fts, 0, 0, 0, 6.0, 1.0, 3.0) AS score
-      FROM knowledge_fts WHERE knowledge_fts MATCH ? AND workspace_id = ?
-      ORDER BY score LIMIT ?`),
-    clear: db.prepare('DELETE FROM knowledge_fts'),
-    count: db.prepare('SELECT COUNT(*) AS c FROM knowledge_fts')
-  };
-}
-
-function ready() {
-  if (!stmts) initSearchIndex();
-  return stmts;
+async function initSearchIndex() {
+  // The tsvector column and its GIN index are part of the schema.
 }
 
 function tokenize(text) {
@@ -55,45 +39,69 @@ function tokenize(text) {
     .slice(0, 16);
 }
 
-// Any of the words, each as a prefix ("gamis" matches "gamisnya").
+// to_tsquery('simple', ...) text: any of the words, each as a prefix. Tokens
+// hold only letters and digits, so nothing in them is tsquery syntax.
 function buildQuery(text) {
   const tokens = tokenize(text);
   if (tokens.length === 0) return null;
-  return tokens.map((token) => `"${token.replace(/"/g, '')}"*`).join(' OR ');
+  return tokens.map((token) => `${token}:*`).join(' | ');
 }
 
-function indexEntry(entry) {
-  const s = ready();
-  s.remove.run(entry.id);
-  if (entry.status !== 'active') return;
-  s.insert.run(entry.id, entry.workspaceId, entry.collectionId, entry.title || '', entry.body || '', fieldsToText(entry.type, entry.fields));
+function searchText(entry) {
+  return fieldsToText(entry.type, entry.fields) || '';
 }
 
-function removeEntry(entryId) {
-  ready().remove.run(entryId);
+async function indexEntry(entry) {
+  if (!entry?.id) return;
+  await run('UPDATE knowledge_entries SET fields_text = ? WHERE id = ?', [searchText(entry), entry.id]);
 }
 
-function removeCollection(collectionId) {
-  ready().removeCollection.run(collectionId);
+// Deleted rows leave the index with them; archived ones are filtered by status.
+async function removeEntry() {}
+
+async function removeCollection() {}
+
+function escapeLike(token) {
+  return token.replace(/[\\%_]/g, (c) => `\\${c}`);
 }
 
-function search(workspaceId, text, { limit = 60 } = {}) {
+async function search(workspaceId, text, { limit = 60 } = {}) {
   const query = buildQuery(text);
   if (!workspaceId || !query) return [];
   try {
-    return ready().search.all(query, workspaceId, limit).map((row) => ({ entryId: row.entry_id, collectionId: row.collection_id, score: row.score }));
+    const rows = await many(`
+      SELECT id AS entry_id, collection_id, ts_rank(search_tsv, q) AS rank
+      FROM knowledge_entries, to_tsquery('simple', ?) AS q
+      WHERE workspace_id = ? AND status = 'active' AND search_tsv @@ q
+      ORDER BY rank DESC, updated_at DESC
+      LIMIT ?`, [query, workspaceId, limit]);
+    if (rows.length > 0) {
+      // score: lower is better, like FTS5 bm25.
+      return rows.map((row) => ({ entryId: row.entry_id, collectionId: row.collection_id, score: -Number(row.rank) }));
+    }
+    const tokens = tokenize(text);
+    const likeClauses = tokens.map(() => "(coalesce(title, '') || ' ' || coalesce(fields_text, '') || ' ' || coalesce(body, '')) ILIKE ?");
+    const fallback = await many(`
+      SELECT id AS entry_id, collection_id
+      FROM knowledge_entries
+      WHERE workspace_id = ? AND status = 'active' AND (${likeClauses.join(' OR ')})
+      ORDER BY updated_at DESC
+      LIMIT ?`, [workspaceId, ...tokens.map((token) => `%${escapeLike(token)}%`), limit]);
+    return fallback.map((row) => ({ entryId: row.entry_id, collectionId: row.collection_id, score: 0 }));
   } catch (error) {
     console.warn('[knowledge] search failed:', error.message);
     return [];
   }
 }
 
-function clearIndex() {
-  ready().clear.run();
+async function clearIndex() {
+  await run('UPDATE knowledge_entries SET fields_text = NULL WHERE fields_text IS NOT NULL');
 }
 
-function countIndexed() {
-  return ready().count.get().c;
+// Active entries whose search text has been written (NULL = never indexed,
+// e.g. rows imported from SQLite or restored from an old backup).
+async function countIndexed() {
+  return (await one("SELECT COUNT(*) AS c FROM knowledge_entries WHERE status = 'active' AND fields_text IS NOT NULL")).c;
 }
 
 module.exports = { initSearchIndex, indexEntry, removeEntry, removeCollection, search, clearIndex, countIndexed, tokenize, buildQuery };

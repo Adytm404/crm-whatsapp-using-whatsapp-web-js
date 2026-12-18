@@ -1,22 +1,13 @@
-const { db } = require('./db');
+const { one, run } = require('./db');
 const { sealOnce, openSafe } = require('./secretBox');
 
 const DEFAULT_TIMEZONE = 'Asia/Jakarta';
 
-try {
-  db.exec('ALTER TABLE ai_settings ADD COLUMN timezone TEXT');
-} catch (error) {
-  if (!/duplicate column name/i.test(error.message)) {
-    throw error;
-  }
-}
-
-const selectStmt = db.prepare('SELECT base_url, api_key, model, timezone FROM ai_settings WHERE id = 1');
-const upsertStmt = db.prepare(`
+const UPSERT_SQL = `
   INSERT INTO ai_settings (id, base_url, api_key, model, timezone)
   VALUES (1, ?, ?, ?, ?)
   ON CONFLICT(id) DO UPDATE SET base_url = excluded.base_url, api_key = excluded.api_key, model = excluded.model, timezone = excluded.timezone
-`);
+`;
 
 function normalizeTimezone(value) {
   const timezone = String(value || '').trim() || DEFAULT_TIMEZONE;
@@ -66,8 +57,8 @@ function getTimePartsInTimezone(date = new Date(), timezone = DEFAULT_TIMEZONE) 
   };
 }
 
-function getAiSettings() {
-  const row = selectStmt.get();
+async function getAiSettings() {
+  const row = await one('SELECT base_url, api_key, model, timezone FROM ai_settings WHERE id = 1');
   return {
     baseURL: String(row?.base_url || '').trim(),
     apiKey: String(openSafe(row?.api_key) || '').trim(),
@@ -76,11 +67,11 @@ function getAiSettings() {
   };
 }
 
-function getActiveTimezone() {
-  return getAiSettings().timezone;
+async function getActiveTimezone() {
+  return (await getAiSettings()).timezone;
 }
 
-function updateAiSettings(input) {
+async function updateAiSettings(input) {
   const nextSettings = {
     baseURL: String(input?.baseURL || '').trim(),
     apiKey: String(input?.apiKey || '').trim(),
@@ -89,7 +80,7 @@ function updateAiSettings(input) {
   };
 
   // The API key is stored encrypted (secretBox); getAiSettings decrypts it.
-  upsertStmt.run(nextSettings.baseURL, nextSettings.apiKey ? sealOnce(nextSettings.apiKey) : '', nextSettings.model, nextSettings.timezone);
+  await run(UPSERT_SQL, [nextSettings.baseURL, nextSettings.apiKey ? sealOnce(nextSettings.apiKey) : '', nextSettings.model, nextSettings.timezone]);
   return nextSettings;
 }
 

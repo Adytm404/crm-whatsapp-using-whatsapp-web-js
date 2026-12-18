@@ -3,13 +3,13 @@ const { getPublicWaSettings, updateWaSettings } = require('../waSettings');
 
 const router = express.Router();
 
-router.get('/', (req, res) => {
-  res.json(getPublicWaSettings());
+router.get('/', async (req, res) => {
+  res.json(await getPublicWaSettings());
 });
 
-router.put('/', (req, res) => {
+router.put('/', async (req, res) => {
   try {
-    res.json(updateWaSettings(req.body || {}));
+    res.json(await updateWaSettings(req.body || {}));
   } catch (error) {
     res.status(400).json({ error: error.message });
   }

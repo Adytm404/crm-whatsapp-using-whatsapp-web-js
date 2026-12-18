@@ -1,39 +1,25 @@
 const fs = require('fs');
-const { db, jsonStringify, jsonParse, toInt, fromInt } = require('./db');
+const { one, many, run, jsonStringify, jsonParse, toInt, fromInt } = require('./db');
 const { getActiveTimezone, getTimePartsInTimezone } = require('./aiSettings');
+
+const selectById = (id) => one('SELECT * FROM auto_responders WHERE id = ?', [id]);
 
 const DAY_ORDER = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 
-const selectAllStmt = db.prepare('SELECT * FROM auto_responders ORDER BY updated_at DESC');
-const selectByIdStmt = db.prepare('SELECT * FROM auto_responders WHERE id = ?');
-const selectByDeviceStmt = db.prepare('SELECT * FROM auto_responders WHERE device_id = ? ORDER BY updated_at DESC');
-const insertStmt = db.prepare(`
+const INSERT_SQL = `
   INSERT INTO auto_responders (
     id, device_id, name, enabled, enable_typing, once_per_day_per_user,
     trigger_type, keywords_json, reply_text, message_mode, media_json,
     schedule_type, days_json, start_time, end_time, created_at, updated_at
   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-`);
-const updateStmt = db.prepare(`
+`;
+const UPDATE_SQL = `
   UPDATE auto_responders
   SET device_id = ?, name = ?, enabled = ?, enable_typing = ?, once_per_day_per_user = ?,
       trigger_type = ?, keywords_json = ?, reply_text = ?, message_mode = ?, media_json = ?,
       schedule_type = ?, days_json = ?, start_time = ?, end_time = ?, updated_at = ?
   WHERE id = ?
-`);
-const deleteStmt = db.prepare('DELETE FROM auto_responders WHERE id = ?');
-const deleteByDeviceStmt = db.prepare('DELETE FROM auto_responders WHERE device_id = ?');
-
-const insertLogStmt = db.prepare(`
-  INSERT INTO auto_responder_logs (rule_id, device_id, user_chat_id, day_key, timestamp)
-  VALUES (?, ?, ?, ?, ?)
-`);
-const findLogStmt = db.prepare(`
-  SELECT 1 FROM auto_responder_logs
-  WHERE rule_id = ? AND device_id = ? AND user_chat_id = ? AND day_key = ?
-  LIMIT 1
-`);
-const trimLogsStmt = db.prepare('DELETE FROM auto_responder_logs WHERE timestamp < ?');
+`;
 
 function rowToRule(row) {
   if (!row) return null;
@@ -73,8 +59,8 @@ function removeStoredMedia(media) {
   }
 }
 
-function getLogDayKey(now = new Date()) {
-  return getTimePartsInTimezone(now, getActiveTimezone()).dayStamp;
+function getLogDayKey(now, timezone) {
+  return getTimePartsInTimezone(now, timezone).dayStamp;
 }
 
 function normalizeTime(value) {
@@ -189,14 +175,14 @@ function validateRuleInput(input, deviceIds, existingRule = null) {
 }
 
 // deviceIds: the caller's workspace numbers. Rules on other numbers are invisible.
-function getAutoResponders(deviceIds = null) {
-  const rules = selectAllStmt.all().map(rowToRule);
+async function getAutoResponders(deviceIds = null) {
+  const rules = (await many('SELECT * FROM auto_responders ORDER BY updated_at DESC')).map(rowToRule);
   return Array.isArray(deviceIds) ? rules.filter((rule) => deviceIds.includes(rule.deviceId)) : rules;
 }
 
-function createAutoResponder(input, deviceIds) {
+async function createAutoResponder(input, deviceIds) {
   const newRule = validateRuleInput(input, deviceIds);
-  insertStmt.run(
+  await run(INSERT_SQL, [
     newRule.id, newRule.deviceId, newRule.name,
     toInt(newRule.enabled), toInt(newRule.enableTyping), toInt(newRule.oncePerDayPerUser),
     newRule.triggerType, jsonStringify(newRule.keywords),
@@ -204,12 +190,12 @@ function createAutoResponder(input, deviceIds) {
     newRule.scheduleType, jsonStringify(newRule.days),
     newRule.startTime, newRule.endTime,
     newRule.createdAt, newRule.updatedAt
-  );
+  ]);
   return newRule;
 }
 
-function updateAutoResponder(id, input, deviceIds) {
-  const existingRow = selectByIdStmt.get(id);
+async function updateAutoResponder(id, input, deviceIds) {
+  const existingRow = await selectById(id);
   if (!existingRow) {
     throw new Error('Auto responder not found');
   }
@@ -224,7 +210,7 @@ function updateAutoResponder(id, input, deviceIds) {
     removeStoredMedia(existingRule.media);
   }
 
-  updateStmt.run(
+  await run(UPDATE_SQL, [
     updatedRule.deviceId, updatedRule.name,
     toInt(updatedRule.enabled), toInt(updatedRule.enableTyping), toInt(updatedRule.oncePerDayPerUser),
     updatedRule.triggerType, jsonStringify(updatedRule.keywords),
@@ -232,12 +218,12 @@ function updateAutoResponder(id, input, deviceIds) {
     updatedRule.scheduleType, jsonStringify(updatedRule.days),
     updatedRule.startTime, updatedRule.endTime,
     updatedRule.updatedAt, id
-  );
+  ]);
   return updatedRule;
 }
 
-function deleteAutoResponder(id, deviceIds = null) {
-  const existingRow = selectByIdStmt.get(id);
+async function deleteAutoResponder(id, deviceIds = null) {
+  const existingRow = await selectById(id);
   if (!existingRow) {
     throw new Error('Auto responder not found');
   }
@@ -250,30 +236,36 @@ function deleteAutoResponder(id, deviceIds = null) {
     removeStoredMedia(existingRule.media);
   }
 
-  deleteStmt.run(id);
+  await run('DELETE FROM auto_responders WHERE id = ?', [id]);
 }
 
-function deleteAutoRespondersByDevice(deviceId) {
-  deleteByDeviceStmt.run(deviceId);
+async function deleteAutoRespondersByDevice(deviceId) {
+  await run('DELETE FROM auto_responders WHERE device_id = ?', [deviceId]);
 }
 
-function hasSentAutoResponseToday(ruleId, deviceId, userChatId, now = new Date()) {
-  const dayKey = getLogDayKey(now);
-  return Boolean(findLogStmt.get(ruleId, deviceId, userChatId, dayKey));
+async function hasSentAutoResponseToday(ruleId, deviceId, userChatId, now, timezone) {
+  const dayKey = getLogDayKey(now, timezone);
+  return Boolean(await one(`
+    SELECT 1 FROM auto_responder_logs
+    WHERE rule_id = ? AND device_id = ? AND user_chat_id = ? AND day_key = ?
+    LIMIT 1`, [ruleId, deviceId, userChatId, dayKey]));
 }
 
-function recordAutoResponse(ruleId, deviceId, userChatId, now = new Date()) {
-  insertLogStmt.run(ruleId, deviceId, userChatId, getLogDayKey(now), now.getTime());
+async function recordAutoResponse(ruleId, deviceId, userChatId, now = new Date()) {
+  const timezone = await getActiveTimezone();
+  await run('INSERT INTO auto_responder_logs (rule_id, device_id, user_chat_id, day_key, timestamp) VALUES (?, ?, ?, ?, ?)',
+    [ruleId, deviceId, userChatId, getLogDayKey(now, timezone), now.getTime()]);
   const recentLimit = now.getTime() - (45 * 24 * 60 * 60 * 1000);
-  trimLogsStmt.run(recentLimit);
+  await run('DELETE FROM auto_responder_logs WHERE timestamp < ?', [recentLimit]);
 }
 
-function isRuleActiveForNow(rule, now = new Date()) {
+// `timezone`: the active schedule timezone (aiSettings.getActiveTimezone()).
+function isRuleActiveForNow(rule, now = new Date(), timezone) {
   if (!rule?.enabled) {
     return false;
   }
 
-  const currentTime = getTimePartsInTimezone(now, getActiveTimezone());
+  const currentTime = getTimePartsInTimezone(now, timezone);
 
   if (rule.scheduleType === 'always') {
     return true;
@@ -319,20 +311,16 @@ function doesRuleMatchMessage(rule, msg) {
   return rule.keywords.some((keyword) => body.includes(keyword));
 }
 
-function findMatchingAutoResponder(deviceId, msg, now = new Date()) {
-  const rules = selectByDeviceStmt.all(deviceId).map(rowToRule);
+async function findMatchingAutoResponder(deviceId, msg, now = new Date()) {
+  const rules = (await many('SELECT * FROM auto_responders WHERE device_id = ? ORDER BY updated_at DESC', [deviceId])).map(rowToRule);
+  const timezone = await getActiveTimezone();
 
-  return rules.find((rule) => {
-    if (!isRuleActiveForNow(rule, now) || !doesRuleMatchMessage(rule, msg)) {
-      return false;
-    }
-
-    if (rule.oncePerDayPerUser && hasSentAutoResponseToday(rule.id, deviceId, msg.from, now)) {
-      return false;
-    }
-
-    return true;
-  }) || null;
+  for (const rule of rules) {
+    if (!isRuleActiveForNow(rule, now, timezone) || !doesRuleMatchMessage(rule, msg)) continue;
+    if (rule.oncePerDayPerUser && (await hasSentAutoResponseToday(rule.id, deviceId, msg.from, now, timezone))) continue;
+    return rule;
+  }
+  return null;
 }
 
 module.exports = {

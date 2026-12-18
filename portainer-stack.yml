@@ -10,13 +10,15 @@
 # (karena compose ini pakai `build:` dari context repo).
 #
 # Sebelum first deploy — bikin folder data di host:
-#   mkdir -p /root/crm-whatsapp-using-whatssap-web-js-v2/{db,uploads,media}
+#   mkdir -p /root/crm-whatsapp-using-whatssap-web-js-v2/{db,uploads,media,pg}
 #
 # Webhook Meta butuh HTTPS publik: proxy domain kamu (NPM / Cloudflare) ke port
 # di bawah, lalu daftarkan https://<domain>/api/whatsapp/webhook di App Dashboard.
 #
 # Env var yang wajib di-set di tab "Environment variables" Portainer:
-#   JWT_SECRET  — generate: `openssl rand -hex 32`
+#   JWT_SECRET         — generate: `openssl rand -hex 32`
+#   POSTGRES_PASSWORD  — generate: `openssl rand -hex 24` (karakter aman URL)
+# Opsional: POSTGRES_DB (default crm), POSTGRES_USER (default crm), PG_POOL_MAX (default 10)
 #
 # Env var opsional (kalau ingin override seed admin default
 # `admin@nyandrive.id` / `admin123`):
@@ -26,6 +28,38 @@
 # =============================================================================
 
 services:
+  # Database utama. Tidak dibuka ke host (hanya bisa diakses container crm).
+  postgres:
+    image: postgres:17-alpine
+    container_name: crm-whatsapp-v2-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-crm}
+      POSTGRES_USER: ${POSTGRES_USER:-crm}
+      # WAJIB. Pakai karakter aman URL, contoh: openssl rand -hex 24
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD env var wajib di-set di Portainer stack env}
+      # UTF8 + locale C: urutan teks dan LOWER()/LIKE sama seperti SQLite dulu.
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C"
+    # Disetel untuk host 2 GB RAM.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=128MB
+      - -c
+      - max_connections=50
+      - -c
+      - effective_cache_size=512MB
+      - -c
+      - work_mem=4MB
+    volumes:
+      - /root/crm-whatsapp-using-whatssap-web-js-v2/pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
   crm:
     build:
       context: .
@@ -33,6 +67,9 @@ services:
     image: crm-whatsapp-v2:latest
     container_name: crm-whatsapp-v2
     restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
     ports:
       # Host:Container. Port 3001 dipakai deploy lama, jadi v2 keluar di 3002.
       # Ubah kalau mau di-proxy via NPM ke subdomain.
@@ -40,6 +77,10 @@ services:
     environment:
       NODE_ENV: production
       PORT: 3001
+      # Dirakit dari variabel POSTGRES_* (host = nama service "postgres").
+      DATABASE_URL: postgres://${POSTGRES_USER:-crm}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD env var wajib di-set di Portainer stack env}@postgres:5432/${POSTGRES_DB:-crm}
+      # Jumlah koneksi maksimal dari app ke PostgreSQL.
+      PG_POOL_MAX: ${PG_POOL_MAX:-10}
       # WAJIB — jangan pakai fallback dev di production.
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET env var wajib di-set di Portainer stack env}
       # Opsional
@@ -58,7 +99,8 @@ services:
       LEGAL_ADDRESS: ${LEGAL_ADDRESS:-}
       LEGAL_SERVICE_NAME: ${LEGAL_SERVICE_NAME:-}
     volumes:
-      # SQLite + cached JSON stores
+      # Backup SQL, file JSON lama, dan app.db (SQLite lama, diimpor sekali ke
+      # PostgreSQL saat boot pertama lalu di-rename app.db.migrated-to-pg)
       - /root/crm-whatsapp-using-whatssap-web-js-v2/db:/app/server/data
       # Outgoing media uploads
       - /root/crm-whatsapp-using-whatssap-web-js-v2/uploads:/app/server/uploads

@@ -1,3 +1,5 @@
+// Before any router exists: async handlers' rejections reach the error handler.
+require('./asyncRoutes');
 const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
@@ -5,11 +7,13 @@ const cors = require('cors');
 const path = require('path');
 const fs = require('fs');
 
-const { initSchema } = require('./db');
+const { initSchema, withAdvisoryLock, DatabaseConfigError } = require('./db');
 const { runMigrations } = require('./migrate');
+const { importLegacySqliteIfNeeded } = require('./sqliteImport');
 
-initSchema();
-runMigrations();
+// Held while the one-time SQLite import and the data migrations run, so app
+// instances booting together do them once ("crm" + 2; schema migrations use + 1).
+const BOOT_LOCK_KEY = 0x63726d02;
 
 const { initWhatsApp, getAllDevicesState, shutdownAll } = require('./whatsapp');
 const messagesRouter = require('./routes/messages');
@@ -121,8 +125,8 @@ app.use('/api/pipelines', requireAuth, pipelineRouter);
 app.use('/api/auto-responders', requireAuth, autoResponderRouter);
 app.use('/api/chat-templates', requireAuth, chatTemplatesRouter);
 // Schedule timezone for auto responder / AI chatbot pages; no credentials.
-app.get('/api/ai-settings/public', requireAuth, (req, res) => {
-  const { timezone, apiKey, model } = getAiSettings();
+app.get('/api/ai-settings/public', requireAuth, async (req, res) => {
+  const { timezone, apiKey, model } = await getAiSettings();
   res.json({ timezone, configured: Boolean(apiKey && model) });
 });
 // Platform-wide credentials and whole-DB backups: the platform owner only.
@@ -132,10 +136,10 @@ app.use('/api/ai-knowledge-bases', requireAuth, aiKnowledgeBasesRouter);
 app.use('/api/pipeline-scheduler', requireAuth, pipelineSchedulerRouter);
 app.use('/api/backups', requireAuth, requirePlatformRole('owner'), backupsRouter);
 // What the browser needs to run Embedded Signup — no secrets, any signed-in user.
-app.get('/api/wa-settings/public', requireAuth, (req, res) => {
+app.get('/api/wa-settings/public', requireAuth, async (req, res) => {
   const {
     appId, embeddedSignupConfigId, graphApiVersion, embeddedSignupReady, pagesLoginConfigId, pagesLoginReady, humanAgentEnabled
-  } = getPublicWaSettings();
+  } = await getPublicWaSettings();
   res.json({ appId, embeddedSignupConfigId, graphApiVersion, embeddedSignupReady, pagesLoginConfigId, pagesLoginReady, humanAgentEnabled });
 });
 app.use('/api/whatsapp-settings', requireAuth, requirePlatformRole('owner'), waSettingsRouter);
@@ -163,6 +167,14 @@ if (fs.existsSync(CLIENT_DIST)) {
   console.log(`[server] serving SPA from ${CLIENT_DIST}`);
 }
 
+// Errors thrown or rejected by route handlers (see asyncRoutes.js).
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  const status = Number(err.status || err.statusCode) || 500;
+  if (status >= 500) console.error(`[api] ${req.method} ${req.originalUrl}:`, err);
+  return res.status(status).json({ error: status >= 500 ? 'Internal server error' : err.message, code: err.code || null });
+});
+
 // Require a valid token on the Socket.IO handshake
 io.use(socketAuth);
 
@@ -183,24 +195,42 @@ io.on('connection', (socket) => {
   });
 });
 
-// Load devices and verify their Cloud API credentials
-initWhatsApp(io);
-initBroadcasts(io);
-
-// Start pipeline auto-assignment scheduler (1h interval)
-startScheduler(io);
-startBackupScheduler();
-
 // PORT=0 picks a free port (used by scripts/smoke-tenancy.js).
 const PORT = String(process.env.PORT ?? '').trim() !== '' ? Number(process.env.PORT) : 3001;
-const ready = new Promise((resolve) => {
-  server.listen(PORT, () => {
-    console.log(`Server running on port ${server.address().port}`);
-    resolve(server.address().port);
+
+async function boot() {
+  // Schema migrations (server/migrations), then — once, under a lock — the
+  // legacy SQLite import and the boot data migrations (migrate.js).
+  await initSchema();
+  await withAdvisoryLock(BOOT_LOCK_KEY, async () => {
+    await importLegacySqliteIfNeeded();
+    await runMigrations();
   });
+
+  // Load devices (chats/messages into memory) and verify their credentials.
+  await initWhatsApp(io);
+  await initBroadcasts(io);
+
+  // Start pipeline auto-assignment scheduler (1h interval)
+  startScheduler(io);
+  startBackupScheduler();
+
+  return new Promise((resolve) => {
+    server.listen(PORT, () => {
+      console.log(`Server running on port ${server.address().port}`);
+      resolve(server.address().port);
+    });
+  });
+}
+
+const ready = boot();
+ready.catch((error) => {
+  if (error instanceof DatabaseConfigError) console.error(`[boot] ${error.message}`);
+  else console.error('[boot] startup failed:', error);
+  process.exit(1);
 });
 
-// Graceful shutdown — flush pending chat/message writes to SQLite first.
+// Graceful shutdown — flush pending chat/message writes to PostgreSQL first.
 let shuttingDown = false;
 async function gracefulShutdown(signal) {
   if (shuttingDown) return;

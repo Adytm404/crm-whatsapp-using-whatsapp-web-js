@@ -14,8 +14,9 @@ RUN npm run build
 
 # ---------- Stage 2: server runtime ----------
 # WhatsApp goes through the official Cloud API over HTTPS, so no browser is
-# needed. python3/make/g++ are only there in case better-sqlite3 has no
-# prebuilt binary for this platform and must compile from source.
+# needed. The database is PostgreSQL (separate service); better-sqlite3 stays
+# only to import a legacy app.db once. python3/make/g++ are there in case it
+# has no prebuilt binary for this platform and must compile from source.
 FROM node:22-bookworm-slim AS runtime
 
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates python3 make g++ \

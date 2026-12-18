@@ -1,10 +1,16 @@
+// Whole-database backups as a plain SQL script generated in JS (no pg_dump
+// needed): one INSERT per row, tables in FK order, secret columns sealed with
+// secretBox. Daily schedule (AI-settings timezone) with retention, manual runs,
+// download and restore. Restore runs only the INSERTs of the file inside one
+// transaction (TRUNCATE ... CASCADE first), so dumps made by the SQLite
+// versions of this app restore too.
 const fs = require('fs');
 const path = require('path');
-const { db, toInt, fromInt, DATA_DIR } = require('./db');
+const { one, many, run, tx, toInt, fromInt, DATA_DIR } = require('./db');
 const { getActiveTimezone, getTimePartsInTimezone } = require('./aiSettings');
 const { refreshDevicesFromDatabase } = require('./whatsapp');
 const { seal, open, PREFIX } = require('./secretBox');
-const { assignDefaultWorkspace, sealSecretsAtRest, migrateKnowledgeV2 } = require('./migrate');
+const { assignDefaultWorkspace, sealSecretsAtRest, backfillUserRoles, migrateKnowledgeV2 } = require('./migrate');
 
 const BACKUP_DIR = path.join(DATA_DIR, 'backups');
 const BACKUP_MARKER = '-- CRM WA Backup v1';
@@ -14,6 +20,7 @@ const MIN_RETENTION_COUNT = 1;
 const MAX_RETENTION_COUNT = 90;
 const SCHEDULER_INTERVAL_MS = 60 * 1000;
 
+// Parents before children (the restore inserts in file order).
 const BACKUP_TABLES = [
   'workspaces',
   'users',
@@ -30,9 +37,9 @@ const BACKUP_TABLES = [
   'messages',
   'broadcasts',
   'backup_settings',
-  // AI agents, connections and Knowledge v2 (parents before children). The FTS
-  // index is rebuilt after a restore instead of being dumped. MCP / connection
-  // secrets stay encrypted inside the dump exactly as they are at rest.
+  // AI agents, connections and Knowledge v2. The full-text column is generated
+  // by PostgreSQL, never dumped. MCP / connection secrets stay encrypted inside
+  // the dump exactly as they are at rest.
   'knowledge_collections',
   'knowledge_entries',
   'knowledge_entry_versions',
@@ -48,37 +55,32 @@ const BACKUP_TABLES = [
   'ai_usage_daily'
 ];
 
-// Columns written encrypted (see secretBox.js) and decrypted again on restore.
+// Columns written encrypted (see secretBox.js) and decrypted again on restore
+// (then sealed again at rest by sealSecretsAtRest). Values already sealed at
+// rest are sealed a second time inside the file.
 const SECRET_COLUMNS = {
   devices: ['access_token'],
   wa_platform_settings: ['app_secret'],
   ai_settings: ['api_key']
 };
 
-const DELETE_ORDER = [...BACKUP_TABLES].reverse();
-
-db.exec(`
-  CREATE TABLE IF NOT EXISTS backup_settings (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    local_enabled INTEGER,
-    schedule_time TEXT,
-    retention_count INTEGER,
-    last_local_backup_at INTEGER,
-    last_run_day_stamp TEXT
-  )
-`);
+// Identity columns whose sequences continue after the highest restored value.
+const IDENTITY_COLUMNS = { auto_responder_logs: 'id', agent_steps: 'id', messages: 'row_seq' };
+// Stable dump order (messages keep their order within the same second).
+const DUMP_ORDER = { messages: 'row_seq', auto_responder_logs: 'id', agent_steps: 'id' };
+const INSERT_CHUNK = 500;
 
 if (!fs.existsSync(BACKUP_DIR)) {
   fs.mkdirSync(BACKUP_DIR, { recursive: true });
 }
 
-const selectSettingsStmt = db.prepare(`
+const SELECT_SETTINGS_SQL = `
   SELECT local_enabled, schedule_time, retention_count, last_local_backup_at, last_run_day_stamp
   FROM backup_settings
   WHERE id = 1
-`);
+`;
 
-const upsertSettingsStmt = db.prepare(`
+const UPSERT_SETTINGS_SQL = `
   INSERT INTO backup_settings (id, local_enabled, schedule_time, retention_count, last_local_backup_at, last_run_day_stamp)
   VALUES (1, ?, ?, ?, ?, ?)
   ON CONFLICT(id) DO UPDATE SET
@@ -87,7 +89,7 @@ const upsertSettingsStmt = db.prepare(`
     retention_count = excluded.retention_count,
     last_local_backup_at = excluded.last_local_backup_at,
     last_run_day_stamp = excluded.last_run_day_stamp
-`);
+`;
 
 let intervalHandle = null;
 
@@ -105,31 +107,31 @@ function normalizeRetentionCount(value) {
   return Math.min(MAX_RETENTION_COUNT, Math.max(MIN_RETENTION_COUNT, Math.floor(parsed)));
 }
 
-function getBackupSettings() {
-  const row = selectSettingsStmt.get();
+async function getBackupSettings() {
+  const row = await one(SELECT_SETTINGS_SQL);
   return {
     localEnabled: fromInt(row?.local_enabled),
     scheduleTime: normalizeScheduleTime(row?.schedule_time),
     retentionCount: normalizeRetentionCount(row?.retention_count),
     lastLocalBackupAt: Number(row?.last_local_backup_at) || null,
     lastRunDayStamp: String(row?.last_run_day_stamp || '').trim() || null,
-    timezone: getActiveTimezone()
+    timezone: await getActiveTimezone()
   };
 }
 
-function persistBackupSettings(nextSettings) {
-  upsertSettingsStmt.run(
+async function persistBackupSettings(nextSettings) {
+  await run(UPSERT_SETTINGS_SQL, [
     toInt(nextSettings.localEnabled),
     nextSettings.scheduleTime,
     nextSettings.retentionCount,
     nextSettings.lastLocalBackupAt || null,
     nextSettings.lastRunDayStamp || null
-  );
+  ]);
   return getBackupSettings();
 }
 
-function updateBackupSettings(input = {}) {
-  const current = getBackupSettings();
+async function updateBackupSettings(input = {}) {
+  const current = await getBackupSettings();
   return persistBackupSettings({
     ...current,
     localEnabled: input.localEnabled === undefined ? current.localEnabled : Boolean(input.localEnabled),
@@ -142,23 +144,32 @@ function sqlIdentifier(value) {
   return `"${String(value).replace(/"/g, '""')}"`;
 }
 
+// standard_conforming_strings is on (PostgreSQL default): only quotes are escaped.
 function sqlValue(value) {
   if (value === null || value === undefined) return 'NULL';
-  if (Buffer.isBuffer(value)) return `X'${value.toString('hex')}'`;
+  if (Buffer.isBuffer(value)) return `'\\x${value.toString('hex')}'`;
   if (typeof value === 'number') return Number.isFinite(value) ? String(value) : 'NULL';
+  if (typeof value === 'boolean') return value ? '1' : '0';
   return `'${String(value).replace(/'/g, "''")}'`;
 }
 
-function getTableColumns(tableName) {
-  return db.prepare(`PRAGMA table_info(${sqlIdentifier(tableName)})`).all().map((column) => column.name);
+// Real columns only: the generated full-text column (knowledge_entries.search_tsv)
+// is rebuilt by PostgreSQL on insert.
+async function getTableColumns(tableName) {
+  const rows = await many(`
+    SELECT column_name FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = ? AND is_generated = 'NEVER'
+    ORDER BY ordinal_position`, [tableName]);
+  return rows.map((row) => row.column_name);
 }
 
-function buildInsertStatements(tableName) {
-  const columns = getTableColumns(tableName);
+async function buildInsertStatements(tableName) {
+  const columns = await getTableColumns(tableName);
   if (columns.length === 0) return [];
 
-  const rows = db.prepare(`SELECT * FROM ${sqlIdentifier(tableName)}`).all();
+  const order = DUMP_ORDER[tableName] ? ` ORDER BY ${DUMP_ORDER[tableName]}` : '';
   const columnSql = columns.map(sqlIdentifier).join(', ');
+  const rows = await many(`SELECT ${columnSql} FROM ${sqlIdentifier(tableName)}${order}`);
 
   const secrets = SECRET_COLUMNS[tableName] || [];
   return rows.map((row) => {
@@ -167,25 +178,27 @@ function buildInsertStatements(tableName) {
   });
 }
 
-function createBackupSql() {
+// The BEGIN / TRUNCATE / COMMIT lines document the intent; restore runs only
+// the INSERTs (see parseBackup).
+async function createBackupSql() {
   const now = new Date();
   const lines = [
     BACKUP_MARKER,
     `-- Generated at ${now.toISOString()}`,
-    'PRAGMA foreign_keys = OFF;',
-    'BEGIN TRANSACTION;'
+    '-- Format: postgresql',
+    'BEGIN;',
+    `TRUNCATE TABLE ${BACKUP_TABLES.map(sqlIdentifier).join(', ')} RESTART IDENTITY CASCADE;`
   ];
 
-  for (const tableName of DELETE_ORDER) {
-    lines.push(`DELETE FROM ${sqlIdentifier(tableName)};`);
-  }
-
-  for (const tableName of BACKUP_TABLES) {
-    lines.push(...buildInsertStatements(tableName));
-  }
+  // One consistent snapshot for the whole dump.
+  await tx(async (t) => {
+    await t.exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    for (const tableName of BACKUP_TABLES) {
+      lines.push(...await buildInsertStatements(tableName));
+    }
+  });
 
   lines.push('COMMIT;');
-  lines.push('PRAGMA foreign_keys = ON;');
   lines.push('');
 
   return lines.join('\n');
@@ -228,16 +241,16 @@ function pruneLocalBackups(retentionCount) {
   }
 }
 
-function createLocalBackup() {
-  const sql = createBackupSql();
+async function createLocalBackup() {
+  const sql = await createBackupSql();
   const filename = buildBackupFilename('crm-wa-local-backup');
   const filePath = path.join(BACKUP_DIR, filename);
   fs.writeFileSync(filePath, sql, 'utf8');
 
-  const settings = persistBackupSettings({
-    ...getBackupSettings(),
+  const settings = await persistBackupSettings({
+    ...(await getBackupSettings()),
     lastLocalBackupAt: Date.now(),
-    lastRunDayStamp: getTimePartsInTimezone(new Date(), getActiveTimezone()).dayStamp
+    lastRunDayStamp: getTimePartsInTimezone(new Date(), await getActiveTimezone()).dayStamp
   });
 
   pruneLocalBackups(settings.retentionCount);
@@ -248,31 +261,123 @@ function createLocalBackup() {
   };
 }
 
+// Splits a SQL script into statements on `;` outside quoted strings and
+// identifiers; `--` comments are dropped.
+function splitStatements(sqlText) {
+  const statements = [];
+  let current = '';
+  let i = 0;
+  const len = sqlText.length;
+  while (i < len) {
+    const ch = sqlText[i];
+    if (ch === "'" || ch === '"') {
+      let j = i + 1;
+      while (j < len) {
+        if (sqlText[j] === ch) {
+          if (sqlText[j + 1] === ch) { j += 2; continue; }
+          break;
+        }
+        j += 1;
+      }
+      current += sqlText.slice(i, j + 1);
+      i = j + 1;
+    } else if (ch === '-' && sqlText[i + 1] === '-') {
+      const nl = sqlText.indexOf('\n', i);
+      i = nl === -1 ? len : nl + 1;
+    } else if (ch === ';') {
+      if (current.trim()) statements.push(current.trim());
+      current = '';
+      i += 1;
+    } else {
+      current += ch;
+      i += 1;
+    }
+  }
+  if (current.trim()) statements.push(current.trim());
+  return statements;
+}
+
+const INSERT_RE = /^INSERT\s+INTO\s+(?:"([^"]+)"|([A-Za-z_]\w*))\s*\(/i;
+const CLEAR_RE = /^(?:DELETE\s+FROM|TRUNCATE(?:\s+TABLE)?)\s+([\s\S]+)$/i;
+const IGNORED_RE = /^(PRAGMA|BEGIN|COMMIT|END|ROLLBACK|SET)\b/i;
+
+function tableNamesIn(list) {
+  return list
+    .replace(/\b(RESTART\s+IDENTITY|CONTINUE\s+IDENTITY|CASCADE|RESTRICT)\b/gi, '')
+    .split(',')
+    .map((part) => part.trim().split(/\s+/)[0].replace(/^"|"$/g, ''))
+    .filter(Boolean);
+}
+
+// Accepts dumps made by this version (PostgreSQL) and by the SQLite versions
+// (same marker, same INSERT shape; X'..' blobs never occur in these tables).
+// Only INSERTs into known tables are run; any other statement makes the restore
+// fail, so a backup file cannot carry arbitrary SQL.
+function parseBackup(sqlText) {
+  const inserts = [];
+  const cleared = new Set();
+  for (const statement of splitStatements(sqlText)) {
+    const insert = statement.match(INSERT_RE);
+    if (insert) {
+      const table = insert[1] || insert[2];
+      if (table === 'knowledge_fts') continue; // SQLite-era search index, rebuilt instead
+      if (!BACKUP_TABLES.includes(table)) throw new Error(`Backup contains rows for an unknown table: ${table}`);
+      cleared.add(table);
+      inserts.push(statement);
+      continue;
+    }
+    const clear = statement.match(CLEAR_RE);
+    if (clear) {
+      for (const table of tableNamesIn(clear[1])) {
+        if (BACKUP_TABLES.includes(table)) cleared.add(table);
+      }
+      continue;
+    }
+    if (IGNORED_RE.test(statement)) continue;
+    throw new Error(`Backup contains an unsupported statement: ${statement.slice(0, 60)}`);
+  }
+  // Tables the dump empties (DELETE/TRUNCATE lines) plus every table it fills.
+  return { inserts, cleared: BACKUP_TABLES.filter((table) => cleared.has(table)) };
+}
+
 async function restoreBackupSql(sqlText) {
   const source = String(sqlText || '');
   if (!source.includes(BACKUP_MARKER)) {
     throw new Error('Invalid backup file');
   }
+  const { inserts, cleared } = parseBackup(source);
 
-  db.exec(source);
-  for (const [table, cols] of Object.entries(SECRET_COLUMNS)) {
-    for (const col of cols) {
-      const rows = db.prepare(`SELECT rowid AS rid, ${col} AS v FROM ${table} WHERE ${col} LIKE ?`).all(PREFIX + '%');
-      const update = db.prepare(`UPDATE ${table} SET ${col} = ? WHERE rowid = ?`);
-      for (const r of rows) {
-        try {
-          update.run(open(r.v), r.rid);
-        } catch {
-          throw new Error(`Backup secrets could not be decrypted (${table}.${col}). Set BACKUP_SECRET/JWT_SECRET to the value used when the backup was made.`);
+  await tx(async (t) => {
+    if (cleared.length) {
+      await t.exec(`TRUNCATE TABLE ${cleared.map(sqlIdentifier).join(', ')} RESTART IDENTITY CASCADE`);
+    }
+    for (let i = 0; i < inserts.length; i += INSERT_CHUNK) {
+      await t.exec(inserts.slice(i, i + INSERT_CHUNK).join(';\n'));
+    }
+    for (const [table, cols] of Object.entries(SECRET_COLUMNS)) {
+      for (const col of cols) {
+        const rows = await t.many(`SELECT id, ${col} AS v FROM ${table} WHERE ${col} LIKE ?`, [`${PREFIX}%`]);
+        for (const r of rows) {
+          let opened;
+          try {
+            opened = open(r.v);
+          } catch {
+            throw new Error(`Backup secrets could not be decrypted (${table}.${col}). Set BACKUP_SECRET/JWT_SECRET to the value used when the backup was made.`);
+          }
+          await t.run(`UPDATE ${table} SET ${col} = ? WHERE id = ?`, [opened, r.id]);
         }
       }
     }
-  }
-  // Backups from before workspaces carry no workspace_id: put those rows in the default workspace.
-  assignDefaultWorkspace();
-  sealSecretsAtRest();
-  migrateKnowledgeV2();
-  require('./knowledge/store').rebuildFts();
+    for (const [table, column] of Object.entries(IDENTITY_COLUMNS)) {
+      await t.one(`SELECT setval(pg_get_serial_sequence('${table}', '${column}'), COALESCE((SELECT MAX(${column}) FROM ${table}), 0) + 1, false)`);
+    }
+    // Backups from before workspaces carry no workspace_id: put those rows in the default workspace.
+    await backfillUserRoles();
+    await assignDefaultWorkspace();
+    await sealSecretsAtRest();
+    await migrateKnowledgeV2();
+    await require('./knowledge/store').rebuildFts();
+  });
   await refreshDevicesFromDatabase();
   return {
     restoredAt: Date.now()
@@ -288,8 +393,8 @@ function getLocalBackupPath(filename) {
   return filePath;
 }
 
-function tickLocalBackupScheduler() {
-  const settings = getBackupSettings();
+async function tickLocalBackupScheduler() {
+  const settings = await getBackupSettings();
   if (!settings.localEnabled) return;
 
   const now = getTimePartsInTimezone(new Date(), settings.timezone);
@@ -302,7 +407,7 @@ function tickLocalBackupScheduler() {
   }
 
   try {
-    createLocalBackup();
+    await createLocalBackup();
   } catch (error) {
     console.error('[backup] scheduled local backup failed:', error.message);
   }
@@ -310,17 +415,21 @@ function tickLocalBackupScheduler() {
 
 function startBackupScheduler() {
   if (intervalHandle) return;
-  intervalHandle = setInterval(tickLocalBackupScheduler, SCHEDULER_INTERVAL_MS);
+  intervalHandle = setInterval(() => {
+    tickLocalBackupScheduler().catch((error) => console.error('[backup] scheduler tick failed:', error.message));
+  }, SCHEDULER_INTERVAL_MS);
 }
 
 module.exports = {
   BACKUP_DIR,
+  BACKUP_TABLES,
   buildBackupFilename,
   createBackupSql,
   createLocalBackup,
   getBackupSettings,
   getLocalBackupPath,
   listLocalBackups,
+  parseBackup,
   restoreBackupSql,
   startBackupScheduler,
   updateBackupSettings

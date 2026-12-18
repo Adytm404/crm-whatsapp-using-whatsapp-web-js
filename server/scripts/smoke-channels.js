@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Messenger + Instagram channel smoke test. Boots the whole server in-process
-// against a fresh temp data dir (CRM_DATA_DIR) with the Graph API and Meta's
+// against a fresh temp data dir (CRM_DATA_DIR) and a throwaway PostgreSQL
+// database (scripts/lib/testPg.js) with the Graph API and Meta's
 // CDN stubbed, connects a Facebook Page and a Page-linked Instagram account,
 // posts signed "page" / "instagram" webhooks and checks chats, messages,
 // automations, the 24-hour window, Human Agent tagging, channel limits and
@@ -15,6 +16,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { spawnSync } = require('child_process');
+const { startTestPg } = require('./lib/testPg');
 
 const DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'crm-channels-'));
 const APP_SECRET = 'smoke-app-secret';
@@ -163,7 +165,10 @@ function inbound(sender, recipient, message, timestamp = Date.now()) {
 const sendsTo = (recipientId) => graphCalls.filter((c) => c.method === 'POST' && /\/messages$/.test(c.path) && c.body?.recipient?.id === recipientId && c.body?.message);
 const enc = encodeURIComponent;
 
+let testPg = null;
+
 async function main() {
+  testPg = await startTestPg('channels');
   const { ready } = require('../index.js');
   const port = await ready;
   BASE = `http://127.0.0.1:${port}`;
@@ -387,12 +392,12 @@ async function main() {
 
   // ----- Persistence: rows written with the channel columns -----
   await sleep(500);
-  const { db } = require('../db');
-  const fbRow = db.prepare('SELECT channel, page_id, ig_user_id, channel_info_json FROM devices WHERE id = ?').get(igId);
+  const db = require('../db');
+  const fbRow = await db.one('SELECT channel, page_id, ig_user_id, channel_info_json FROM devices WHERE id = ?', [igId]);
   check('devices row stores channel, page_id, ig_user_id, channel_info_json', fbRow?.channel === 'instagram' && fbRow?.page_id === PAGE_IG && fbRow?.ig_user_id === IG_USER && JSON.parse(fbRow.channel_info_json || '{}').igUsername === 'toko.ig', fbRow);
-  const chatRow = db.prepare('SELECT channel FROM chats WHERE device_id = ? AND chat_id = ?').get(fbId, chatFb);
+  const chatRow = await db.one('SELECT channel FROM chats WHERE device_id = ? AND chat_id = ?', [fbId, chatFb]);
   check('chats row stores channel = messenger', chatRow?.channel === 'messenger', chatRow);
-  const metaRow = db.prepare('SELECT meta_json FROM messages WHERE device_id = ? AND id = ?').get(igId, igStoryReply.message.mid);
+  const metaRow = await db.one('SELECT meta_json FROM messages WHERE device_id = ? AND id = ?', [igId, igStoryReply.message.mid]);
   check('messages row stores meta_json', JSON.parse(metaRow?.meta_json || '{}').storyReply?.id === 'story-1', metaRow);
 
   sockA.socket.close();
@@ -403,7 +408,8 @@ async function main() {
 
 function runTenancySmoke() {
   console.log('\n--- re-running scripts/smoke-tenancy.js (WhatsApp regression) ---');
-  // smoke-tenancy makes its own temp data dir.
+  // smoke-tenancy makes its own temp data dir; with DATABASE_URL pointing at
+  // this run's PostgreSQL it creates (and drops) its own database there.
   const env = { ...process.env };
   delete env.CRM_DATA_DIR;
   delete env.ECHO_DELAY_MS;
@@ -417,14 +423,16 @@ function runTenancySmoke() {
 }
 
 main()
-  .then(() => {
+  .then(async () => {
     runTenancySmoke();
     console.log(`\nTOTAL: ${passes} passed, ${failures} failed`);
     console.log(failures ? 'FAIL' : 'PASS');
-    try { fs.rmSync(DATA_DIR, { recursive: true, force: true }); } catch { /* Windows may still hold the DB */ }
-    process.exit(failures ? 1 : 0);
+    try { fs.rmSync(DATA_DIR, { recursive: true, force: true }); } catch { /* Windows may still hold files */ }
+    if (testPg) await testPg.exit(failures ? 1 : 0);
+    else process.exit(failures ? 1 : 0);
   })
-  .catch((error) => {
+  .catch(async (error) => {
     console.error('smoke-channels crashed:', error);
-    process.exit(1);
+    if (testPg) await testPg.exit(1);
+    else process.exit(1);
   });

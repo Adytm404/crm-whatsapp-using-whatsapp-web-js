@@ -4,35 +4,32 @@
 // produced by agent/runtime.js; generateAiReply is kept for callers outside the
 // inbound flow that still want a single plain completion.
 const OpenAI = require('openai');
-const { db, jsonStringify, jsonParse, toInt, fromInt } = require('./db');
+const { one, many, run, jsonStringify, jsonParse, toInt, fromInt } = require('./db');
 const {
   normalizeAgentTools, normalizeHandoffRules, normalizeMaxReplyChars
 } = require('./agent/config');
 const { DAY_ORDER, isRuleActiveForNow } = require('./autoResponder');
-const { getAiSettings } = require('./aiSettings');
+const { getAiSettings, getActiveTimezone } = require('./aiSettings');
 const { getAiKnowledgeBaseById, normalizeKnowledgeItems } = require('./aiKnowledgeBases');
 
-const selectAllStmt = db.prepare('SELECT * FROM ai_chatbots ORDER BY updated_at DESC');
-const selectByIdStmt = db.prepare('SELECT * FROM ai_chatbots WHERE id = ?');
-const selectByDeviceStmt = db.prepare('SELECT * FROM ai_chatbots WHERE device_id = ? ORDER BY updated_at DESC');
-const insertStmt = db.prepare(`
+const INSERT_SQL = `
   INSERT INTO ai_chatbots (
     id, device_id, name, enabled, enable_typing, trigger_type, keywords_json,
     history_count, system_prompt, fallback_message, knowledge_base_id, knowledge_items_json,
     schedule_type, days_json, start_time, end_time, created_at, updated_at,
     tools_json, handoff_rules_json, collection_ids_json, mode, max_reply_chars
   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-`);
-const updateStmt = db.prepare(`
+`;
+const UPDATE_SQL = `
   UPDATE ai_chatbots
   SET device_id = ?, name = ?, enabled = ?, enable_typing = ?, trigger_type = ?, keywords_json = ?,
       history_count = ?, system_prompt = ?, fallback_message = ?, knowledge_base_id = ?, knowledge_items_json = ?,
       schedule_type = ?, days_json = ?, start_time = ?, end_time = ?, updated_at = ?,
       tools_json = ?, handoff_rules_json = ?, collection_ids_json = ?, mode = ?, max_reply_chars = ?
   WHERE id = ?
-`);
-const deleteStmt = db.prepare('DELETE FROM ai_chatbots WHERE id = ?');
-const deleteByDeviceStmt = db.prepare('DELETE FROM ai_chatbots WHERE device_id = ?');
+`;
+const selectById = (id) => one('SELECT * FROM ai_chatbots WHERE id = ?', [id]);
+const selectByDevice = (deviceId) => many('SELECT * FROM ai_chatbots WHERE device_id = ? ORDER BY updated_at DESC', [deviceId]);
 
 function rowToChatbot(row) {
   if (!row) return null;
@@ -111,7 +108,7 @@ function normalizeHistoryCount(value) {
 }
 
 // workspaceId: the knowledge base must belong to the same workspace as the number.
-function validateChatbotInput(input, deviceIds, existingChatbot = null, workspaceId = null) {
+async function validateChatbotInput(input, deviceIds, existingChatbot = null, workspaceId = null) {
   const deviceId = String(input?.deviceId || '').trim();
   if (!deviceId) {
     throw new Error('Device is required');
@@ -125,7 +122,7 @@ function validateChatbotInput(input, deviceIds, existingChatbot = null, workspac
   const knowledgeItems = normalizeKnowledgeItems(input?.knowledgeItems);
   const requestedCollections = Array.isArray(input?.collectionIds) ? input.collectionIds.map(String) : [];
   const collectionIds = workspaceId
-    ? require('./knowledge/store').filterCollectionIds(workspaceId, requestedCollections)
+    ? await require('./knowledge/store').filterCollectionIds(workspaceId, requestedCollections)
     : requestedCollections;
   if (requestedCollections.length !== collectionIds.length) {
     throw new Error('Selected knowledge collection was not found');
@@ -135,7 +132,7 @@ function validateChatbotInput(input, deviceIds, existingChatbot = null, workspac
   }
 
   if (knowledgeBaseId) {
-    const knowledgeBase = getAiKnowledgeBaseById(knowledgeBaseId);
+    const knowledgeBase = await getAiKnowledgeBaseById(knowledgeBaseId);
     if (!knowledgeBase || (workspaceId && knowledgeBase.workspaceId !== workspaceId)) {
       throw new Error('Selected knowledge base was not found');
     }
@@ -210,14 +207,14 @@ function doesChatbotMatchMessage(chatbot, msg) {
 }
 
 // deviceIds: the caller's workspace numbers. Chatbots on other numbers are invisible.
-function getAiChatbots(deviceIds = null) {
-  const chatbots = selectAllStmt.all().map(rowToChatbot);
+async function getAiChatbots(deviceIds = null) {
+  const chatbots = (await many('SELECT * FROM ai_chatbots ORDER BY updated_at DESC')).map(rowToChatbot);
   return Array.isArray(deviceIds) ? chatbots.filter((chatbot) => deviceIds.includes(chatbot.deviceId)) : chatbots;
 }
 
-function createAiChatbot(input, deviceIds, { workspaceId = null } = {}) {
-  const chatbot = validateChatbotInput(input, deviceIds, null, workspaceId);
-  insertStmt.run(
+async function createAiChatbot(input, deviceIds, { workspaceId = null } = {}) {
+  const chatbot = await validateChatbotInput(input, deviceIds, null, workspaceId);
+  await run(INSERT_SQL, [
     chatbot.id, chatbot.deviceId, chatbot.name,
     toInt(chatbot.enabled), toInt(chatbot.enableTyping),
     chatbot.triggerType, jsonStringify(chatbot.keywords),
@@ -228,12 +225,12 @@ function createAiChatbot(input, deviceIds, { workspaceId = null } = {}) {
     chatbot.createdAt, chatbot.updatedAt,
     jsonStringify(chatbot.tools), jsonStringify(chatbot.handoffRules), jsonStringify(chatbot.collectionIds),
     chatbot.mode, chatbot.maxReplyChars
-  );
+  ]);
   return { ...chatbot, legacy: false };
 }
 
-function updateAiChatbot(id, input, deviceIds, { workspaceId = null } = {}) {
-  const existingRow = selectByIdStmt.get(id);
+async function updateAiChatbot(id, input, deviceIds, { workspaceId = null } = {}) {
+  const existingRow = await selectById(id);
   if (!existingRow) {
     throw new Error('AI chatbot not found');
   }
@@ -242,8 +239,8 @@ function updateAiChatbot(id, input, deviceIds, { workspaceId = null } = {}) {
   if (!deviceIds.includes(existingChatbot.deviceId)) {
     throw new Error('AI chatbot not found');
   }
-  const updatedChatbot = validateChatbotInput({ ...existingChatbot, ...input }, deviceIds, existingChatbot, workspaceId);
-  updateStmt.run(
+  const updatedChatbot = await validateChatbotInput({ ...existingChatbot, ...input }, deviceIds, existingChatbot, workspaceId);
+  await run(UPDATE_SQL, [
     updatedChatbot.deviceId, updatedChatbot.name,
     toInt(updatedChatbot.enabled), toInt(updatedChatbot.enableTyping),
     updatedChatbot.triggerType, jsonStringify(updatedChatbot.keywords),
@@ -255,40 +252,41 @@ function updateAiChatbot(id, input, deviceIds, { workspaceId = null } = {}) {
     jsonStringify(updatedChatbot.tools), jsonStringify(updatedChatbot.handoffRules), jsonStringify(updatedChatbot.collectionIds),
     updatedChatbot.mode, updatedChatbot.maxReplyChars,
     id
-  );
+  ]);
   return { ...updatedChatbot, legacy: false };
 }
 
-function deleteAiChatbot(id, deviceIds = null) {
+async function deleteAiChatbot(id, deviceIds = null) {
   if (Array.isArray(deviceIds)) {
-    const row = selectByIdStmt.get(id);
+    const row = await selectById(id);
     if (!row || !deviceIds.includes(row.device_id)) throw new Error('AI chatbot not found');
   }
-  const info = deleteStmt.run(id);
-  if (info.changes === 0) {
+  const info = await run('DELETE FROM ai_chatbots WHERE id = ?', [id]);
+  if (info.rowCount === 0) {
     throw new Error('AI chatbot not found');
   }
 }
 
-function deleteAiChatbotsByDevice(deviceId) {
-  deleteByDeviceStmt.run(deviceId);
+async function deleteAiChatbotsByDevice(deviceId) {
+  await run('DELETE FROM ai_chatbots WHERE device_id = ?', [deviceId]);
 }
 
-function getAiChatbotById(id, deviceIds = null) {
-  const chatbot = rowToChatbot(selectByIdStmt.get(id));
+async function getAiChatbotById(id, deviceIds = null) {
+  const chatbot = rowToChatbot(await selectById(id));
   if (!chatbot || (Array.isArray(deviceIds) && !deviceIds.includes(chatbot.deviceId))) return null;
   return chatbot;
 }
 
 // First enabled agent of a number, ignoring trigger and schedule (drafts, approvals).
-function getPrimaryAgent(deviceId) {
-  return selectByDeviceStmt.all(deviceId).map(rowToChatbot).find((chatbot) => chatbot.enabled) || null;
+async function getPrimaryAgent(deviceId) {
+  return (await selectByDevice(deviceId)).map(rowToChatbot).find((chatbot) => chatbot.enabled) || null;
 }
 
-function findMatchingAiChatbot(deviceId, msg, now = new Date()) {
-  return selectByDeviceStmt.all(deviceId)
+async function findMatchingAiChatbot(deviceId, msg, now = new Date()) {
+  const timezone = await getActiveTimezone();
+  return (await selectByDevice(deviceId))
     .map(rowToChatbot)
-    .find((chatbot) => isRuleActiveForNow(chatbot, now) && doesChatbotMatchMessage(chatbot, msg)) || null;
+    .find((chatbot) => isRuleActiveForNow(chatbot, now, timezone) && doesChatbotMatchMessage(chatbot, msg)) || null;
 }
 
 function buildHistoryMessages(historyMessages, historyCount) {
@@ -306,12 +304,12 @@ function buildHistoryMessages(historyMessages, historyCount) {
 }
 
 async function generateAiReply(chatbot, incomingText, historyMessages = []) {
-  const settings = getAiSettings();
+  const settings = await getAiSettings();
   if (!settings.apiKey || !settings.model) {
     throw new Error('AI credentials are incomplete');
   }
 
-  const knowledgeBase = chatbot.knowledgeBaseId ? getAiKnowledgeBaseById(chatbot.knowledgeBaseId) : null;
+  const knowledgeBase = chatbot.knowledgeBaseId ? await getAiKnowledgeBaseById(chatbot.knowledgeBaseId) : null;
   const knowledgeItems = knowledgeBase?.items?.length ? knowledgeBase.items : normalizeKnowledgeItems(chatbot.knowledgeItems);
   if (knowledgeItems.length === 0) {
     throw new Error('Knowledge base is empty');

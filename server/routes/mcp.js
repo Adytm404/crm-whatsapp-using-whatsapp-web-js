@@ -12,8 +12,8 @@ function sendError(res, error) {
   res.status(status).json({ error: error.message, code: error.code || null });
 }
 
-function entitled(req, res) {
-  const entitlement = checkEntitlement(req.user.workspaceId, 'mcp');
+async function entitled(req, res) {
+  const entitlement = await checkEntitlement(req.user.workspaceId, 'mcp');
   if (!entitlement.allowed) {
     res.status(402).json({ error: 'Connections are paused until the balance is topped up', code: 'needs_deposit', reason: entitlement.reason });
     return false;
@@ -35,40 +35,40 @@ router.get('/presets', (req, res) => {
   res.json(Object.values(connections.PRESETS).map(({ customerBlockedTools, ...preset }) => ({ ...preset, customerBlockedTools: customerBlockedTools || [] })));
 });
 
-router.get('/servers', (req, res) => {
-  res.json(connections.listServers(req.user.workspaceId).map(connections.publicServer));
+router.get('/servers', async (req, res) => {
+  res.json(await Promise.all((await connections.listServers(req.user.workspaceId)).map((server) => connections.publicServer(server))));
 });
 
-router.get('/servers/:id', (req, res) => {
+router.get('/servers/:id', async (req, res) => {
   try {
-    res.json(connections.publicServer(connections.requireServer(req.params.id, req.user.workspaceId)));
+    res.json(await connections.publicServer(await connections.requireServer(req.params.id, req.user.workspaceId)));
   } catch (error) {
     sendError(res, error);
   }
 });
 
-router.post('/servers', requireActiveWorkspace, (req, res) => {
+router.post('/servers', requireActiveWorkspace, async (req, res) => {
   try {
-    if (!entitled(req, res)) return;
-    const server = connections.createServer(req.user.workspaceId, req.body || {}, { workspaceDeviceIds: listWorkspaceDeviceIds(req.user.workspaceId) });
-    res.status(201).json(connections.publicServer(server));
+    if (!await entitled(req, res)) return;
+    const server = await connections.createServer(req.user.workspaceId, req.body || {}, { workspaceDeviceIds: await listWorkspaceDeviceIds(req.user.workspaceId) });
+    res.status(201).json(await connections.publicServer(server));
   } catch (error) {
     sendError(res, error);
   }
 });
 
-router.put('/servers/:id', (req, res) => {
+router.put('/servers/:id', async (req, res) => {
   try {
-    const server = connections.updateServer(req.params.id, req.user.workspaceId, req.body || {}, { workspaceDeviceIds: listWorkspaceDeviceIds(req.user.workspaceId) });
-    res.json(connections.publicServer(server));
+    const server = await connections.updateServer(req.params.id, req.user.workspaceId, req.body || {}, { workspaceDeviceIds: await listWorkspaceDeviceIds(req.user.workspaceId) });
+    res.json(await connections.publicServer(server));
   } catch (error) {
     sendError(res, error);
   }
 });
 
-router.delete('/servers/:id', (req, res) => {
+router.delete('/servers/:id', async (req, res) => {
   try {
-    connections.deleteServer(req.params.id, req.user.workspaceId);
+    await connections.deleteServer(req.params.id, req.user.workspaceId);
     res.json({ success: true });
   } catch (error) {
     sendError(res, error);
@@ -78,7 +78,7 @@ router.delete('/servers/:id', (req, res) => {
 // M1: connect + tools/list (also "Reload tools").
 router.post('/servers/:id/test', requireActiveWorkspace, async (req, res) => {
   try {
-    if (!entitled(req, res)) return;
+    if (!await entitled(req, res)) return;
     res.json(await connections.testConnection(req.params.id, req.user.workspaceId));
   } catch (error) {
     sendError(res, error);
@@ -86,9 +86,9 @@ router.post('/servers/:id/test', requireActiveWorkspace, async (req, res) => {
 });
 
 // M2: body { mode: 'off' | 'auto' | 'approval', agentIds?: string[] }
-router.put('/servers/:id/tools/:tool', (req, res) => {
+router.put('/servers/:id/tools/:tool', async (req, res) => {
   try {
-    res.json(connections.setToolPolicy(req.params.id, req.user.workspaceId, req.params.tool, req.body || {}));
+    res.json(await connections.setToolPolicy(req.params.id, req.user.workspaceId, req.params.tool, req.body || {}));
   } catch (error) {
     sendError(res, error);
   }
@@ -97,7 +97,7 @@ router.put('/servers/:id/tools/:tool', (req, res) => {
 // M4: run a tool with sample arguments. body { args }
 router.post('/servers/:id/tools/:tool/run', requireActiveWorkspace, async (req, res) => {
   try {
-    if (!entitled(req, res)) return;
+    if (!await entitled(req, res)) return;
     const started = Date.now();
     const result = await connections.callTool(req.params.id, req.user.workspaceId, req.params.tool, req.body?.args || {});
     res.json({ ...result, text: String(result.text || '').slice(0, 20000), durationMs: Date.now() - started });
@@ -109,7 +109,7 @@ router.post('/servers/:id/tools/:tool/run', requireActiveWorkspace, async (req, 
 // H4: OAuth 2.1 (dynamic client registration + PKCE handled by the MCP SDK).
 router.post('/servers/:id/oauth/start', requireActiveWorkspace, async (req, res) => {
   try {
-    if (!entitled(req, res)) return;
+    if (!await entitled(req, res)) return;
     res.json(await connections.startOAuth(req.params.id, req.user.workspaceId, redirectUrl(req)));
   } catch (error) {
     sendError(res, error);
@@ -117,9 +117,9 @@ router.post('/servers/:id/oauth/start', requireActiveWorkspace, async (req, res)
 });
 
 // M5: revoke tokens / keys.
-router.post('/servers/:id/revoke', (req, res) => {
+router.post('/servers/:id/revoke', async (req, res) => {
   try {
-    res.json(connections.publicServer(connections.revokeServer(req.params.id, req.user.workspaceId)));
+    res.json(await connections.publicServer(await connections.revokeServer(req.params.id, req.user.workspaceId)));
   } catch (error) {
     sendError(res, error);
   }

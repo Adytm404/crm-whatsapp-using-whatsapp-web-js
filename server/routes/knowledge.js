@@ -33,29 +33,29 @@ router.get('/types', (req, res) => {
 });
 
 // ----- Collections -----
-router.get('/collections', (req, res) => {
-  res.json(store.listCollections(req.user.workspaceId));
+router.get('/collections', async (req, res) => {
+  res.json(await store.listCollections(req.user.workspaceId));
 });
 
-router.post('/collections', requireAdmin, (req, res) => {
+router.post('/collections', requireAdmin, async (req, res) => {
   try {
-    res.status(201).json(store.createCollection(req.user.workspaceId, req.body || {}));
+    res.status(201).json(await store.createCollection(req.user.workspaceId, req.body || {}));
   } catch (error) {
     sendError(res, error);
   }
 });
 
-router.put('/collections/:id', requireAdmin, (req, res) => {
+router.put('/collections/:id', requireAdmin, async (req, res) => {
   try {
-    res.json(store.updateCollection(req.params.id, req.user.workspaceId, req.body || {}));
+    res.json(await store.updateCollection(req.params.id, req.user.workspaceId, req.body || {}));
   } catch (error) {
     sendError(res, error);
   }
 });
 
-router.delete('/collections/:id', requireAdmin, (req, res) => {
+router.delete('/collections/:id', requireAdmin, async (req, res) => {
   try {
-    store.deleteCollection(req.params.id, req.user.workspaceId);
+    await store.deleteCollection(req.params.id, req.user.workspaceId);
     changed(req, req.params.id);
     res.json({ success: true });
   } catch (error) {
@@ -65,25 +65,25 @@ router.delete('/collections/:id', requireAdmin, (req, res) => {
 
 // ----- Entries -----
 // query: collectionId, type, status (active|archived|all), q (full-text), limit, offset
-router.get('/entries', (req, res) => {
+router.get('/entries', async (req, res) => {
   try {
     const { collectionId, type, status, q, limit, offset } = req.query;
-    if (collectionId && !store.getCollection(collectionId, req.user.workspaceId)) return res.status(404).json({ error: 'Collection not found' });
-    res.json({ entries: store.listEntries(req.user.workspaceId, { collectionId, type, status: status || 'active', q, limit, offset }), counts: store.countEntries(req.user.workspaceId) });
+    if (collectionId && !await store.getCollection(collectionId, req.user.workspaceId)) return res.status(404).json({ error: 'Collection not found' });
+    res.json({ entries: await store.listEntries(req.user.workspaceId, { collectionId, type, status: status || 'active', q, limit, offset }), counts: await store.countEntries(req.user.workspaceId) });
   } catch (error) {
     sendError(res, error);
   }
 });
 
-router.get('/entries/:id', (req, res) => {
-  const entry = store.getEntry(req.params.id, req.user.workspaceId);
+router.get('/entries/:id', async (req, res) => {
+  const entry = await store.getEntry(req.params.id, req.user.workspaceId);
   if (!entry) return res.status(404).json({ error: 'Entry not found' });
-  res.json({ ...entry, versions: store.listEntryVersions(entry.id, req.user.workspaceId) });
+  res.json({ ...entry, versions: await store.listEntryVersions(entry.id, req.user.workspaceId) });
 });
 
-router.post('/entries', requireAdmin, (req, res) => {
+router.post('/entries', requireAdmin, async (req, res) => {
   try {
-    const entry = store.createEntry(req.user.workspaceId, req.body || {}, { userId: req.user.id });
+    const entry = await store.createEntry(req.user.workspaceId, req.body || {}, { userId: req.user.id });
     changed(req, entry.collectionId);
     res.status(201).json(entry);
   } catch (error) {
@@ -91,9 +91,9 @@ router.post('/entries', requireAdmin, (req, res) => {
   }
 });
 
-router.put('/entries/:id', requireAdmin, (req, res) => {
+router.put('/entries/:id', requireAdmin, async (req, res) => {
   try {
-    const entry = store.updateEntry(req.params.id, req.user.workspaceId, req.body || {}, { userId: req.user.id });
+    const entry = await store.updateEntry(req.params.id, req.user.workspaceId, req.body || {}, { userId: req.user.id });
     changed(req, entry.collectionId);
     res.json(entry);
   } catch (error) {
@@ -101,9 +101,9 @@ router.put('/entries/:id', requireAdmin, (req, res) => {
   }
 });
 
-router.delete('/entries/:id', requireAdmin, (req, res) => {
+router.delete('/entries/:id', requireAdmin, async (req, res) => {
   try {
-    store.deleteEntry(req.params.id, req.user.workspaceId);
+    await store.deleteEntry(req.params.id, req.user.workspaceId);
     changed(req);
     res.json({ success: true });
   } catch (error) {
@@ -112,78 +112,78 @@ router.delete('/entries/:id', requireAdmin, (req, res) => {
 });
 
 // Retrieval preview: what the agent would receive for a customer message.
-router.get('/search', (req, res) => {
-  const ids = req.query.collectionId ? [String(req.query.collectionId)] : store.listCollections(req.user.workspaceId).map((c) => c.id);
-  res.json(store.searchKnowledge(req.user.workspaceId, ids, String(req.query.q || ''), { limit: Math.min(Number(req.query.limit) || 8, 20) }));
+router.get('/search', async (req, res) => {
+  const ids = req.query.collectionId ? [String(req.query.collectionId)] : (await store.listCollections(req.user.workspaceId)).map((c) => c.id);
+  res.json(await store.searchKnowledge(req.user.workspaceId, ids, String(req.query.q || ''), { limit: Math.min(Number(req.query.limit) || 8, 20) }));
 });
 
 // ----- Importer -----
-router.get('/import', (req, res) => {
-  res.json(importer.listJobs(req.user.workspaceId));
+router.get('/import', async (req, res) => {
+  res.json(await importer.listJobs(req.user.workspaceId));
 });
 
 // multipart: file, collectionId
-router.post('/import', requireAdmin, requireActiveWorkspace, upload.single('file'), (req, res) => {
+router.post('/import', requireAdmin, requireActiveWorkspace, upload.single('file'), async (req, res) => {
   try {
-    const job = importer.startImport({ workspaceId: req.user.workspaceId, userId: req.user.id, file: req.file, collectionId: req.body?.collectionId || null });
+    const job = await importer.startImport({ workspaceId: req.user.workspaceId, userId: req.user.id, file: req.file, collectionId: req.body?.collectionId || null });
     res.status(202).json({ jobId: job.id, job });
   } catch (error) {
     sendError(res, error);
   }
 });
 
-router.get('/import/:jobId', (req, res) => {
+router.get('/import/:jobId', async (req, res) => {
   try {
-    res.json(importer.getJob(req.params.jobId, req.user.workspaceId, { withItems: true }));
+    res.json(await importer.getJob(req.params.jobId, req.user.workspaceId, { withItems: true }));
   } catch (error) {
     sendError(res, error);
   }
 });
 
 // body: { sheets: [{ name, type, columns: { field: header }, skip? }] }
-router.post('/import/:jobId/mapping', requireAdmin, (req, res) => {
+router.post('/import/:jobId/mapping', requireAdmin, async (req, res) => {
   try {
-    res.json(importer.confirmMapping(req.params.jobId, req.user.workspaceId, req.body || {}));
+    res.json(await importer.confirmMapping(req.params.jobId, req.user.workspaceId, req.body || {}));
   } catch (error) {
     sendError(res, error);
   }
 });
 
 // body: { type?, title?, fields?, body?, decision?: 'approved'|'rejected'|'pending', acceptAsIs? }
-router.patch('/import/:jobId/items/:itemId', requireAdmin, (req, res) => {
+router.patch('/import/:jobId/items/:itemId', requireAdmin, async (req, res) => {
   try {
-    res.json(importer.updateItem(req.params.jobId, req.params.itemId, req.user.workspaceId, req.body || {}));
+    res.json(await importer.updateItem(req.params.jobId, req.params.itemId, req.user.workspaceId, req.body || {}));
   } catch (error) {
     sendError(res, error);
   }
 });
 
 // body: { itemIds?: string[], highConfidence?: boolean }
-router.post('/import/:jobId/approve', requireAdmin, (req, res) => {
+router.post('/import/:jobId/approve', requireAdmin, async (req, res) => {
   try {
-    res.json(importer.approveItems(req.params.jobId, req.user.workspaceId, req.body || {}));
+    res.json(await importer.approveItems(req.params.jobId, req.user.workspaceId, req.body || {}));
   } catch (error) {
     sendError(res, error);
   }
 });
 
-router.post('/import/:jobId/publish', requireAdmin, (req, res) => {
+router.post('/import/:jobId/publish', requireAdmin, async (req, res) => {
   try {
-    res.json(importer.publishJob(req.params.jobId, req.user.workspaceId, req.user.id));
+    res.json(await importer.publishJob(req.params.jobId, req.user.workspaceId, req.user.id));
   } catch (error) {
     sendError(res, error);
   }
 });
 
 // ----- Questions ("Perlu dijawab") -----
-router.get('/questions', (req, res) => {
-  res.json(questions.listQuestions(req.user.workspaceId, { status: req.query.status || 'open', origin: req.query.origin, jobId: req.query.jobId }));
+router.get('/questions', async (req, res) => {
+  res.json(await questions.listQuestions(req.user.workspaceId, { status: req.query.status || 'open', origin: req.query.origin, jobId: req.query.jobId }));
 });
 
 // body: { answer } | { skip: true }, optional collectionId (chat questions)
-router.post('/questions/:id/answer', requireAdmin, (req, res) => {
+router.post('/questions/:id/answer', requireAdmin, async (req, res) => {
   try {
-    const result = importer.answerQuestion(req.params.id, req.user.workspaceId, req.body || {}, req.user.id);
+    const result = await importer.answerQuestion(req.params.id, req.user.workspaceId, req.body || {}, req.user.id);
     res.json(result);
   } catch (error) {
     sendError(res, error);
@@ -191,13 +191,13 @@ router.post('/questions/:id/answer', requireAdmin, (req, res) => {
 });
 
 // ----- Sources -----
-router.get('/sources', (req, res) => {
-  res.json(importer.listSources(req.user.workspaceId));
+router.get('/sources', async (req, res) => {
+  res.json(await importer.listSources(req.user.workspaceId));
 });
 
-router.delete('/sources/:id', requireAdmin, (req, res) => {
+router.delete('/sources/:id', requireAdmin, async (req, res) => {
   try {
-    importer.deleteSource(req.params.id, req.user.workspaceId);
+    await importer.deleteSource(req.params.id, req.user.workspaceId);
     res.json({ success: true });
   } catch (error) {
     sendError(res, error);

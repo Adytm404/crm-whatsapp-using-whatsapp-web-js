@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // AI agent + MCP + Knowledge smoke test. Boots the whole server in-process
-// against a fresh temp data dir (CRM_DATA_DIR) with:
+// against a fresh temp data dir (CRM_DATA_DIR) and a throwaway PostgreSQL
+// database (scripts/lib/testPg.js) with:
 //   - the Graph API stubbed (global fetch),
 //   - a scripted OpenAI-compatible LLM on a local HTTP port (ai_settings baseURL),
 //   - a local MCP server (SDK McpServer + StreamableHTTPServerTransport, bearer
@@ -18,6 +19,7 @@ const fs = require('fs');
 const path = require('path');
 const http = require('http');
 const crypto = require('crypto');
+const { startTestPg } = require('./lib/testPg');
 
 const DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'crm-ai-'));
 const APP_SECRET = 'smoke-app-secret';
@@ -322,7 +324,10 @@ async function waitForJob(token, jobId, statuses) {
   }, { timeout: 15000, interval: 150 });
 }
 
+let testPg = null;
+
 async function main() {
+  testPg = await startTestPg('ai');
   const llm = await startLlm();
   const mcp = await startMcp();
   const oauthMcp = await startOAuthMcp();
@@ -333,7 +338,7 @@ async function main() {
   const port = await ready;
   BASE = `http://127.0.0.1:${port}`;
   console.log(`\n--- smoke-ai against ${BASE} (data dir ${DATA_DIR}) ---\n`);
-  const { db } = require('../db');
+  const db = require('../db');
 
   const login = await api('POST', '/api/auth/login', { body: { email: 'owner-a@example.test', password: 'owner-a-password' } });
   const token = login.data?.token;
@@ -342,7 +347,7 @@ async function main() {
   await api('PUT', '/api/whatsapp-settings', { token, body: { appId: '1234567890', appSecret: APP_SECRET } });
   const aiSet = await api('PUT', '/api/ai-settings', { token, body: { baseURL: `http://127.0.0.1:${llm.port}/v1`, apiKey: 'sk-test-local', model: 'stub-model', timezone: 'Asia/Jakarta' } });
   check('AI settings saved (stub LLM base URL)', aiSet.status === 200, aiSet);
-  const storedKey = db.prepare('SELECT api_key FROM ai_settings WHERE id = 1').get()?.api_key || '';
+  const storedKey = (await db.one('SELECT api_key FROM ai_settings WHERE id = 1'))?.api_key || '';
   check('H1: AI API key is encrypted at rest', storedKey.startsWith('enc:v1:') && !storedKey.includes('sk-test-local'), storedKey.slice(0, 12));
 
   const agentUser = await api('POST', '/api/users', { token, body: { email: 'cs-a@example.test', name: 'CS A', password: 'cs-a-password', role: 'agent' } });
@@ -354,7 +359,7 @@ async function main() {
   const deviceId = dev.data?.device?.id;
   const con = await api('POST', `/api/device/${deviceId}/connect`, { token, body: { phoneNumberId: '1111', wabaId: '9001', accessToken: 'token-a' } });
   check('WhatsApp number connected', con.data?.state?.status === 'connected', con.data);
-  const storedToken = db.prepare('SELECT access_token FROM devices WHERE id = ?').get(deviceId)?.access_token || '';
+  const storedToken = (await db.one('SELECT access_token FROM devices WHERE id = ?', [deviceId]))?.access_token || '';
   check('H1: Meta access token is encrypted at rest', storedToken.startsWith('enc:v1:') && !storedToken.includes('token-a'), storedToken.slice(0, 12));
 
   // ----- Knowledge v2 + FTS -----
@@ -372,7 +377,7 @@ async function main() {
   const ftsRetur = await api('GET', `/api/knowledge/search?q=${encodeURIComponent('bisa retur berapa hari?')}`, { token });
   check('FTS retrieval: "retur" returns the policy entry first', ftsRetur.data?.[0]?.id === e2.data?.id, ftsRetur.data);
   const { searchKnowledge } = require('../knowledge/store');
-  check('FTS retrieval is scoped to the given collections', searchKnowledge(wsA, ['kc_nope'], 'gamis').length === 0);
+  check('FTS retrieval is scoped to the given collections', (await searchKnowledge(wsA, ['kc_nope'], 'gamis')).length === 0);
 
   // ----- MCP connection (bearer) -----
   const agentConn = await api('GET', '/api/mcp/servers', { token: agentToken });
@@ -382,7 +387,7 @@ async function main() {
   const conn = await api('POST', '/api/mcp/servers', { token, body: { preset: 'custom', name: 'Gudang utama', url: `http://127.0.0.1:${mcp.port}/mcp`, authType: 'bearer', bearerToken: MCP_BEARER } });
   const serverId = conn.data?.id;
   check('admin adds an MCP connection (bearer)', conn.status === 201 && serverId && conn.data.hasSecret === true && !JSON.stringify(conn.data).includes(MCP_BEARER), conn.data);
-  const sealed = db.prepare('SELECT secret FROM mcp_servers WHERE id = ?').get(serverId)?.secret || '';
+  const sealed = (await db.one('SELECT secret FROM mcp_servers WHERE id = ?', [serverId]))?.secret || '';
   check('MCP secret is encrypted at rest', sealed.startsWith('enc:v1:') && !sealed.includes(MCP_BEARER));
   const tested = await api('POST', `/api/mcp/servers/${serverId}/test`, { token });
   const toolNames = (tested.data?.tools || []).map((t) => t.name).sort();
@@ -630,7 +635,7 @@ async function main() {
   const cb = await realFetch(callbackUrl, { redirect: 'manual' });
   const cbText = await cb.text();
   check('OAuth callback exchanges the code (page says Connected)', cb.status === 200 && /Connected/.test(cbText), { status: cb.status, cbText: cbText.slice(0, 300) });
-  const oauthRow = db.prepare('SELECT oauth_json, oauth_state FROM mcp_servers WHERE id = ?').get(oauthId);
+  const oauthRow = await db.one('SELECT oauth_json, oauth_state FROM mcp_servers WHERE id = ?', [oauthId]);
   check('OAuth tokens stored encrypted, state consumed', String(oauthRow?.oauth_json || '').startsWith('enc:v1:') && !oauthRow?.oauth_state);
   const otest = await api('POST', `/api/mcp/servers/${oauthId}/test`, { token });
   check('OAuth connection lists tools with the bearer from OAuth', otest.status === 200 && otest.data?.oauthConnected === true && otest.data?.tools?.[0]?.name === 'oauth_ping', otest.data);
@@ -639,12 +644,12 @@ async function main() {
   const replay = await realFetch(callbackUrl, { redirect: 'manual' });
   check('replaying the OAuth callback is refused', replay.status === 400);
   const revoked = await api('POST', `/api/mcp/servers/${oauthId}/revoke`, { token });
-  check('revoke deletes tokens; connection needs sign-in again', revoked.data?.oauthConnected === false && revoked.data?.status === 'needs_auth' && !db.prepare('SELECT oauth_json FROM mcp_servers WHERE id = ?').get(oauthId)?.oauth_json, revoked.data);
+  check('revoke deletes tokens; connection needs sign-in again', revoked.data?.oauthConnected === false && revoked.data?.status === 'needs_auth' && !(await db.one('SELECT oauth_json FROM mcp_servers WHERE id = ?', [oauthId]))?.oauth_json, revoked.data);
 
   // Revoking the stock connection stops the agent from using it at once.
   await api('POST', `/api/mcp/servers/${serverId}/revoke`, { token });
   const { buildRegistry } = require('../agent/tools');
-  const registry = buildRegistry({ workspaceId: wsA, deviceId, agent: agent.data, mode: 'customer' });
+  const registry = await buildRegistry({ workspaceId: wsA, deviceId, agent: agent.data, mode: 'customer' });
   check('revoked connection: its tools are no longer offered', !registry.some((t) => t.serverId === serverId), registry.map((t) => t.name));
 
   // ----- Workspace isolation -----
@@ -668,7 +673,7 @@ async function main() {
 
   // ----- Backup includes the new tables -----
   const { createLocalBackup } = require('../backupManager');
-  const backup = createLocalBackup();
+  const backup = await createLocalBackup();
   const sql = fs.readFileSync(backup.filePath, 'utf8');
   check('backup dumps agent runs, connections and knowledge (secrets stay encrypted)', /INSERT INTO "?agent_runs"?/.test(sql) && /INSERT INTO "?knowledge_entries"?/.test(sql) && /INSERT INTO "?mcp_servers"?/.test(sql) && !sql.includes(MCP_BEARER) && !sql.includes('sk-test-local') && !/knowledge_fts/.test(sql));
 
@@ -680,16 +685,18 @@ async function main() {
 }
 
 main()
-  .then((failed) => {
-    try { fs.rmSync(DATA_DIR, { recursive: true, force: true }); } catch { /* Windows may still hold the DB */ }
+  .then(async (failed) => {
+    try { fs.rmSync(DATA_DIR, { recursive: true, force: true }); } catch { /* Windows may still hold files */ }
     try {
       const { UPLOAD_ROOT } = require('../knowledge/importer');
-      const { db } = require('../db');
-      for (const ws of db.prepare('SELECT id FROM workspaces').all()) fs.rmSync(path.join(UPLOAD_ROOT, ws.id.replace(/[^\w-]/g, '_')), { recursive: true, force: true });
+      const db = require('../db');
+      for (const ws of await db.many('SELECT id FROM workspaces')) fs.rmSync(path.join(UPLOAD_ROOT, ws.id.replace(/[^\w-]/g, '_')), { recursive: true, force: true });
     } catch { /* best effort */ }
-    process.exit(failed ? 1 : 0);
+    if (testPg) await testPg.exit(failed ? 1 : 0);
+    else process.exit(failed ? 1 : 0);
   })
-  .catch((error) => {
+  .catch(async (error) => {
     console.error('smoke-ai crashed:', error);
-    process.exit(1);
+    if (testPg) await testPg.exit(1);
+    else process.exit(1);
   });

@@ -1,20 +1,14 @@
-const { db, jsonStringify, jsonParse } = require('./db');
+const { one, many, run, tx, jsonStringify, jsonParse } = require('./db');
 
 // Quick replies belong to a workspace (workspace_id); shortcuts are unique per workspace.
-const selectAllStmt = db.prepare('SELECT * FROM chat_templates ORDER BY shortcut ASC');
-const selectByWorkspaceStmt = db.prepare('SELECT * FROM chat_templates WHERE workspace_id = ? ORDER BY shortcut ASC');
-const insertStmt = db.prepare(`
-  INSERT INTO chat_templates (id, name, shortcut, content, device_ids_json, created_at, updated_at, workspace_id)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-`);
-const updateStmt = db.prepare(`
+// COLLATE "C": byte order, as SQLite sorted them.
+const UPDATE_SQL = `
   UPDATE chat_templates
   SET name = ?, shortcut = ?, content = ?, device_ids_json = ?, updated_at = ?
   WHERE id = ?
-`);
-const deleteStmt = db.prepare('DELETE FROM chat_templates WHERE id = ?');
-const selectByIdStmt = db.prepare('SELECT * FROM chat_templates WHERE id = ?');
-const selectByShortcutStmt = db.prepare('SELECT * FROM chat_templates WHERE shortcut = ? AND workspace_id = ?');
+`;
+const selectById = (id) => one('SELECT * FROM chat_templates WHERE id = ?', [id]);
+const selectByShortcut = (shortcut, workspaceId) => one('SELECT * FROM chat_templates WHERE shortcut = ? AND workspace_id = ?', [shortcut, workspaceId]);
 
 function rowToTemplate(row) {
   if (!row) return null;
@@ -72,9 +66,9 @@ function validateTemplateInput(input, allowedDeviceIds, existingTemplate = null)
   };
 }
 
-function getChatTemplates(workspaceId, deviceId = null) {
+async function getChatTemplates(workspaceId, deviceId = null) {
   if (!workspaceId) return [];
-  const templates = selectByWorkspaceStmt.all(workspaceId).map(rowToTemplate);
+  const templates = (await many('SELECT * FROM chat_templates WHERE workspace_id = ? ORDER BY shortcut COLLATE "C" ASC', [workspaceId])).map(rowToTemplate);
   if (!deviceId) {
     return templates;
   }
@@ -82,25 +76,27 @@ function getChatTemplates(workspaceId, deviceId = null) {
   return templates.filter((template) => Array.isArray(template.deviceIds) && template.deviceIds.includes(deviceId));
 }
 
-// Databases created before workspaces still have a global UNIQUE on shortcut.
-function runShortcutWrite(fn) {
+// A concurrent insert of the same shortcut hits idx_chat_templates_ws_shortcut.
+async function runShortcutWrite(fn) {
   try {
-    return fn();
+    return await fn();
   } catch (error) {
-    if (/UNIQUE constraint failed: chat_templates\.shortcut/i.test(error.message)) throw new Error('Shortcut already exists');
+    if (error.code === '23505' && /shortcut/i.test(String(error.constraint || error.message))) throw new Error('Shortcut already exists');
     throw error;
   }
 }
 
-function createChatTemplate(input, allowedDeviceIds, workspaceId) {
+async function createChatTemplate(input, allowedDeviceIds, workspaceId) {
   if (!workspaceId) throw new Error('workspaceId is required');
   const newTemplate = validateTemplateInput(input, allowedDeviceIds);
 
-  if (selectByShortcutStmt.get(newTemplate.shortcut, workspaceId)) {
+  if (await selectByShortcut(newTemplate.shortcut, workspaceId)) {
     throw new Error('Shortcut already exists');
   }
 
-  runShortcutWrite(() => insertStmt.run(
+  await runShortcutWrite(() => run(`
+    INSERT INTO chat_templates (id, name, shortcut, content, device_ids_json, created_at, updated_at, workspace_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, [
     newTemplate.id,
     newTemplate.name,
     newTemplate.shortcut,
@@ -109,12 +105,12 @@ function createChatTemplate(input, allowedDeviceIds, workspaceId) {
     newTemplate.createdAt,
     newTemplate.updatedAt,
     workspaceId
-  ));
+  ]));
   return newTemplate;
 }
 
-function updateChatTemplate(id, input, allowedDeviceIds, workspaceId) {
-  const existingRow = selectByIdStmt.get(id);
+async function updateChatTemplate(id, input, allowedDeviceIds, workspaceId) {
+  const existingRow = await selectById(id);
   if (!existingRow || existingRow.workspace_id !== workspaceId) {
     throw new Error('Chat template not found');
   }
@@ -122,35 +118,35 @@ function updateChatTemplate(id, input, allowedDeviceIds, workspaceId) {
   const existingTemplate = rowToTemplate(existingRow);
   const updatedTemplate = validateTemplateInput({ ...existingTemplate, ...input }, allowedDeviceIds, existingTemplate);
 
-  const shortcutConflict = selectByShortcutStmt.get(updatedTemplate.shortcut, workspaceId);
+  const shortcutConflict = await selectByShortcut(updatedTemplate.shortcut, workspaceId);
   if (shortcutConflict && shortcutConflict.id !== id) {
     throw new Error('Shortcut already exists');
   }
 
-  runShortcutWrite(() => updateStmt.run(
+  await runShortcutWrite(() => run(UPDATE_SQL, [
     updatedTemplate.name,
     updatedTemplate.shortcut,
     updatedTemplate.content,
     jsonStringify(updatedTemplate.deviceIds),
     updatedTemplate.updatedAt,
     id
-  ));
+  ]));
   return updatedTemplate;
 }
 
-function deleteChatTemplate(id, workspaceId) {
-  const existingRow = selectByIdStmt.get(id);
+async function deleteChatTemplate(id, workspaceId) {
+  const existingRow = await selectById(id);
   if (!existingRow || existingRow.workspace_id !== workspaceId) {
     throw new Error('Chat template not found');
   }
-  const info = deleteStmt.run(id);
-  if (info.changes === 0) {
+  const info = await run('DELETE FROM chat_templates WHERE id = ?', [id]);
+  if (info.rowCount === 0) {
     throw new Error('Chat template not found');
   }
 }
 
-function removeDeviceFromChatTemplates(deviceId) {
-  const templates = selectAllStmt.all().map(rowToTemplate);
+async function removeDeviceFromChatTemplates(deviceId) {
+  const templates = (await many('SELECT * FROM chat_templates ORDER BY shortcut COLLATE "C" ASC')).map(rowToTemplate);
   const toDelete = [];
   const toUpdate = [];
 
@@ -164,15 +160,15 @@ function removeDeviceFromChatTemplates(deviceId) {
     }
   }
 
-  const tx = db.transaction(() => {
+  if (toDelete.length === 0 && toUpdate.length === 0) return;
+  await tx(async (db) => {
     for (const id of toDelete) {
-      deleteStmt.run(id);
+      await db.run('DELETE FROM chat_templates WHERE id = ?', [id]);
     }
     for (const t of toUpdate) {
-      updateStmt.run(t.name, t.shortcut, t.content, jsonStringify(t.deviceIds), Date.now(), t.id);
+      await db.run(UPDATE_SQL, [t.name, t.shortcut, t.content, jsonStringify(t.deviceIds), Date.now(), t.id]);
     }
   });
-  tx();
 }
 
 module.exports = {

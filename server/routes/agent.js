@@ -17,13 +17,13 @@ function sendError(res, error) {
 // ----- /api/agent-runs -----
 const runsRouter = express.Router();
 
-runsRouter.get('/', (req, res) => {
+runsRouter.get('/', async (req, res) => {
   if (req.query.chatId) {
-    const deviceId = scopedDeviceId(req, res, req.query.deviceId);
+    const deviceId = await scopedDeviceId(req, res, req.query.deviceId);
     if (!deviceId) return;
-    return res.json(runs.listRunsForChat(deviceId, String(req.query.chatId), req.query.limit));
+    return res.json(await runs.listRunsForChat(deviceId, String(req.query.chatId), req.query.limit));
   }
-  res.json(runs.listRunsForWorkspace(req.user.workspaceId, req.query.limit));
+  res.json(await runs.listRunsForWorkspace(req.user.workspaceId, req.query.limit));
 });
 
 runsRouter.get('/meta', (req, res) => {
@@ -34,8 +34,8 @@ runsRouter.get('/meta', (req, res) => {
   });
 });
 
-runsRouter.get('/:id', (req, res) => {
-  const run = runs.getRun(req.params.id, req.user.workspaceId);
+runsRouter.get('/:id', async (req, res) => {
+  const run = await runs.getRun(req.params.id, req.user.workspaceId);
   if (!run) return res.status(404).json({ error: 'Run not found' });
   res.json(run);
 });
@@ -43,13 +43,13 @@ runsRouter.get('/:id', (req, res) => {
 // ----- /api/tool-approvals -----
 const approvalsRouter = express.Router();
 
-approvalsRouter.get('/', (req, res) => {
+approvalsRouter.get('/', async (req, res) => {
   if (req.query.chatId) {
-    const deviceId = scopedDeviceId(req, res, req.query.deviceId);
+    const deviceId = await scopedDeviceId(req, res, req.query.deviceId);
     if (!deviceId) return;
-    return res.json(runs.listApprovalsForChat(deviceId, String(req.query.chatId)));
+    return res.json(await runs.listApprovalsForChat(deviceId, String(req.query.chatId)));
   }
-  res.json(runs.listPendingApprovals(req.user.workspaceId));
+  res.json(await runs.listPendingApprovals(req.user.workspaceId));
 });
 
 // D4: admins decide (default). body: { decision: 'approved' | 'rejected' }
@@ -68,7 +68,7 @@ const chatAiRouter = express.Router();
 
 chatAiRouter.post('/:chatId/draft', requireActiveWorkspace, async (req, res) => {
   try {
-    const deviceId = scopedDeviceId(req, res, req.query.deviceId || req.body?.deviceId);
+    const deviceId = await scopedDeviceId(req, res, req.query.deviceId || req.body?.deviceId);
     if (!deviceId) return;
     const { text, run } = await runtime.draftReply({ workspaceId: req.user.workspaceId, deviceId, chatId: req.params.chatId, user: req.user });
     res.json({ text, runId: run?.id || null, steps: run?.steps || [] });
@@ -78,9 +78,9 @@ chatAiRouter.post('/:chatId/draft', requireActiveWorkspace, async (req, res) => 
 });
 
 // Closes the AI hand-off banner; resumeBot: true also lets the AI answer again.
-chatAiRouter.post('/:chatId/handoff/resolve', (req, res) => {
+chatAiRouter.post('/:chatId/handoff/resolve', async (req, res) => {
   try {
-    const deviceId = scopedDeviceId(req, res, req.query.deviceId || req.body?.deviceId);
+    const deviceId = await scopedDeviceId(req, res, req.query.deviceId || req.body?.deviceId);
     if (!deviceId) return;
     res.json(clearHandoff(deviceId, req.params.chatId, { resumeBot: Boolean(req.body?.resumeBot) }));
   } catch (error) {
