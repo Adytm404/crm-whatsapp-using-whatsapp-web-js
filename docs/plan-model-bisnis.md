@@ -137,7 +137,7 @@ Pelajaran dari tabel:
 |---|---|---|
 | Deposit pertama | Minimal Rp100.000 | Cukup untuk ±1 bulan pemakaian kecil. Sekaligus menyaring akun iseng yang bisa merusak kualitas nomor dengan spam |
 | Top-up berikutnya | Minimal Rp50.000, kelipatan bebas | Fleksibel |
-| Metode | QRIS, Virtual Account, e-wallet lewat payment gateway. Transfer manual + konfirmasi admin selama gateway belum ada | Kebiasaan pembayaran di Indonesia |
+| Metode | QRIS, Virtual Account, e-wallet, dan gerai retail lewat **Duitku** (duitku.com). Transfer manual + konfirmasi operator selama integrasi Duitku belum jalan | Kebiasaan pembayaran di Indonesia; Duitku menyediakan semua metode itu dalam satu integrasi |
 | Masa berlaku | Tidak hangus selama akun aktif | "Hangus" adalah keberatan pertama calon pelanggan |
 | Refund | Sisa saldo bisa dikembalikan saat menutup akun, dikurangi biaya transfer *(putuskan)* | Membangun kepercayaan untuk model deposit |
 | Bonus top-up | Opsional (lihat 2.3) | — |
@@ -210,16 +210,53 @@ Saat ini aplikasi **belum punya** saldo, meteran, pembayaran, maupun pendaftaran
 | B2 | Dompet dan ledger | Tabel `wallets` (saldo per workspace) dan `wallet_ledger` (setiap top-up, potongan, refund, bonus; tidak pernah diubah, hanya ditambah). Saldo dihitung dari ledger | B1 |
 | B3 | Meteran | Hook di titik pemakaian: tiap tengah malam memotong biaya nomor aktif; setiap balasan AI terkirim memotong biaya AI (dicatat di `agent_runs`); setiap impor knowledge memotong biaya per halaman | B2, plan AI A6 |
 | B4 | Harga | Tabel `prices` (meteran, harga, berlaku sejak) supaya harga bisa berubah tanpa deploy dan riwayat potongan tetap benar | B2 |
-| B5 | Top-up | Integrasi payment gateway: buat tagihan → webhook lunas → entri ledger → saldo bertambah. Sementara gateway belum ada: tombol "Konfirmasi transfer manual" khusus admin Zenhosta | B2 |
+| B5 | Top-up | Integrasi **Duitku** (detail di 5.1): buat tagihan → pelanggan bayar di halaman Duitku → callback lunas → entri ledger → saldo bertambah. Sementara integrasi belum jalan: tombol "Konfirmasi transfer manual" khusus operator Zenhosta | B2 |
 | B6 | Penegakan saldo dan hak fitur | Satu fungsi `entitlement(workspace, feature)` yang mengembalikan `{ allowed, reason }` dengan reason `trial`, `trial_quota`, `balance`, `grace`, atau `needs_deposit`. Dipanggil **di server** sebelum AI membalas, auto-responder jalan, broadcast mulai, impor diproses, Tanya AI menjawab, dan nomor kedua ditambahkan. Kalau ditolak: jeda dengan alasan yang terlihat di inbox | B2, B3, B11 |
 | B7 | Halaman Billing | Saldo, estimasi hari tersisa, grafik pemakaian per meteran, riwayat transaksi, tombol top-up, unduh invoice | B2–B5 |
 | B8 | Notifikasi saldo | Socket event `wallet_updated`, banner di dashboard, email/WhatsApp ke admin workspace | B2 |
-| B9 | Panel operator (internal) | Untuk tim Zenhosta: daftar workspace, saldo, pemakaian, top-up manual, refund, suspend | B2 |
+| B9 | Panel operator (internal) | Untuk tim Zenhosta: daftar workspace, saldo, pemakaian, top-up manual, refund, suspend. Rinciannya di `docs/plan-admin-panel.md` | B2 |
 | B11 | Trial | Kolom di workspace: `trial_started_at`, `trial_ends_at`, penghitung kuota trial; daftar "sudah pernah trial" per Meta business ID / WABA / nomor; scheduler harian untuk transisi trial → masa tenggang → hanya-baca, dan pengiriman pengingat hari ke-5/6/7 | B1 |
 | B12 | Kunci di UI | Endpoint `GET /api/billing/status` (saldo, status trial, sisa kuota, peta hak fitur) + event socket `entitlements_updated`; komponen gembok "Perlu deposit", dialog isi deposit, dan banner hitung mundur trial | B6, B11 |
 | B10 | Dokumen legal | Syarat layanan, kebijakan refund, rincian harga meteran di halaman Harga; Privasi diperbarui (data pembayaran) | — |
 
-Urutan yang disarankan: B0 → B1 → B11 → B2 → B4 → B3 → B6 → B12 → B5 (manual dulu) → B7 → B8 → B9 → B5 (gateway) → B10 sebelum pendaftaran dibuka untuk umum.
+Urutan yang disarankan: B0 → B1 → B11 → B2 → B4 → B3 → B6 → B12 → B5 (manual dulu) → B7 → B8 → B9 → B5 (Duitku) → B10 sebelum pendaftaran dibuka untuk umum.
+
+Panel operator (B9) dirinci di `docs/plan-admin-panel.md`.
+
+### 5.1 Integrasi Duitku (B5)
+
+**Persiapan akun (sekali, oleh pemilik)**
+- Daftar merchant di duitku.com atas nama CV Pengembang Ekosistem Pintar (dokumen NIB, rekening perusahaan), lalu aktifkan metode yang dipakai: QRIS, Virtual Account bank utama, e-wallet, dan gerai retail bila perlu.
+- Ambil **Merchant Code** dan **API Key** untuk sandbox dan produksi. Keduanya disimpan **terenkripsi** di database (seperti token Meta dan API key AI) dan diatur di panel operator. **Jangan ditaruh di kode atau di chat.**
+- Daftarkan **Callback URL** `https://crm.zenhosta.com/api/billing/duitku/callback` dan **Return URL** `https://crm.zenhosta.com/billing` di dashboard Duitku.
+- Mulai di **sandbox** Duitku. Produksi baru diaktifkan setelah alur top-up, callback, dan pengecekan status lolos uji.
+
+**Alur top-up**
+
+```
+Admin workspace → Billing → pilih nominal → "Bayar"
+  → server membuat entri topup (status: pending, merchantOrderId unik, nominal)
+  → server meminta tagihan ke Duitku (nominal, merchantOrderId, email, callback & return URL, signature)
+  → pelanggan diarahkan ke halaman pembayaran Duitku / popup, pilih QRIS, VA, atau e-wallet, lalu bayar
+  → Duitku memanggil callback server
+       1. verifikasi signature callback dengan API Key (format persis mengikuti docs.duitku.com untuk produk yang dipakai)
+       2. cocokkan merchantOrderId, nominal, dan merchantCode dengan entri topup
+       3. konfirmasi ulang ke API cek status transaksi Duitku (jangan percaya callback saja)
+       4. idempotent: kalau topup sudah "paid", abaikan callback kedua
+       5. tulis entri ledger "topup", topup → paid, saldo bertambah, kirim event `wallet_updated`
+  → pelanggan kembali ke halaman Billing: saldo sudah bertambah dan invoice tersedia
+```
+
+**Aturan penting**
+- **Saldo hanya bertambah dari callback yang lolos verifikasi + cek status**, tidak pernah dari halaman return (return URL bisa dibuka siapa saja).
+- **Tagihan kedaluwarsa** (misalnya 24 jam): entri topup ditandai expired, dan pelanggan bisa membuat tagihan baru.
+- **Rekonsiliasi harian:** job yang mengecek status semua topup "pending" ke Duitku, untuk menangkap callback yang terlewat.
+- **Biaya transaksi Duitku** berbeda per metode. Putuskan apakah ditanggung Zenhosta atau ditambahkan ke tagihan (M8b). Tampilkan biayanya sebelum pelanggan membayar.
+- **Refund** sisa saldo saat tutup akun dilakukan lewat transfer manual oleh operator dan dicatat sebagai entri ledger "refund".
+- **Invoice:** dibuat oleh Zenhosta (PDF atas nama CV) dari entri topup yang lunas, bukan dari bukti bayar Duitku.
+- Semua callback dan respons Duitku disimpan di tabel `payment_events` untuk audit dan penyelesaian sengketa.
+
+**Tabel tambahan:** `topups` (id, workspace, nominal, biaya, merchantOrderId, reference Duitku, metode, status pending/paid/expired/failed, dibuat, dibayar) dan `payment_events` (payload callback mentah, hasil verifikasi, waktu).
 
 ---
 
@@ -331,7 +368,7 @@ Urutan yang disarankan: B0 → B1 → B11 → B2 → B4 → B3 → B6 → B12 �
 |---|---|---|
 | **Sekarang (manual)** | Pendaftaran tertutup. Calon pelanggan "Minta akses" → operator membuat akun dengan **trial 7 hari** (dicatat manual) → setelah trial, deposit via transfer dan operator mengisi saldo (dicatat di spreadsheet sampai B2 ada). Kunci fitur dilakukan manual (mematikan agent/broadcast) | Pelanggan awal pilihan (10–20 bisnis) |
 | **Beta billing** | B0–B4, B6, B7, **B11–B12 (trial dan kunci fitur otomatis)**, top-up manual lewat panel (B9) | Pelanggan awal |
-| **Rilis publik** | Payment gateway (B5), notifikasi (B8), dokumen legal (B10), pendaftaran dibuka, section Harga berangka di landing | Umum |
+| **Rilis publik** | Top-up lewat Duitku (B5, setelah lolos uji sandbox), notifikasi (B8), dokumen legal (B10), pendaftaran dibuka, section Harga berangka di landing | Umum |
 | **Pertumbuhan** | Referral, mitra agensi, bonus top-up, Knowledge Importer dan MCP dengan meteran masing-masing | Umum |
 
 Landing: section Harga berangka dan FAQ saldo/biaya Meta dipasang di fase **Rilis publik**, setelah keputusan di bagian 10 final.
@@ -349,7 +386,8 @@ Landing: section Harga berangka dan FAQ saldo/biaya Meta dipasang di fase **Rili
 | M5 | Saldo habis | Inbox tetap jalan, AI/broadcast dijeda, masa tenggang nomor 14 hari |
 | M6 | Refund | Sisa saldo dikembalikan saat tutup akun, dikurangi biaya transfer |
 | M7 | Biaya Meta | Wajib dibayar pelanggan langsung ke Meta (aturan Tech Provider). Jalur credit line lewat Solution Partner / multi-partner dipertimbangkan nanti |
-| M8 | Payment gateway | Pilih satu yang mendukung QRIS + VA + webhook, setelah membandingkan biaya |
+| M8 | Payment gateway | **Diputuskan: Duitku** (duitku.com). Metode yang diaktifkan: QRIS, VA bank utama, e-wallet |
+| M8b | Biaya transaksi Duitku | Ditanggung Zenhosta untuk QRIS dan VA, ditambahkan ke tagihan untuk metode yang lebih mahal *(usulan)* |
 | M9 | Pajak | Konsultasi status PKP dan PPN sebelum rilis publik |
 | M10 | Jasa setup berbayar | Ya, sebagai layanan terpisah dan opsional |
 | M11 | Durasi dan awal trial | 7 hari, mulai saat nomor pertama tersambung (paling lambat 7 hari setelah daftar) |
